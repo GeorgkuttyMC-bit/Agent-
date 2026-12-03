@@ -521,6 +521,27 @@ export function AgentOutputsView({ run, initialTab = 'research', onUpdateScene }
                               )}
                             </div>
                           )}
+                          {asset.stockVideoTitle && (
+                            <div className="text-[11px] text-slate-400 mt-1 flex items-center gap-1.5 flex-wrap">
+                              <span>Video: {asset.stockVideoCredit || 'Free Stock Video'}</span>
+                              {asset.stockVideoPageUrl && asset.stockVideoPageUrl.startsWith('http') && (
+                                <a
+                                  href={asset.stockVideoPageUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-0.5 text-blue-400 hover:text-blue-300"
+                                >
+                                  <span className="max-w-[180px] truncate">{asset.stockVideoTitle}</span>
+                                  <ExternalLink className="w-3 h-3 shrink-0" />
+                                </a>
+                              )}
+                            </div>
+                          )}
+                          {asset.animationPlan && (
+                            <div className="text-[11px] text-slate-400 mt-1">
+                              Motion FX: {asset.animationPlan.environmentEffect} ({asset.animationPlan.animatedMotifs.length} AI motifs)
+                            </div>
+                          )}
                         </div>
                       </div>
                     </div>

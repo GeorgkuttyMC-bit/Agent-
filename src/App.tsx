@@ -459,12 +459,17 @@ export default function App() {
       }
       markStage('voiceover', 'completed', `Generated ${voiceovers.length} Gemini TTS WAV tracks.`);
 
-      // 5. Video Agent (Browser Motion Synthesis)
-      markStage('video', 'running', 'Rendering scene motion clips...');
+      // 5. Video Agent (Free Stock Videos + 30fps AI Layered Animation)
+      markStage('video', 'running', 'Rendering animated scene video clips...');
       const videoClips: VideoClipAsset[] = [];
       for (const scene of storyboard) {
         const asset = assets.find((a) => a.sceneNumber === scene.sceneNumber) || assets[0];
         const vo = voiceovers.find((v) => v.sceneNumber === scene.sceneNumber);
+        markStage(
+          'video',
+          'running',
+          `Animating scene ${scene.sceneNumber}/${storyboard.length}${asset.stockVideoUrl ? ' (stock video)' : ' (AI layers)'}...`
+        );
         const clip = await synthesizeSceneClipInBrowser({
           scene,
           asset,
@@ -474,7 +479,13 @@ export default function App() {
         videoClips.push(clip);
         updateLocalRun((r) => ({ ...r, videoClips: [...videoClips] }));
       }
-      markStage('video', 'completed', `Rendered ${videoClips.length} scene clips.`);
+      const stockCount = videoClips.filter((c) => c.sourceType === 'stock-video').length;
+      const animCount = videoClips.length - stockCount;
+      markStage(
+        'video',
+        'completed',
+        `Rendered ${videoClips.length} animated clips (${stockCount} free stock video, ${animCount} AI layered animation).`
+      );
 
       // 6. Editing Agent & Final Video Assembly
       markStage('editing', 'running', 'Compositing audio, visuals, and captions...');
@@ -635,7 +646,19 @@ export default function App() {
             }
           : c
       );
-      updateLocalRun((r) => ({ ...r, videoClips: updatedClips }));
+      const updatedAssets = activeRun.assets.map((a) =>
+        a.sceneNumber === sceneNumber
+          ? { ...a, stockVideoUrl: clipUrl, stockVideoTitle: file.name, stockVideoCredit: `${sourceTool} Import` }
+          : a
+      );
+      const finalVideo = await assembleFinalVideoInBrowser({
+        storyboard: activeRun.storyboard,
+        assets: updatedAssets,
+        voiceovers: activeRun.voiceovers,
+        aspectRatio: activeRun.input.aspectRatio,
+        burnSubtitles: activeRun.input.burnSubtitles,
+      });
+      updateLocalRun((r) => ({ ...r, assets: updatedAssets, videoClips: updatedClips, finalVideo }));
       return;
     }
 

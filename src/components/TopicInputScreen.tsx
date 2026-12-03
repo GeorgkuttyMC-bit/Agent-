@@ -164,7 +164,7 @@ export function TopicInputScreen({
               Topic Input & Source Ingestion
             </h1>
             <p className="text-sm text-slate-400 mt-1">
-              Runs strictly on free models and built-in FFmpeg synthesis with zero external video API keys.
+              Runs strictly on free AI models, free Wikimedia/NASA stock videos, and multi-layer animation with zero external API keys.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -389,7 +389,9 @@ export function TopicInputScreen({
               className="w-full rounded-lg border border-[#232836] bg-[#0D1016] px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-blue-500"
             >
               <option value="motion-synthesis">
-                {capabilities?.serverlessMode ? 'Browser Motion Synthesis (Auto)' : 'FFmpeg Motion Synthesis (Auto)'}
+                {capabilities?.serverlessMode
+                  ? 'Free Stock Video + AI Animation (Auto)'
+                  : 'Free Stock Video + FFmpeg Animation (Auto)'}
               </option>
               <option value="haiper">Haiper AI (Free + Auto Motion)</option>
               <option value="pixverse">PixVerse (Free + Auto Motion)</option>

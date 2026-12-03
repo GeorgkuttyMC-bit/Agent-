@@ -128,6 +128,39 @@ export type ArtStyle =
   | 'editorial-duo'
   | 'noir-etching';
 
+export type AnimationEffectType =
+  | 'mist-drift'
+  | 'rain-streaks'
+  | 'ember-sparks'
+  | 'fireflies'
+  | 'starfield'
+  | 'water-ripples'
+  | 'sunbeams'
+  | 'circuit-pulses';
+
+export type MotifMotionType = 'float' | 'sway' | 'orbit' | 'rise' | 'glide-x' | 'pulse';
+
+export interface AnimatedVectorMotif {
+  shape: 'circle' | 'ellipse' | 'path' | 'polygon';
+  dOrPoints?: string;
+  cx?: number;
+  cy?: number;
+  r?: number;
+  rx?: number;
+  ry?: number;
+  fill?: string;
+  stroke?: string;
+  opacity?: number;
+  motion: MotifMotionType;
+  speed?: number;
+  amplitude?: number;
+}
+
+export interface SceneAnimationPlan {
+  environmentEffect: AnimationEffectType;
+  animatedMotifs: AnimatedVectorMotif[];
+}
+
 export interface ScenePromptAsset {
   sceneNumber: number;
   masterPrompt: string;
@@ -149,6 +182,11 @@ export interface ScenePromptAsset {
   stockCredit?: string;
   stockSourceTitle?: string;
   stockSourceUrl?: string;
+  stockVideoUrl?: string;
+  stockVideoTitle?: string;
+  stockVideoPageUrl?: string;
+  stockVideoCredit?: string;
+  animationPlan?: SceneAnimationPlan;
   keyframeUrl: string;
   keyframeFile: string;
 }
@@ -167,7 +205,7 @@ export interface VoiceoverClip {
 export interface VideoClipAsset {
   sceneNumber: number;
   provider: VideoProvider;
-  sourceType: 'ffmpeg-motion' | 'uploaded-clip';
+  sourceType: 'ffmpeg-motion' | 'stock-video' | 'ai-animation' | 'uploaded-clip';
   sourceTool?: VideoProvider;
   durationSec: number;
   width: number;

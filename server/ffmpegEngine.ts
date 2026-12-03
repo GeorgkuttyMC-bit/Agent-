@@ -74,7 +74,7 @@ export async function renderMotionClip(params: MotionClipParams): Promise<void> 
   }
 
   const fadeOutStart = Math.max(0.5, clampedDur - 0.35).toFixed(2);
-  const vf = `scale=${upscaleW}:-1,${zoomExpr},vignette=PI/6,fade=t=in:st=0:d=0.35,fade=t=out:st=${fadeOutStart}:d=0.35,format=yuv420p`;
+  const vf = `scale=${upscaleW}:-1,${zoomExpr},setsar=1,vignette=PI/6,fade=t=in:st=0:d=0.35,fade=t=out:st=${fadeOutStart}:d=0.35,format=yuv420p`;
 
   await fs.mkdir(path.dirname(outputPath), { recursive: true });
   await execFileAsync(
@@ -104,6 +104,46 @@ export async function renderMotionClip(params: MotionClipParams): Promise<void> 
   );
 }
 
+export async function renderStockVideoClip(params: {
+  stockVideoPath: string;
+  outputPath: string;
+  durationSec: number;
+  width: number;
+  height: number;
+}): Promise<void> {
+  const { stockVideoPath, outputPath, durationSec, width, height } = params;
+  const clampedDur = Math.max(2.0, Math.min(20.0, durationSec));
+  const fadeOutStart = Math.max(0.5, clampedDur - 0.35).toFixed(2);
+  const vf = `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,fps=30,vignette=PI/6,fade=t=in:st=0:d=0.35,fade=t=out:st=${fadeOutStart}:d=0.35,format=yuv420p`;
+
+  await fs.mkdir(path.dirname(outputPath), { recursive: true });
+  await execFileAsync(
+    'ffmpeg',
+    [
+      '-y',
+      '-stream_loop',
+      '-1',
+      '-i',
+      stockVideoPath,
+      '-t',
+      clampedDur.toFixed(3),
+      '-vf',
+      vf,
+      '-c:v',
+      'libx264',
+      '-preset',
+      'veryfast',
+      '-crf',
+      '21',
+      '-pix_fmt',
+      'yuv420p',
+      '-an',
+      outputPath,
+    ],
+    { timeout: 120000 }
+  );
+}
+
 export async function normalizeUploadedClip(params: {
   inputPath: string;
   outputPath: string;
@@ -111,7 +151,7 @@ export async function normalizeUploadedClip(params: {
   height: number;
 }): Promise<number> {
   const { inputPath, outputPath, width, height } = params;
-  const vf = `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=#0B0D11,fps=30,format=yuv420p`;
+  const vf = `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=#0B0D11,setsar=1,fps=30,format=yuv420p`;
 
   await execFileAsync(
     'ffmpeg',

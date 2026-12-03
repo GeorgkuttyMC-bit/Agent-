@@ -1,3 +1,4 @@
+import fs from 'fs/promises';
 import path from 'path';
 import type {
   AspectRatio,
@@ -5,7 +6,46 @@ import type {
   ServerCapabilities,
   VideoProvider,
 } from '../src/types/pipeline.ts';
-import { checkFfmpegAvailable, probeMediaDuration, renderMotionClip } from './ffmpegEngine.ts';
+import {
+  checkFfmpegAvailable,
+  probeMediaDuration,
+  renderMotionClip,
+  renderStockVideoClip,
+} from './ffmpegEngine.ts';
+
+const ALLOWED_VIDEO_HOSTS = new Set(['upload.wikimedia.org', 'images-assets.nasa.gov']);
+
+function isAllowedVideoUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return ALLOWED_VIDEO_HOSTS.has(host) || host.endsWith('.wikimedia.org');
+  } catch {
+    return false;
+  }
+}
+
+async function downloadStockVideoFile(url: string, destPath: string): Promise<boolean> {
+  if (!isAllowedVideoUrl(url)) return false;
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 12000);
+  try {
+    const res = await fetch(url, {
+      headers: { 'User-Agent': 'SceneFlowStudio/1.0 (https://sceneflow.local)' },
+      signal: ac.signal,
+    });
+    if (!res.ok) return false;
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length < 10_000 || buf.length > 26_000_000) return false;
+    await fs.writeFile(destPath, buf);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export async function getServerCapabilities(): Promise<ServerCapabilities> {
   const isVercel = process.env.VERCEL === '1' || Boolean(process.env.VERCEL_ENV);
@@ -21,11 +61,11 @@ export async function getServerCapabilities(): Promise<ServerCapabilities> {
     providers: {
       'motion-synthesis': {
         available: videoPipelineAvailable,
-        label: ffmpegAvailable ? 'FFmpeg Motion Synthesis' : 'Browser Motion Synthesis',
+        label: ffmpegAvailable ? 'Free Stock Video + FFmpeg Animation' : 'Free Stock Video + AI Canvas Animation',
         freeTier: 'Free · Built-in',
         note: ffmpegAvailable
-          ? 'Automatic zero-key video rendering from Asset Agent plates'
-          : 'Automatic zero-key browser Canvas + WebAudio video rendering',
+          ? 'Automatic free Wikimedia/NASA stock video + FFmpeg multi-layer animation'
+          : 'Automatic free Wikimedia/NASA stock video + 30fps AI Canvas animation',
       },
       haiper: {
         available: videoPipelineAvailable,
@@ -87,7 +127,7 @@ export interface GeneratedSceneVideoResult {
   width: number;
   height: number;
   fps: number;
-  sourceType: 'ffmpeg-motion' | 'uploaded-clip';
+  sourceType: 'ffmpeg-motion' | 'stock-video' | 'ai-animation' | 'uploaded-clip';
 }
 
 export async function generateSceneVideoClip(
@@ -100,16 +140,38 @@ export async function generateSceneVideoClip(
   const outputPath = path.join(runDir, videoFile);
   const imagePath = path.join(runDir, asset.keyframeFile);
 
-  // Automatic zero-API-key rendering using built-in FFmpeg Motion Synthesis.
-  // Users can also upload clips generated on Haiper/PixVerse/LTX/Pika/Hailuo/Kling to replace any scene.
-  await renderMotionClip({
-    imagePath,
-    outputPath,
-    durationSec,
-    width,
-    height,
-    cameraMotion: asset.cameraMotion,
-  });
+  let usedStockVideo = false;
+  if (asset.stockVideoUrl) {
+    const tmpStockPath = path.join(runDir, `stock_${String(asset.sceneNumber).padStart(2, '0')}.bin`);
+    const ok = await downloadStockVideoFile(asset.stockVideoUrl, tmpStockPath);
+    if (ok) {
+      try {
+        await renderStockVideoClip({
+          stockVideoPath: tmpStockPath,
+          outputPath,
+          durationSec,
+          width,
+          height,
+        });
+        usedStockVideo = true;
+      } catch {
+        usedStockVideo = false;
+      } finally {
+        await fs.unlink(tmpStockPath).catch(() => {});
+      }
+    }
+  }
+
+  if (!usedStockVideo) {
+    await renderMotionClip({
+      imagePath,
+      outputPath,
+      durationSec,
+      width,
+      height,
+      cameraMotion: asset.cameraMotion,
+    });
+  }
 
   const actualDuration = await probeMediaDuration(outputPath);
   return {
@@ -118,6 +180,6 @@ export async function generateSceneVideoClip(
     width,
     height,
     fps: 30,
-    sourceType: 'ffmpeg-motion',
+    sourceType: usedStockVideo ? 'stock-video' : 'ffmpeg-motion',
   };
 }

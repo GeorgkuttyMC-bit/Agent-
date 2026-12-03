@@ -5,6 +5,7 @@ import {
   type AspectRatio,
   type FactEntry,
   type MasterPlan,
+  type SceneAnimationPlan,
   type ScenePromptAsset,
   type StoryboardScene,
   type VideoLanguage,
@@ -16,8 +17,8 @@ import {
   generateLiteContentWithFreeFallback,
   generateSpeechWithFreeFallback,
 } from './geminiClient.js';
-import { findArtisticStockImage } from './stockImages.js';
-import { buildSceneKeyframeSvg } from './svgBuilder.js';
+import { findArtisticStockImage, findFreeStockVideo } from './stockImages.js';
+import { buildSceneKeyframeSvg, sanitizeAnimationPlan } from './svgBuilder.js';
 import { sanitizeExternalUrls } from './urlUtils.js';
 
 function safeJsonParse<T>(rawText: string | undefined, fallback: T): T {
@@ -343,10 +344,12 @@ Rules for each scene:
   return { storyboard };
 }
 
-interface GeneratedArtSpec extends Omit<ScenePromptAsset, 'keyframeUrl' | 'keyframeFile'> {
+interface GeneratedArtSpec extends Omit<ScenePromptAsset, 'keyframeUrl' | 'keyframeFile' | 'animationPlan'> {
   artStyle?: ArtStyle;
   stockQueries?: string[];
+  videoQueries?: string[];
   artisticSvgOverlay?: string;
+  animationPlan?: Partial<SceneAnimationPlan>;
 }
 
 export async function statelessAssets(params: {
@@ -358,8 +361,8 @@ export async function statelessAssets(params: {
   let resp;
   try {
     resp = await generateLiteContentWithFreeFallback({
-      contents: `You are an Artistic Visual Director, AI Illustrator & Prompt Builder.
-Design ${storyboard.length} evocative, artistic visual asset specifications, stock photo search queries, custom SVG art silhouettes, and AI video prompts matching this Storyboard:
+      contents: `You are an Artistic Visual Director, Animation Choreographer & Prompt Builder.
+Design ${storyboard.length} animated scene specifications, free B-roll stock video queries, artistic image fallback queries, animated SVG/Canvas motifs, and AI video prompts matching this Storyboard:
 Project: ${masterPlan.projectTitle}
 Visual Tone: ${masterPlan.visualTone}
 Asset Style Directive: ${masterPlan.agentDirectives.assetStyle}
@@ -370,10 +373,14 @@ ${storyboard.map((s) => `Scene ${s.sceneNumber}: ${s.title} — ${s.visualDescri
 For each scene (1..${storyboard.length}), output:
 - cameraMotion: one of "zoom-in", "zoom-out", "pan-left", "pan-right", "drift"
 - layoutVariant: one of "editorial-split", "metric-spotlight", "timeline-frame", "quote-card", "diagram-grid"
-- artStyle: choose the best artistic visual look from "cinematic-film", "oil-painting", "watercolor-wash", "mythic-glow", "editorial-duo", "noir-etching"
+- artStyle: one of "cinematic-film", "oil-painting", "watercolor-wash", "mythic-glow", "editorial-duo", "noir-etching"
 - colorPalette: array of exactly 3 6-digit hex colors [deepBackgroundHex, secondarySurfaceHex, vibrantAccentHex]
-- stockQueries: array of 2 concise English search queries (3-5 words each) to find real open-licensed photographs or fine-art paintings matching the scene's subject (avoid abstract buzzwords; use concrete places, nature, architecture, historical art, or objects)
-- artisticSvgOverlay: string of 4-7 self-closing SVG shapes (<path .../>, <circle .../>, <ellipse .../>) designed on a 1280x720 coordinate space depicting artistic silhouettes, mist, light halos, foliage, architecture, or symbolic forms matching the scene
+- videoQueries: array of 2 concise English scenic B-roll video queries (2-4 words each, e.g. "kerala river boat", "misty forest rain", "ancient church candles", "space nebula stars")
+- stockQueries: array of 2 concise English visual search queries (3-5 words each) for fallback artistic photography/paintings
+- artisticSvgOverlay: string of 4-7 self-closing SVG shapes (<path .../>, <circle .../>, <ellipse .../>) on a 1280x720 coordinate space depicting silhouettes, halos, hills, waves, or architectural motifs
+- animationPlan: object with:
+  - environmentEffect: one of "mist-drift", "rain-streaks", "ember-sparks", "fireflies", "starfield", "water-ripples", "sunbeams", "circuit-pulses"
+  - animatedMotifs: array of 3-5 independently moving shapes on 1280x720 space, each with shape ("circle" | "ellipse" | "path"), motion ("float" | "sway" | "orbit" | "rise" | "glide-x" | "pulse"), cx, cy, r/rx/ry, dOrPoints (if path), fill (hex), opacity (0.15-0.65), speed (0.6-1.8), amplitude (15-80)
 - masterPrompt, negativePrompt, lightingMood
 - providerPrompts: tailored prompts specifically formatted for "haiper", "pixverse", "ltx", "pika", "hailuo", and "kling".`,
       config: {
@@ -391,8 +398,37 @@ For each scene (1..${storyboard.length}), output:
               colorPalette: { type: Type.ARRAY, items: { type: Type.STRING } },
               layoutVariant: { type: Type.STRING },
               artStyle: { type: Type.STRING },
+              videoQueries: { type: Type.ARRAY, items: { type: Type.STRING } },
               stockQueries: { type: Type.ARRAY, items: { type: Type.STRING } },
               artisticSvgOverlay: { type: Type.STRING },
+              animationPlan: {
+                type: Type.OBJECT,
+                properties: {
+                  environmentEffect: { type: Type.STRING },
+                  animatedMotifs: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        shape: { type: Type.STRING },
+                        dOrPoints: { type: Type.STRING },
+                        cx: { type: Type.NUMBER },
+                        cy: { type: Type.NUMBER },
+                        r: { type: Type.NUMBER },
+                        rx: { type: Type.NUMBER },
+                        ry: { type: Type.NUMBER },
+                        fill: { type: Type.STRING },
+                        opacity: { type: Type.NUMBER },
+                        motion: { type: Type.STRING },
+                        speed: { type: Type.NUMBER },
+                        amplitude: { type: Type.NUMBER },
+                      },
+                      required: ['shape', 'motion'],
+                    },
+                  },
+                },
+                required: ['environmentEffect', 'animatedMotifs'],
+              },
               providerPrompts: {
                 type: Type.OBJECT,
                 properties: {
@@ -415,8 +451,10 @@ For each scene (1..${storyboard.length}), output:
               'colorPalette',
               'layoutVariant',
               'artStyle',
+              'videoQueries',
               'stockQueries',
               'artisticSvgOverlay',
+              'animationPlan',
               'providerPrompts',
             ],
           },
@@ -445,7 +483,8 @@ For each scene (1..${storyboard.length}), output:
     'noir-etching',
   ]);
 
-  const usedUrls = new Set<string>();
+  const usedImageUrls = new Set<string>();
+  const usedVideoUrls = new Set<string>();
   const assets: ScenePromptAsset[] = await Promise.all(
     storyboard.map(async (scene, i) => {
       const spec = specs[i] || specs[0];
@@ -479,12 +518,26 @@ For each scene (1..${storyboard.length}), output:
           .slice(0, 4)
           .join(' ') || masterPlan.projectTitle;
 
-      const stockMatch = await findArtisticStockImage({
-        queries: Array.isArray(spec?.stockQueries) ? spec.stockQueries : [],
-        fallbackQuery,
-        preferFineArt,
-        usedUrls,
-      });
+      const [stockVideo, stockMatch] = await Promise.all([
+        findFreeStockVideo({
+          queries: Array.isArray(spec?.videoQueries)
+            ? spec.videoQueries
+            : Array.isArray(spec?.stockQueries)
+              ? spec.stockQueries
+              : [],
+          fallbackQuery,
+          usedVideoUrls,
+          requireCors: true,
+        }),
+        findArtisticStockImage({
+          queries: Array.isArray(spec?.stockQueries) ? spec.stockQueries : [],
+          fallbackQuery,
+          preferFineArt,
+          usedUrls: usedImageUrls,
+        }),
+      ]);
+
+      const animationPlan = sanitizeAnimationPlan(spec?.animationPlan, palette[2], i);
 
       const svg = buildSceneKeyframeSvg({
         scene,
@@ -494,7 +547,7 @@ For each scene (1..${storyboard.length}), output:
         layoutVariant,
         artStyle,
         stockImageDataUrl: stockMatch?.dataUrl,
-        stockCredit: stockMatch?.credit || 'AI Vector Illustration',
+        stockCredit: stockVideo ? stockVideo.credit : stockMatch?.credit || 'AI Animated Scene',
         artisticSvgElements: spec?.artisticSvgOverlay,
       });
       const svgDataUrl = `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`;
@@ -517,9 +570,14 @@ For each scene (1..${storyboard.length}), output:
         layoutVariant,
         artStyle,
         stockQuery: stockMatch?.queryUsed || spec?.stockQueries?.[0],
-        stockCredit: stockMatch?.credit || 'AI Vector Illustration',
+        stockCredit: stockMatch?.credit || 'AI Animated Illustration',
         stockSourceTitle: stockMatch?.title,
         stockSourceUrl: stockMatch?.sourceUrl,
+        stockVideoUrl: stockVideo?.videoUrl,
+        stockVideoTitle: stockVideo?.title,
+        stockVideoPageUrl: stockVideo?.pageUrl,
+        stockVideoCredit: stockVideo?.credit,
+        animationPlan,
         keyframeFile: `keyframe_${String(scene.sceneNumber).padStart(2, '0')}.svg`,
         keyframeUrl: svgDataUrl,
       };

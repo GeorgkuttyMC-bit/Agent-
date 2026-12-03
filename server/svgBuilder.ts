@@ -1,4 +1,91 @@
-import type { ArtStyle, AspectRatio, LayoutVariant, StoryboardScene } from '../src/types/pipeline.js';
+import type {
+  AnimatedVectorMotif,
+  AnimationEffectType,
+  ArtStyle,
+  AspectRatio,
+  LayoutVariant,
+  MotifMotionType,
+  SceneAnimationPlan,
+  StoryboardScene,
+} from '../src/types/pipeline.js';
+
+const VALID_EFFECTS = new Set<AnimationEffectType>([
+  'mist-drift',
+  'rain-streaks',
+  'ember-sparks',
+  'fireflies',
+  'starfield',
+  'water-ripples',
+  'sunbeams',
+  'circuit-pulses',
+]);
+
+const VALID_MOTIF_MOTIONS = new Set<MotifMotionType>([
+  'float',
+  'sway',
+  'orbit',
+  'rise',
+  'glide-x',
+  'pulse',
+]);
+
+export function sanitizeAnimationPlan(
+  raw: Partial<SceneAnimationPlan> | undefined,
+  accent: string,
+  sceneIndex = 0
+): SceneAnimationPlan {
+  const defaultEffects: AnimationEffectType[] = [
+    'fireflies',
+    'mist-drift',
+    'sunbeams',
+    'ember-sparks',
+  ];
+  const environmentEffect =
+    raw?.environmentEffect && VALID_EFFECTS.has(raw.environmentEffect)
+      ? raw.environmentEffect
+      : defaultEffects[sceneIndex % defaultEffects.length];
+
+  const motifs: AnimatedVectorMotif[] = [];
+  const rawList = Array.isArray(raw?.animatedMotifs) ? raw.animatedMotifs.slice(0, 6) : [];
+  for (const m of rawList) {
+    if (!m || typeof m !== 'object') continue;
+    const shape =
+      m.shape === 'circle' || m.shape === 'ellipse' || m.shape === 'path' || m.shape === 'polygon'
+        ? m.shape
+        : 'circle';
+    const motion = m.motion && VALID_MOTIF_MOTIONS.has(m.motion) ? m.motion : 'float';
+    const fill =
+      typeof m.fill === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(m.fill.trim())
+        ? m.fill.trim()
+        : accent;
+    const stroke =
+      typeof m.stroke === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(m.stroke.trim())
+        ? m.stroke.trim()
+        : undefined;
+    const dOrPoints =
+      typeof m.dOrPoints === 'string' && /^[0-9eE.,\s+\-MmLlHhVvCcSsQqTtAaZz]{1,600}$/.test(m.dOrPoints)
+        ? m.dOrPoints
+        : undefined;
+
+    motifs.push({
+      shape,
+      dOrPoints,
+      cx: typeof m.cx === 'number' && Number.isFinite(m.cx) ? Math.max(0, Math.min(1280, m.cx)) : 640,
+      cy: typeof m.cy === 'number' && Number.isFinite(m.cy) ? Math.max(0, Math.min(720, m.cy)) : 320,
+      r: typeof m.r === 'number' && Number.isFinite(m.r) ? Math.max(4, Math.min(260, m.r)) : 40,
+      rx: typeof m.rx === 'number' && Number.isFinite(m.rx) ? Math.max(6, Math.min(360, m.rx)) : 90,
+      ry: typeof m.ry === 'number' && Number.isFinite(m.ry) ? Math.max(6, Math.min(260, m.ry)) : 40,
+      fill,
+      stroke,
+      opacity: typeof m.opacity === 'number' && Number.isFinite(m.opacity) ? Math.max(0.08, Math.min(0.85, m.opacity)) : 0.35,
+      motion,
+      speed: typeof m.speed === 'number' && Number.isFinite(m.speed) ? Math.max(0.3, Math.min(2.5, m.speed)) : 1,
+      amplitude: typeof m.amplitude === 'number' && Number.isFinite(m.amplitude) ? Math.max(6, Math.min(140, m.amplitude)) : 32,
+    });
+  }
+
+  return { environmentEffect, animatedMotifs: motifs };
+}
 
 function escapeXml(text: string): string {
   return text

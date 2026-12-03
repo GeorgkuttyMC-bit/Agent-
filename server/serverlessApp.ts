@@ -32,9 +32,9 @@ export function getServerlessCapabilities(): ServerCapabilities {
     providers: {
       'motion-synthesis': {
         available: true,
-        label: 'Browser Motion Synthesis',
+        label: 'Free Stock Video + AI Canvas Animation',
         freeTier: 'Free · Built-in',
-        note: 'Automatic zero-key browser Canvas + WebAudio video rendering',
+        note: 'Automatic free Wikimedia/NASA stock video + 30fps AI Canvas animation',
       },
       haiper: {
         available: true,

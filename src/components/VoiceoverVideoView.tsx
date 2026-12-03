@@ -75,9 +75,9 @@ export function VoiceoverVideoView({ run, onUploadSceneClip }: VoiceoverVideoVie
       <div className="rounded-xl border border-[#222632] bg-[#13161D] p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h2 className="text-lg font-semibold text-slate-100">Voiceover & Free Video Tool Bridge</h2>
+            <h2 className="text-lg font-semibold text-slate-100">Voiceover & Free Animated Video Engine</h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              Clips auto-render via FFmpeg Motion Synthesis. You can optionally generate clips on any free web tool below and import them into a scene.
+              Scenes automatically use free Wikimedia/NASA stock videos + Gemini-directed 30fps AI animations. Optionally copy prompts to generate clips in external free web studios and import them below.
             </p>
           </div>
           <div className="flex items-center gap-3 text-xs text-slate-400 font-mono tabular-nums">
@@ -199,7 +199,15 @@ export function VoiceoverVideoView({ run, onUploadSceneClip }: VoiceoverVideoVie
                     <div className="inline-flex items-center gap-2 text-xs font-medium text-slate-300">
                       <Film className="w-4 h-4 text-blue-400" />
                       <span>
-                        Video Agent ({clip?.sourceType === 'uploaded-clip' ? `${clip.sourceTool} Import` : 'FFmpeg Motion'})
+                        Video Agent (
+                        {clip?.sourceType === 'uploaded-clip'
+                          ? `${clip.sourceTool} Import`
+                          : clip?.sourceType === 'stock-video'
+                            ? 'Free Stock Video'
+                            : clip?.sourceType === 'ai-animation'
+                              ? 'AI Layered Animation'
+                              : 'FFmpeg Motion'}
+                        )
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
@@ -240,18 +248,44 @@ export function VoiceoverVideoView({ run, onUploadSceneClip }: VoiceoverVideoVie
                   </div>
 
                   {clip ? (
-                    <div className="overflow-hidden rounded-lg border border-[#262C3A] bg-black">
-                      <video
-                        controls
-                        preload="metadata"
-                        src={clip.videoUrl}
-                        className="w-full max-h-64 object-contain"
-                      />
+                    <div className="space-y-1.5">
+                      <div className="overflow-hidden rounded-lg border border-[#262C3A] bg-black">
+                        <video
+                          controls
+                          preload="metadata"
+                          src={clip.videoUrl}
+                          className="w-full max-h-64 object-contain"
+                        />
+                      </div>
+                      {clip.sourceType === 'stock-video' && asset?.stockVideoTitle && (
+                        <div className="text-[11px] text-slate-400 flex items-center gap-1.5 flex-wrap">
+                          <span>{asset.stockVideoCredit || 'Free Stock Video'}:</span>
+                          {asset.stockVideoPageUrl && asset.stockVideoPageUrl.startsWith('http') ? (
+                            <a
+                              href={asset.stockVideoPageUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-0.5 text-blue-400 hover:text-blue-300"
+                            >
+                              <span className="max-w-[240px] truncate">{asset.stockVideoTitle}</span>
+                              <ExternalLink className="w-3 h-3 shrink-0" />
+                            </a>
+                          ) : (
+                            <span className="truncate max-w-[240px]">{asset.stockVideoTitle}</span>
+                          )}
+                        </div>
+                      )}
+                      {clip.sourceType === 'ai-animation' && asset?.animationPlan && (
+                        <div className="text-[11px] text-slate-400">
+                          AI Animation: {asset.animationPlan.environmentEffect} ·{' '}
+                          {asset.animationPlan.animatedMotifs.length} animated layers @ 30fps
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <div className="rounded-lg border border-[#222734] bg-[#0D1016] px-4 py-8 text-center text-xs text-slate-500">
                       {run.stages.video.status === 'running'
-                        ? 'Rendering scene MP4 clip...'
+                        ? 'Rendering animated scene clip...'
                         : 'Waiting for Video Agent'}
                     </div>
                   )}

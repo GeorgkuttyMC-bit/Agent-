@@ -5,6 +5,7 @@ const ALLOWED_IMAGE_HOSTS = new Set([
   'thumb.wikimedia.org',
   'images.metmuseum.org',
   'commons.wikimedia.org',
+  'images-assets.nasa.gov',
 ]);
 
 export interface StockImageResult {
@@ -278,5 +279,162 @@ export async function findArtisticStockImage(params: {
     }
   }
 
+  return null;
+}
+
+export interface StockVideoResult {
+  videoUrl: string;
+  title: string;
+  pageUrl: string;
+  credit: string;
+  queryUsed: string;
+}
+
+const NOISE_VIDEO_PATTERN =
+  /(interview|speech|lecture|conference|press|election|speaking|webinar|seminar|presentation|news[_ ]conference|podcast|debate|parliament|hearing|briefing|symposium|panel[_ ]discussion|q&a|q_and_a)/i;
+
+const SPACE_VIDEO_HINT = /(space|galaxy|nebula|planet|star|telescope|nasa|orbit|mars|moon|cosmos|universe|solar|launch)/i;
+
+async function searchWikimediaVideos(query: string): Promise<Array<StockVideoResult>> {
+  const endpoint = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
+    `filetype:video ${query}`
+  )}&gsrnamespace=6&gsrlimit=6&prop=videoinfo&viprop=url|mime|size|duration|derivatives&format=json`;
+
+  interface WmVideoResp {
+    query?: {
+      pages?: Record<
+        string,
+        {
+          title?: string;
+          index?: number;
+          videoinfo?: Array<{
+            url?: string;
+            descriptionurl?: string;
+            mime?: string;
+            size?: number;
+            duration?: number;
+            derivatives?: Array<{
+              src?: string;
+              type?: string;
+              width?: number;
+              height?: number;
+            }>;
+          }>;
+        }
+      >;
+    };
+  }
+
+  const data = await fetchJsonWithTimeout<WmVideoResp>(endpoint, 3800);
+  const pages = Object.values(data?.query?.pages || {}).sort(
+    (a, b) => (a.index ?? 99) - (b.index ?? 99)
+  );
+
+  const results: StockVideoResult[] = [];
+  for (const page of pages) {
+    const rawTitle = (page.title || '').replace(/^File:/i, '');
+    if (!rawTitle || NOISE_TITLE_PATTERN.test(rawTitle) || NOISE_VIDEO_PATTERN.test(rawTitle)) continue;
+
+    const vi = page.videoinfo?.[0];
+    if (!vi) continue;
+    if ((vi.duration ?? 0) < 3) continue;
+
+    const derivs = vi.derivatives || [];
+    // Prefer 480p or 720p WebM VP9 derivatives for fast CORS-enabled streaming & FFmpeg compat
+    const preferredDeriv =
+      derivs.find((d) => d.type?.includes('webm') && (d.width || 0) >= 640 && (d.width || 0) <= 1280) ||
+      derivs.find((d) => d.type?.includes('webm') && (d.width || 0) >= 360) ||
+      derivs.find((d) => d.type?.includes('webm')) ||
+      (vi.mime?.includes('webm') || vi.mime?.includes('mp4')
+        ? (vi.size ?? 0) <= 22_000_000
+          ? { src: vi.url }
+          : undefined
+        : undefined);
+
+    const videoUrl = preferredDeriv?.src;
+    if (!videoUrl || !isSafeImageHost(videoUrl)) continue;
+    // Strip optional tracking query params Wikimedia sometimes attaches on originals
+    const cleanUrl = videoUrl.split('?')[0];
+    if (!cleanUrl.endsWith('.webm') && !cleanUrl.endsWith('.mp4')) continue;
+
+    results.push({
+      videoUrl: cleanUrl,
+      title: rawTitle.replace(/\.[a-z0-9]+$/i, '').replace(/[_-]+/g, ' ').slice(0, 80),
+      pageUrl: vi.descriptionurl || `https://commons.wikimedia.org/wiki/${encodeURIComponent(page.title || '')}`,
+      credit: 'Wikimedia Commons Video',
+      queryUsed: query,
+    });
+  }
+  return results;
+}
+
+async function searchNasaVideos(query: string): Promise<Array<StockVideoResult>> {
+  const endpoint = `https://images-api.nasa.gov/search?q=${encodeURIComponent(query)}&media_type=video&page_size=3`;
+  interface NasaSearchResp {
+    collection?: {
+      items?: Array<{
+        href?: string;
+        data?: Array<{ title?: string; nasa_id?: string }>;
+      }>;
+    };
+  }
+  const data = await fetchJsonWithTimeout<NasaSearchResp>(endpoint, 3200);
+  const items = (data?.collection?.items || []).slice(0, 2);
+  const results: StockVideoResult[] = [];
+
+  await Promise.all(
+    items.map(async (item) => {
+      if (!item.href) return;
+      const manifest = await fetchJsonWithTimeout<string[]>(item.href, 2800);
+      if (!Array.isArray(manifest)) return;
+      const mp4 =
+        manifest.find((u) => /~medium\.mp4$/i.test(u)) ||
+        manifest.find((u) => /~small\.mp4$/i.test(u)) ||
+        manifest.find((u) => /\.mp4$/i.test(u));
+      if (!mp4) return;
+      const httpsUrl = mp4.replace(/^http:\/\//i, 'https://');
+      if (!isSafeImageHost(httpsUrl)) return;
+      const meta = item.data?.[0];
+      if (NOISE_VIDEO_PATTERN.test(meta?.title || '')) return;
+      results.push({
+        videoUrl: httpsUrl,
+        title: (meta?.title || query).slice(0, 80),
+        pageUrl: meta?.nasa_id ? `https://images.nasa.gov/details/${encodeURIComponent(meta.nasa_id)}` : 'https://images.nasa.gov',
+        credit: 'NASA Video Archive',
+        queryUsed: query,
+      });
+    })
+  );
+  return results;
+}
+
+export async function findFreeStockVideo(params: {
+  queries: string[];
+  fallbackQuery: string;
+  usedVideoUrls?: Set<string>;
+  requireCors?: boolean;
+}): Promise<StockVideoResult | null> {
+  const uniqueQueries = Array.from(
+    new Set(
+      [...params.queries, params.fallbackQuery]
+        .map((q) => q.replace(/[^\p{L}\p{N}\s-]/gu, ' ').trim())
+        .filter((q) => q.length >= 3)
+    )
+  ).slice(0, 3);
+
+  for (const query of uniqueQueries) {
+    const useNasa = !params.requireCors && SPACE_VIDEO_HINT.test(query);
+    const [wmVideos, nasaVideos] = await Promise.all([
+      searchWikimediaVideos(query),
+      useNasa ? searchNasaVideos(query) : Promise.resolve([]),
+    ]);
+    // Always prefer Wikimedia Commons VP9 WebM first (verified Access-Control-Allow-Origin: *)
+    const pool = [...wmVideos, ...nasaVideos];
+    for (const candidate of pool) {
+      if (params.usedVideoUrls?.has(candidate.videoUrl)) continue;
+      params.usedVideoUrls?.add(candidate.videoUrl);
+      return candidate;
+    }
+  }
   return null;
 }
