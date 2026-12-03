@@ -22,9 +22,9 @@ import { assembleFinalVideo, normalizeUploadedClip, probeMediaDuration } from '.
 import {
   formatGeminiError,
   generateContentWithFreeFallback,
-  getTtsAi,
-  withRetry,
-} from './geminiClient.ts';
+  generateLiteContentWithFreeFallback,
+  generateSpeechWithFreeFallback,
+} from './geminiClient.js';
 import { renderSceneKeyframePng } from './svgRenderer.ts';
 import { sanitizeExternalUrls } from './urlUtils.ts';
 import { generateSceneVideoClip } from './videoProviders.ts';
@@ -398,7 +398,7 @@ Gather 6 to 10 concrete, factual, verifiable points with exact figures, dates, o
         }
         run.groundingSources = sources;
 
-        const structureResp = await generateContentWithFreeFallback({
+        const structureResp = await generateLiteContentWithFreeFallback({
           contents: `Convert the following research notes into a structured Fact DB array of 6-8 entries.
 Write category, claim, and metricOrDetail in ${langInfo.promptName}.
 Include sourceTitle and sourceUrl from the provided grounding sources when available (otherwise reference the PDF/Topic).
@@ -536,7 +536,7 @@ Rules for each scene:
 
     const runAssetPromptAgent = async (): Promise<Omit<ScenePromptAsset, 'keyframeUrl' | 'keyframeFile'>[]> => {
       try {
-        const assetResp = await generateContentWithFreeFallback({
+        const assetResp = await generateLiteContentWithFreeFallback({
           contents: `You are the Asset Agent & Prompt Builder.
 Design ${input.sceneCount} cohesive visual asset specifications and video-generation prompts matching this Master Plan:
 Project: ${masterPlan.projectTitle}
@@ -722,13 +722,16 @@ export async function runDownstreamProductionStages(run: PipelineRun): Promise<v
     const combinedVoiceStyle = `${langInfo.ttsDirective} ${input.voiceStyle || 'Clear, authoritative documentary narrator'}`.trim();
 
     const voiceovers: VoiceoverClip[] = [];
-    for (const scene of storyboard) {
+    for (let idx = 0; idx < storyboard.length; idx++) {
+      const scene = storyboard[idx];
+      if (idx > 0) {
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+      }
       const audioFile = `voice_${String(scene.sceneNumber).padStart(2, '0')}.wav`;
       const audioPath = path.join(runDir, audioFile);
 
-      const ttsResponse = await withRetry(() =>
-        getTtsAi().models.generateContent({
-          model: 'gemini-3.8-flash-lite-tts',
+      const ttsResponse = await generateSpeechWithFreeFallback(
+        {
           contents: [
             {
               role: 'user',
@@ -750,7 +753,8 @@ export async function runDownstreamProductionStages(run: PipelineRun): Promise<v
               },
             },
           },
-        })
+        },
+        scene.sceneNumber
       );
 
       const base64Audio = ttsResponse.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;

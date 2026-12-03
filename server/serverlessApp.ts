@@ -225,7 +225,9 @@ export function mountStatelessAgentRoutes(app: Express): void {
       });
       res.json(result);
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Voiceover Agent failed' });
+      const msg = err instanceof Error ? err.message : 'Voiceover Agent failed';
+      const status = msg.includes('429') || msg.toLowerCase().includes('rate limit') ? 429 : 400;
+      res.status(status).json({ error: msg });
     }
   });
 }

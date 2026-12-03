@@ -335,22 +335,56 @@ export default function App() {
       // 4. Voiceover Agent (Gemini 3.8 TTS per scene)
       markStage('voiceover', 'running', `Synthesizing ${storyboard.length} WAV tracks...`);
       const voiceovers: VoiceoverClip[] = [];
-      for (const scene of storyboard) {
-        const voRes = await fetch('/api/agents/voiceover', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            sceneNumber: scene.sceneNumber,
-            narration: scene.narration,
-            voiceName: payload.voiceName,
-            voiceStyle: payload.voiceStyle,
-            language: payload.language,
-          }),
-        });
-        const voData = await parseApiJson<VoiceoverClip & { error?: string }>(voRes);
-        if (!voRes.ok || !voData.audioUrl) {
-          markStage('voiceover', 'error', undefined, voData.error || 'Voiceover Agent failed');
-          throw new Error(voData.error || 'Voiceover Agent failed');
+      for (let idx = 0; idx < storyboard.length; idx++) {
+        const scene = storyboard[idx];
+        if (idx > 0) {
+          await new Promise((resolve) => setTimeout(resolve, 1200));
+        }
+
+        let voData: (VoiceoverClip & { error?: string }) | null = null;
+        let lastErrMsg = 'Voiceover Agent failed';
+        for (let attempt = 0; attempt < 3; attempt++) {
+          markStage(
+            'voiceover',
+            'running',
+            `Synthesizing scene ${scene.sceneNumber} of ${storyboard.length} (${payload.voiceName})...`
+          );
+          const voRes = await fetch('/api/agents/voiceover', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              sceneNumber: scene.sceneNumber,
+              narration: scene.narration,
+              voiceName: payload.voiceName,
+              voiceStyle: payload.voiceStyle,
+              language: payload.language,
+            }),
+          });
+          const parsed = await parseApiJson<VoiceoverClip & { error?: string }>(voRes);
+          if (voRes.ok && parsed.audioUrl) {
+            voData = parsed;
+            break;
+          }
+          lastErrMsg = parsed.error || `Voiceover Agent failed (HTTP ${voRes.status})`;
+          const isRateLimit =
+            voRes.status === 429 ||
+            lastErrMsg.includes('429') ||
+            lastErrMsg.toLowerCase().includes('rate limit');
+          if (!isRateLimit || attempt === 2) {
+            markStage('voiceover', 'error', undefined, lastErrMsg);
+            throw new Error(lastErrMsg);
+          }
+          markStage(
+            'voiceover',
+            'running',
+            `Free-tier rate limit pause on scene ${scene.sceneNumber} — retrying in 15s...`
+          );
+          await new Promise((resolve) => setTimeout(resolve, 15000));
+        }
+
+        if (!voData) {
+          markStage('voiceover', 'error', undefined, lastErrMsg);
+          throw new Error(lastErrMsg);
         }
         voiceovers.push({ ...voData, status: 'completed' });
         updateLocalRun((r) => ({ ...r, voiceovers: [...voiceovers] }));

@@ -9,7 +9,12 @@ import {
   type VideoLanguage,
   type VoicePersona,
 } from '../src/types/pipeline.js';
-import { formatGeminiError, generateContentWithFreeFallback, getTtsAi, withRetry } from './geminiClient.js';
+import {
+  formatGeminiError,
+  generateContentWithFreeFallback,
+  generateLiteContentWithFreeFallback,
+  generateSpeechWithFreeFallback,
+} from './geminiClient.js';
 import { buildSceneKeyframeSvg } from './svgBuilder.js';
 import { sanitizeExternalUrls } from './urlUtils.js';
 
@@ -183,7 +188,7 @@ Gather 6 to 8 concrete, factual, verifiable points with exact figures, dates, or
     groundedText = directResp.text || baseSourceSummary;
   }
 
-  const structureResp = await generateContentWithFreeFallback({
+  const structureResp = await generateLiteContentWithFreeFallback({
     contents: `Convert the following research notes into a structured Fact DB array of 6-8 entries.
 Write category, claim, and metricOrDetail in ${langInfo.promptName}.
 Include sourceTitle and sourceUrl from the provided grounding sources when available.
@@ -320,7 +325,7 @@ export async function statelessAssets(params: {
   aspectRatio: AspectRatio;
 }): Promise<{ assets: ScenePromptAsset[] }> {
   const { masterPlan, storyboard, aspectRatio } = params;
-  const resp = await generateContentWithFreeFallback({
+  const resp = await generateLiteContentWithFreeFallback({
     contents: `You are the Asset Agent & Prompt Builder.
 Design ${storyboard.length} cohesive visual asset specifications and video-generation prompts matching this Storyboard:
 Project: ${masterPlan.projectTitle}
@@ -458,9 +463,8 @@ export async function statelessVoiceover(params: {
   const langInfo = VIDEO_LANGUAGES[language];
   const combinedStyle = `${langInfo.ttsDirective} ${params.voiceStyle || 'Clear, authoritative documentary narrator'}`.trim();
   try {
-    const ttsResponse = await withRetry(() =>
-      getTtsAi().models.generateContent({
-        model: 'gemini-3.8-flash-lite-tts',
+    const ttsResponse = await generateSpeechWithFreeFallback(
+      {
         contents: [
           {
             role: 'user',
@@ -482,7 +486,8 @@ export async function statelessVoiceover(params: {
             },
           },
         },
-      })
+      },
+      params.sceneNumber
     );
 
     const base64Audio = ttsResponse.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
