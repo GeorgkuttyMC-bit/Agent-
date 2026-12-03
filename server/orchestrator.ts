@@ -3,20 +3,21 @@ import crypto from 'crypto';
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
-import type {
-  AgentStageId,
-  AgentStageState,
-  AgentStatus,
-  FactEntry,
-  MasterPlan,
-  PipelineInputConfig,
-  PipelineRun,
-  ScenePromptAsset,
-  StoryboardScene,
-  VideoClipAsset,
-  VideoProvider,
-  VoiceoverClip,
-} from '../src/types/pipeline.ts';
+import {
+  VIDEO_LANGUAGES,
+  type AgentStageId,
+  type AgentStageState,
+  type AgentStatus,
+  type FactEntry,
+  type MasterPlan,
+  type PipelineInputConfig,
+  type PipelineRun,
+  type ScenePromptAsset,
+  type StoryboardScene,
+  type VideoClipAsset,
+  type VideoProvider,
+  type VoiceoverClip,
+} from '../src/types/pipeline.js';
 import { assembleFinalVideo, normalizeUploadedClip, probeMediaDuration } from './ffmpegEngine.ts';
 import {
   formatGeminiError,
@@ -264,23 +265,28 @@ async function executeFullPipeline(run: PipelineRun, pdfBuffer?: Buffer): Promis
     .filter(Boolean)
     .join('\n\n');
 
+  const language = input.language || 'en';
+  const langInfo = VIDEO_LANGUAGES[language];
+
   try {
     // ------------------------------------------------------------------
     // 1. GEMINI MASTER ORCHESTRATOR
     // ------------------------------------------------------------------
-    await setStageStatus(run, 'orchestrator', 'running', 'Analyzing brief and dispatching parallel agents...');
+    await setStageStatus(run, 'orchestrator', 'running', `Analyzing brief (${langInfo.label}) and dispatching parallel agents...`);
 
     const masterParts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
     if (pdfPart) masterParts.push(pdfPart);
     masterParts.push({
       text: `You are the Gemini Master Orchestrator for a multi-agent video production pipeline.
 Analyze the user's input sources and produce a cohesive production plan for ${input.sceneCount} scenes in ${input.aspectRatio} format.
+TARGET VIDEO LANGUAGE: ${langInfo.promptName}.
+Write projectTitle, thesis, targetAudience, narrativeArc, and agentDirectives strictly in ${langInfo.promptName}, even if the source brief or documents are in a different language.
 
 ${baseSourceSummary}
 
 Return JSON strictly matching the schema with clear, concrete directives for:
 - Research Agent (what facts, metrics, and verifiable claims to extract)
-- Script Agent (narrative arc, pacing, voice tone for ${input.voiceStyle})
+- Script Agent (narrative arc, pacing, voice tone for ${input.voiceStyle} in ${langInfo.promptName})
 - Asset Agent (visual art direction, color system, and motion prompt cues).`,
     });
 
@@ -351,6 +357,7 @@ Return JSON strictly matching the schema with clear, concrete directives for:
         researchParts.push({
           text: `You are the Research Agent building a verified Fact DB.
 Project: ${masterPlan.projectTitle}
+Target Language: ${langInfo.promptName}
 Research Focus: ${masterPlan.agentDirectives.researchFocus}
 
 ${baseSourceSummary}
@@ -393,6 +400,7 @@ Gather 6 to 10 concrete, factual, verifiable points with exact figures, dates, o
 
         const structureResp = await generateContentWithFreeFallback({
           contents: `Convert the following research notes into a structured Fact DB array of 6-8 entries.
+Write category, claim, and metricOrDetail in ${langInfo.promptName}.
 Include sourceTitle and sourceUrl from the provided grounding sources when available (otherwise reference the PDF/Topic).
 
 Research Notes:
@@ -448,6 +456,7 @@ ${JSON.stringify(sources)}`,
         if (pdfPart) scriptParts.push(pdfPart);
         scriptParts.push({
           text: `You are the Script Agent producing a tight ${input.sceneCount}-scene video Storyboard.
+TARGET OUTPUT LANGUAGE: ${langInfo.promptName}
 Project Title: ${masterPlan.projectTitle}
 Thesis: ${masterPlan.thesis}
 Audience: ${masterPlan.targetAudience}
@@ -458,8 +467,9 @@ Source Context:
 ${baseSourceSummary}
 
 Rules for each scene:
-- Keep narration crisp, natural for spoken voiceover (~18 to 32 words per scene, 6-11 seconds spoken).
-- Provide a vivid visualDescription, cameraDirection, concise onScreenCaption (<= 65 chars), and a crisp keyStatLabel + keyStatValue highlight.`,
+- Write title, narration, onScreenCaption (<= 65 chars), keyStatLabel, and keyStatValue strictly in ${langInfo.promptName}.
+- Keep narration crisp, natural, and idiomatic for spoken voiceover in ${langInfo.promptName} (~18 to 32 words per scene, 6-11 seconds spoken).
+- Write visualDescription and cameraDirection clearly in English so external AI video prompt builders work accurately.`,
         });
 
         const scriptResp = await generateContentWithFreeFallback({
@@ -708,6 +718,9 @@ export async function runDownstreamProductionStages(run: PipelineRun): Promise<v
       `Synthesizing ${storyboard.length} narration tracks via Gemini TTS (${input.voiceName})...`
     );
 
+    const langInfo = VIDEO_LANGUAGES[input.language || 'en'];
+    const combinedVoiceStyle = `${langInfo.ttsDirective} ${input.voiceStyle || 'Clear, authoritative documentary narrator'}`.trim();
+
     const voiceovers: VoiceoverClip[] = [];
     for (const scene of storyboard) {
       const audioFile = `voice_${String(scene.sceneNumber).padStart(2, '0')}.wav`;
@@ -723,7 +736,7 @@ export async function runDownstreamProductionStages(run: PipelineRun): Promise<v
                 {
                   text: scene.narration,
                   speechMetadata: {
-                    style: input.voiceStyle || 'Clear, authoritative documentary narrator',
+                    style: combinedVoiceStyle,
                   },
                 },
               ],
@@ -840,6 +853,7 @@ export async function runDownstreamProductionStages(run: PipelineRun): Promise<v
       width,
       height,
       burnSubtitles: input.burnSubtitles,
+      language: input.language || 'en',
       scenes: storyboard.map((scene) => {
         const clip = videoClips.find((c) => c.sceneNumber === scene.sceneNumber);
         const vo = voiceovers.find((v) => v.sceneNumber === scene.sceneNumber);
@@ -1005,6 +1019,7 @@ export async function replaceSceneClipAndReassemble(params: {
       width,
       height,
       burnSubtitles: run.input.burnSubtitles,
+      language: run.input.language || 'en',
       scenes: run.storyboard.map((sc) => {
         const clip = run.videoClips.find((c) => c.sceneNumber === sc.sceneNumber);
         const vo = run.voiceovers.find((v) => v.sceneNumber === sc.sceneNumber);

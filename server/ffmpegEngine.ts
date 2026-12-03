@@ -2,7 +2,7 @@ import { execFile } from 'child_process';
 import fs from 'fs/promises';
 import path from 'path';
 import { promisify } from 'util';
-import type { CameraMotion, FinalVideoOutput, VideoChapter } from '../src/types/pipeline.ts';
+import type { CameraMotion, FinalVideoOutput, VideoChapter, VideoLanguage } from '../src/types/pipeline.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -160,10 +160,11 @@ export interface AssembleFinalParams {
   width: number;
   height: number;
   burnSubtitles: boolean;
+  language?: VideoLanguage;
 }
 
 export async function assembleFinalVideo(params: AssembleFinalParams): Promise<FinalVideoOutput> {
-  const { runDir, runId, scenes, width, height, burnSubtitles } = params;
+  const { runDir, runId, scenes, width, height, burnSubtitles, language = 'en' } = params;
   const ffmpegSteps: string[] = [];
   const chapters: VideoChapter[] = [];
   const segmentFiles: string[] = [];
@@ -259,6 +260,7 @@ export async function assembleFinalVideo(params: AssembleFinalParams): Promise<F
     await fs.writeFile(srtPath, srtBlocks.join('\n'), 'utf8');
     ffmpegSteps.push('Generated time-aligned SRT subtitle track for scene captions.');
 
+    const subtitleFont = language === 'ml' ? 'Noto Sans Malayalam' : 'Liberation Sans';
     await execFileAsync(
       'ffmpeg',
       [
@@ -270,7 +272,7 @@ export async function assembleFinalVideo(params: AssembleFinalParams): Promise<F
         '-i',
         'concat.txt',
         '-vf',
-        "subtitles=subtitles.srt:force_style='FontName=Liberation Sans,FontSize=17,PrimaryColour=&H00F8FAFC,OutlineColour=&H000B0D11,BackColour=&H900B0D11,BorderStyle=3,Outline=1,MarginV=26'",
+        `subtitles=subtitles.srt:force_style='FontName=${subtitleFont},FontSize=17,PrimaryColour=&H00F8FAFC,OutlineColour=&H000B0D11,BackColour=&H900B0D11,BorderStyle=3,Outline=1,MarginV=26'`,
         '-c:v',
         'libx264',
         '-preset',

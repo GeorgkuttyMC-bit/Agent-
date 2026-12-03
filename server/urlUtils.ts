@@ -1,5 +1,11 @@
 import type { Express } from 'express';
 import path from 'path';
+import type { VideoLanguage } from '../src/types/pipeline.js';
+
+export function sanitizeVideoLanguage(raw: unknown): VideoLanguage {
+  if (raw === 'ml' || raw === 'de' || raw === 'en') return raw;
+  return 'en';
+}
 
 export function sanitizeExternalUrls(rawUrls: string[]): string[] {
   const valid: string[] = [];

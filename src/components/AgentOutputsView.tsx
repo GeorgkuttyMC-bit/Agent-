@@ -1,6 +1,6 @@
 import { Check, Copy, ExternalLink, RefreshCw, Search } from 'lucide-react';
 import { useState } from 'react';
-import type { CameraMotion, PipelineRun } from '../types/pipeline';
+import { VIDEO_LANGUAGES, type CameraMotion, type PipelineRun } from '../types/pipeline';
 
 interface AgentOutputsViewProps {
   run: PipelineRun;
@@ -69,6 +69,8 @@ export function AgentOutputsView({ run, initialTab = 'research', onUpdateScene }
               </h2>
             </div>
             <div className="flex items-center gap-2 text-xs text-slate-400">
+              <span>{VIDEO_LANGUAGES[run.input.language || 'en'].label}</span>
+              <span aria-hidden="true">·</span>
               <span>{run.input.aspectRatio}</span>
               <span aria-hidden="true">·</span>
               <span className="tabular-nums">{run.input.sceneCount} Scenes</span>

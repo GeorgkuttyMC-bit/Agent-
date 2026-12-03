@@ -1,11 +1,13 @@
 import { Type } from '@google/genai';
-import type {
-  AspectRatio,
-  FactEntry,
-  MasterPlan,
-  ScenePromptAsset,
-  StoryboardScene,
-  VoicePersona,
+import {
+  VIDEO_LANGUAGES,
+  type AspectRatio,
+  type FactEntry,
+  type MasterPlan,
+  type ScenePromptAsset,
+  type StoryboardScene,
+  type VideoLanguage,
+  type VoicePersona,
 } from '../src/types/pipeline.js';
 import { formatGeminiError, generateContentWithFreeFallback, getTtsAi, withRetry } from './geminiClient.js';
 import { buildSceneKeyframeSvg } from './svgBuilder.js';
@@ -44,10 +46,13 @@ export async function statelessOrchestrate(params: {
   urls: string[];
   pdfBuffer?: Buffer;
   pdfName?: string;
+  language?: VideoLanguage;
   aspectRatio: AspectRatio;
   sceneCount: number;
   voiceStyle: string;
 }): Promise<{ masterPlan: MasterPlan; urls: string[]; pdfBase64?: string }> {
+  const language = params.language || 'en';
+  const langInfo = VIDEO_LANGUAGES[language];
   const urls = sanitizeExternalUrls(params.urls);
   const baseSourceSummary = [
     params.topic ? `Topic Brief:\n${params.topic}` : '',
@@ -65,12 +70,14 @@ export async function statelessOrchestrate(params: {
   parts.push({
     text: `You are the Gemini Master Orchestrator for a multi-agent video production pipeline.
 Analyze the user's input sources and produce a cohesive production plan for ${params.sceneCount} scenes in ${params.aspectRatio} format.
+TARGET VIDEO LANGUAGE: ${langInfo.promptName}.
+Write projectTitle, thesis, targetAudience, narrativeArc, and agentDirectives strictly in ${langInfo.promptName}, even if the source brief or documents are in a different language.
 
 ${baseSourceSummary}
 
 Return JSON strictly matching the schema with clear, concrete directives for:
 - Research Agent (what facts, metrics, and verifiable claims to extract)
-- Script Agent (narrative arc, pacing, voice tone for ${params.voiceStyle})
+- Script Agent (narrative arc, pacing, voice tone for ${params.voiceStyle} in ${langInfo.promptName})
 - Asset Agent (visual art direction, color system, and motion prompt cues).`,
   });
 
@@ -122,7 +129,10 @@ export async function statelessResearch(params: {
   topic: string;
   urls: string[];
   pdfBase64?: string;
+  language?: VideoLanguage;
 }): Promise<{ factDb: FactEntry[]; groundingSources: { title: string; uri: string }[] }> {
+  const language = params.language || 'en';
+  const langInfo = VIDEO_LANGUAGES[language];
   const urls = sanitizeExternalUrls(params.urls || []);
   const baseSourceSummary = [
     params.topic ? `Topic Brief:\n${params.topic}` : '',
@@ -138,6 +148,7 @@ export async function statelessResearch(params: {
   parts.push({
     text: `You are the Research Agent building a verified Fact DB.
 Project: ${params.masterPlan.projectTitle}
+Target Language: ${langInfo.promptName}
 Research Focus: ${params.masterPlan.agentDirectives.researchFocus}
 
 ${baseSourceSummary}
@@ -174,6 +185,7 @@ Gather 6 to 8 concrete, factual, verifiable points with exact figures, dates, or
 
   const structureResp = await generateContentWithFreeFallback({
     contents: `Convert the following research notes into a structured Fact DB array of 6-8 entries.
+Write category, claim, and metricOrDetail in ${langInfo.promptName}.
 Include sourceTitle and sourceUrl from the provided grounding sources when available.
 
 Research Notes:
@@ -219,7 +231,10 @@ export async function statelessScript(params: {
   urls: string[];
   pdfBase64?: string;
   sceneCount: number;
+  language?: VideoLanguage;
 }): Promise<{ storyboard: StoryboardScene[] }> {
+  const language = params.language || 'en';
+  const langInfo = VIDEO_LANGUAGES[language];
   const urls = sanitizeExternalUrls(params.urls || []);
   const baseSourceSummary = [
     params.topic ? `Topic Brief:\n${params.topic}` : '',
@@ -234,6 +249,7 @@ export async function statelessScript(params: {
   }
   parts.push({
     text: `You are the Script Agent producing a tight ${params.sceneCount}-scene video Storyboard.
+TARGET OUTPUT LANGUAGE: ${langInfo.promptName}
 Project Title: ${params.masterPlan.projectTitle}
 Thesis: ${params.masterPlan.thesis}
 Audience: ${params.masterPlan.targetAudience}
@@ -244,8 +260,9 @@ Source Context:
 ${baseSourceSummary}
 
 Rules for each scene:
-- Keep narration crisp, natural for spoken voiceover (~18 to 32 words per scene, 6-11 seconds spoken).
-- Provide a vivid visualDescription, cameraDirection, concise onScreenCaption (<= 65 chars), and a crisp keyStatLabel + keyStatValue highlight.`,
+- Write title, narration, onScreenCaption (<= 65 chars), keyStatLabel, and keyStatValue strictly in ${langInfo.promptName}.
+- Keep narration crisp, natural, and idiomatic for spoken voiceover in ${langInfo.promptName} (~18 to 32 words per scene, 6-11 seconds spoken).
+- Write visualDescription and cameraDirection clearly in English so external AI video prompt builders work accurately.`,
   });
 
   const resp = await generateContentWithFreeFallback({
@@ -427,6 +444,7 @@ export async function statelessVoiceover(params: {
   narration: string;
   voiceName: VoicePersona;
   voiceStyle: string;
+  language?: VideoLanguage;
 }): Promise<{
   sceneNumber: number;
   voiceName: VoicePersona;
@@ -436,6 +454,9 @@ export async function statelessVoiceover(params: {
   audioUrl: string;
   audioFile: string;
 }> {
+  const language = params.language || 'en';
+  const langInfo = VIDEO_LANGUAGES[language];
+  const combinedStyle = `${langInfo.ttsDirective} ${params.voiceStyle || 'Clear, authoritative documentary narrator'}`.trim();
   try {
     const ttsResponse = await withRetry(() =>
       getTtsAi().models.generateContent({
@@ -447,7 +468,7 @@ export async function statelessVoiceover(params: {
               {
                 text: params.narration,
                 speechMetadata: {
-                  style: params.voiceStyle || 'Clear, authoritative documentary narrator',
+                  style: combinedStyle,
                 },
               },
             ],

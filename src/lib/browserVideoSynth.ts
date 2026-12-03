@@ -92,7 +92,7 @@ function drawMotionFrame(
 
   if (caption) {
     ctx.save();
-    ctx.font = '600 22px "Plus Jakarta Sans", sans-serif';
+    ctx.font = '600 22px "Plus Jakarta Sans", "Noto Sans Malayalam", sans-serif';
     const textW = Math.min(width - 120, ctx.measureText(caption).width + 40);
     const boxX = (width - textW) / 2;
     const boxY = height - 68;

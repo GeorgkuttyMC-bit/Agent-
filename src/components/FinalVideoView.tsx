@@ -1,6 +1,6 @@
 import { Download, FileJson, Loader2, Play } from 'lucide-react';
 import { useRef } from 'react';
-import type { PipelineRun } from '../types/pipeline';
+import { VIDEO_LANGUAGES, type PipelineRun } from '../types/pipeline';
 
 interface FinalVideoViewProps {
   run: PipelineRun;
@@ -52,7 +52,9 @@ export function FinalVideoView({ run }: FinalVideoViewProps) {
       <section className="rounded-xl border border-[#222632] bg-[#13161D] p-5 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#1E222E] pb-4">
           <div>
-            <div className="text-xs font-medium text-emerald-400">Final MP4 Video Ready</div>
+            <div className="text-xs font-medium text-emerald-400">
+              Final Video Ready · {VIDEO_LANGUAGES[run.input.language || 'en'].nativeLabel}
+            </div>
             <h2 className="text-xl font-semibold text-slate-100 mt-0.5 text-balance">
               {run.masterPlan?.projectTitle || run.input.topic || 'Studio Production'}
             </h2>

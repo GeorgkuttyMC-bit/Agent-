@@ -74,8 +74,8 @@ export function buildSceneKeyframeSvg(params: KeyframeSvgParams): string {
       <circle cx="${cx}" cy="${cy}" r="${rOuter}" fill="none" stroke="${accent}" stroke-opacity="0.22" stroke-width="1.5" />
       <circle cx="${cx}" cy="${cy}" r="${Math.round(rOuter * 0.72)}" fill="none" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1" stroke-dasharray="6 8" />
       <circle cx="${cx}" cy="${cy}" r="${Math.round(rOuter * 0.45)}" fill="${accent}" fill-opacity="0.12" stroke="${accent}" stroke-opacity="0.55" stroke-width="2" />
-      <text x="${cx}" y="${cy - 8}" text-anchor="middle" fill="#FFFFFF" font-family="Liberation Sans, sans-serif" font-size="${aspectRatio === '16:9' ? 44 : 40}" font-weight="700">${safeStatValue}</text>
-      <text x="${cx}" y="${cy + 26}" text-anchor="middle" fill="#CBD5E1" font-family="Liberation Sans, sans-serif" font-size="16" letter-spacing="1.5">${safeStatLabel.toUpperCase()}</text>
+      <text x="${cx}" y="${cy - 8}" text-anchor="middle" fill="#FFFFFF" font-family="Noto Sans Malayalam, Liberation Sans, sans-serif" font-size="${aspectRatio === '16:9' ? 44 : 40}" font-weight="700">${safeStatValue}</text>
+      <text x="${cx}" y="${cy + 26}" text-anchor="middle" fill="#CBD5E1" font-family="Noto Sans Malayalam, Liberation Sans, sans-serif" font-size="16" letter-spacing="1.5">${safeStatLabel.toUpperCase()}</text>
     `;
   } else if (layoutVariant === 'timeline-frame') {
     const barBaseX = aspectRatio === '16:9' ? 760 : 96;
@@ -119,10 +119,10 @@ export function buildSceneKeyframeSvg(params: KeyframeSvgParams): string {
       <rect x="${cardX}" y="${cardY}" width="${cardW}" height="${cardH}" rx="16" fill="#FFFFFF" fill-opacity="0.04" stroke="#FFFFFF" stroke-opacity="0.15" stroke-width="1.5" />
       <path d="M ${cardX + 36} ${cardY + 260} Q ${cardX + 150} ${cardY + 120}, ${cardX + 260} ${cardY + 210} T ${cardX + cardW - 36} ${cardY + 140}" fill="none" stroke="${accent}" stroke-width="3.5" stroke-opacity="0.9" />
       <circle cx="${cardX + cardW - 36}" cy="${cardY + 140}" r="7" fill="${accent}" />
-      <text x="${cardX + 36}" y="${cardY + 64}" fill="#94A3B8" font-family="Liberation Sans, sans-serif" font-size="14" letter-spacing="2">${safeStatLabel.toUpperCase()}</text>
-      <text x="${cardX + 36}" y="${cardY + 116}" fill="#FFFFFF" font-family="Liberation Sans, sans-serif" font-size="38" font-weight="700">${safeStatValue}</text>
+      <text x="${cardX + 36}" y="${cardY + 64}" fill="#94A3B8" font-family="Noto Sans Malayalam, Liberation Sans, sans-serif" font-size="14" letter-spacing="2">${safeStatLabel.toUpperCase()}</text>
+      <text x="${cardX + 36}" y="${cardY + 116}" fill="#FFFFFF" font-family="Noto Sans Malayalam, Liberation Sans, sans-serif" font-size="38" font-weight="700">${safeStatValue}</text>
       <line x1="${cardX + 36}" y1="${cardY + cardH - 54}" x2="${cardX + cardW - 36}" y2="${cardY + cardH - 54}" stroke="#FFFFFF" stroke-opacity="0.1" />
-      <text x="${cardX + 36}" y="${cardY + cardH - 26}" fill="#CBD5E1" font-family="Liberation Sans, sans-serif" font-size="15">${safeCaption}</text>
+      <text x="${cardX + 36}" y="${cardY + cardH - 26}" fill="#CBD5E1" font-family="Noto Sans Malayalam, Liberation Sans, sans-serif" font-size="15">${safeCaption}</text>
     `;
   }
 
@@ -131,7 +131,7 @@ export function buildSceneKeyframeSvg(params: KeyframeSvgParams): string {
   const titleElements = safeTitleLines
     .map(
       (line, idx) =>
-        `<text x="84" y="${titleStartY + idx * (titleFontSize + 10)}" fill="#F8FAFC" font-family="Liberation Sans, sans-serif" font-size="${titleFontSize}" font-weight="700">${escapeXml(line)}</text>`
+        `<text x="84" y="${titleStartY + idx * (titleFontSize + 10)}" fill="#F8FAFC" font-family="Noto Sans Malayalam, Liberation Sans, sans-serif" font-size="${titleFontSize}" font-weight="700">${escapeXml(line)}</text>`
     )
     .join('');
 
@@ -139,7 +139,7 @@ export function buildSceneKeyframeSvg(params: KeyframeSvgParams): string {
   const descElements = safeDescLines
     .map(
       (line, idx) =>
-        `<text x="84" y="${descStartY + idx * 28}" fill="#94A3B8" font-family="Liberation Sans, sans-serif" font-size="20">${escapeXml(line)}</text>`
+        `<text x="84" y="${descStartY + idx * 28}" fill="#94A3B8" font-family="Noto Sans Malayalam, Liberation Sans, sans-serif" font-size="20">${escapeXml(line)}</text>`
     )
     .join('');
 
@@ -167,13 +167,13 @@ export function buildSceneKeyframeSvg(params: KeyframeSvgParams): string {
   <rect width="${width}" height="${height}" fill="url(#glow)" />
   ${gridLines.join('')}
   <rect x="44" y="44" width="${width - 88}" height="${height - 88}" rx="18" fill="none" stroke="#FFFFFF" stroke-opacity="0.1" stroke-width="1" />
-  <text x="84" y="102" fill="${accent}" font-family="Liberation Sans, sans-serif" font-size="16" font-weight="700" letter-spacing="3">${sceneTag}</text>
-  <text x="${width - 84}" y="102" text-anchor="end" fill="#64748B" font-family="Liberation Sans, sans-serif" font-size="15">${safeProject}</text>
+  <text x="84" y="102" fill="${accent}" font-family="Noto Sans Malayalam, Liberation Sans, sans-serif" font-size="16" font-weight="700" letter-spacing="3">${sceneTag}</text>
+  <text x="${width - 84}" y="102" text-anchor="end" fill="#64748B" font-family="Noto Sans Malayalam, Liberation Sans, sans-serif" font-size="15">${safeProject}</text>
   <line x1="84" y1="128" x2="${width - 84}" y2="128" stroke="#FFFFFF" stroke-opacity="0.09" stroke-width="1" />
   ${titleElements}
   ${descElements}
   ${visualMotif}
   <line x1="84" y1="${height - 96}" x2="${width - 84}" y2="${height - 96}" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="1" />
-  <text x="84" y="${height - 64}" fill="#64748B" font-family="Liberation Sans, sans-serif" font-size="14">${escapeXml(scene.cameraDirection.slice(0, 72))}</text>
+  <text x="84" y="${height - 64}" fill="#64748B" font-family="Noto Sans Malayalam, Liberation Sans, sans-serif" font-size="14">${escapeXml(scene.cameraDirection.slice(0, 72))}</text>
 </svg>`;
 }

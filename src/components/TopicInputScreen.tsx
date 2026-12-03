@@ -1,16 +1,19 @@
 import { ExternalLink, FileText, Globe, Play, Plus, Trash2, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
-import type {
-  AspectRatio,
-  ServerCapabilities,
-  VideoProvider,
-  VoicePersona,
+import {
+  VIDEO_LANGUAGES,
+  type AspectRatio,
+  type ServerCapabilities,
+  type VideoLanguage,
+  type VideoProvider,
+  type VoicePersona,
 } from '../types/pipeline';
 
 export interface TopicSubmissionPayload {
   topic: string;
   urls: string[];
   pdfFile: File | null;
+  language: VideoLanguage;
   aspectRatio: AspectRatio;
   sceneCount: number;
   voiceName: VoicePersona;
@@ -86,6 +89,7 @@ export function TopicInputScreen({
   const [urlInput, setUrlInput] = useState('');
   const [urls, setUrls] = useState<string[]>([]);
   const [pdfFile, setPdfFile] = useState<File | null>(null);
+  const [language, setLanguage] = useState<VideoLanguage>('en');
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>('16:9');
   const [sceneCount, setSceneCount] = useState<number>(4);
   const [voiceName, setVoiceName] = useState<VoicePersona>('Kore');
@@ -139,6 +143,7 @@ export function TopicInputScreen({
       topic: topic.trim(),
       urls,
       pdfFile,
+      language,
       aspectRatio,
       sceneCount,
       voiceName,
@@ -298,7 +303,25 @@ export function TopicInputScreen({
         </div>
 
         {/* Production Configuration Grid */}
-        <div className="pt-4 border-t border-[#1E222E] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="pt-4 border-t border-[#1E222E] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+          <div className="space-y-1.5">
+            <label htmlFor="video-language" className="block text-xs font-medium text-slate-400">
+              Video Language
+            </label>
+            <select
+              id="video-language"
+              value={language}
+              onChange={(e) => setLanguage(e.target.value as VideoLanguage)}
+              className="w-full rounded-lg border border-[#232836] bg-[#0D1016] px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-blue-500"
+            >
+              {(Object.keys(VIDEO_LANGUAGES) as VideoLanguage[]).map((code) => (
+                <option key={code} value={code}>
+                  {VIDEO_LANGUAGES[code].nativeLabel}
+                </option>
+              ))}
+            </select>
+          </div>
+
           <div className="space-y-1.5">
             <span className="block text-xs font-medium text-slate-400">Aspect Ratio</span>
             <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#0D1016] border border-[#232836]">
@@ -365,7 +388,9 @@ export function TopicInputScreen({
               onChange={(e) => setVideoProvider(e.target.value as VideoProvider)}
               className="w-full rounded-lg border border-[#232836] bg-[#0D1016] px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-blue-500"
             >
-              <option value="motion-synthesis">FFmpeg Motion Synthesis (Auto)</option>
+              <option value="motion-synthesis">
+                {capabilities?.serverlessMode ? 'Browser Motion Synthesis (Auto)' : 'FFmpeg Motion Synthesis (Auto)'}
+              </option>
               <option value="haiper">Haiper AI (Free + Auto Motion)</option>
               <option value="pixverse">PixVerse (Free + Auto Motion)</option>
               <option value="ltx">LTX Studio (Free + Auto Motion)</option>

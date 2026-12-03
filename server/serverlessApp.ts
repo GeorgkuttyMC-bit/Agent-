@@ -15,7 +15,7 @@ import {
   statelessScript,
   statelessVoiceover,
 } from './statelessAgents.js';
-import { parseUrlsField, validatePdfUpload } from './urlUtils.js';
+import { parseUrlsField, sanitizeVideoLanguage, validatePdfUpload } from './urlUtils.js';
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -101,6 +101,7 @@ export function mountStatelessAgentRoutes(app: Express): void {
       }
 
       const aspectRatio: AspectRatio = req.body.aspectRatio === '9:16' ? '9:16' : '16:9';
+      const language = sanitizeVideoLanguage(req.body.language);
       const parsedScenes = parseInt(String(req.body.sceneCount || '4'), 10);
       const sceneCount = Math.max(2, Math.min(6, Number.isFinite(parsedScenes) ? parsedScenes : 4));
       const voiceStyle =
@@ -113,6 +114,7 @@ export function mountStatelessAgentRoutes(app: Express): void {
         urls: rawUrls,
         pdfBuffer,
         pdfName,
+        language,
         aspectRatio,
         sceneCount,
         voiceStyle,
@@ -125,17 +127,24 @@ export function mountStatelessAgentRoutes(app: Express): void {
 
   app.post('/api/agents/research', async (req, res) => {
     try {
-      const { masterPlan, topic, urls, pdfBase64 } = req.body as {
+      const { masterPlan, topic, urls, pdfBase64, language } = req.body as {
         masterPlan: MasterPlan;
         topic: string;
         urls: string[];
         pdfBase64?: string;
+        language?: unknown;
       };
       if (!masterPlan) {
         res.status(400).json({ error: 'masterPlan is required' });
         return;
       }
-      const result = await statelessResearch({ masterPlan, topic: topic || '', urls: urls || [], pdfBase64 });
+      const result = await statelessResearch({
+        masterPlan,
+        topic: topic || '',
+        urls: urls || [],
+        pdfBase64,
+        language: sanitizeVideoLanguage(language),
+      });
       res.json(result);
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Research Agent failed' });
@@ -144,12 +153,13 @@ export function mountStatelessAgentRoutes(app: Express): void {
 
   app.post('/api/agents/script', async (req, res) => {
     try {
-      const { masterPlan, topic, urls, pdfBase64, sceneCount } = req.body as {
+      const { masterPlan, topic, urls, pdfBase64, sceneCount, language } = req.body as {
         masterPlan: MasterPlan;
         topic: string;
         urls: string[];
         pdfBase64?: string;
         sceneCount: number;
+        language?: unknown;
       };
       if (!masterPlan) {
         res.status(400).json({ error: 'masterPlan is required' });
@@ -161,6 +171,7 @@ export function mountStatelessAgentRoutes(app: Express): void {
         urls: urls || [],
         pdfBase64,
         sceneCount: Math.max(2, Math.min(6, Number(sceneCount) || 4)),
+        language: sanitizeVideoLanguage(language),
       });
       res.json(result);
     } catch (err) {
@@ -192,11 +203,12 @@ export function mountStatelessAgentRoutes(app: Express): void {
 
   app.post('/api/agents/voiceover', async (req, res) => {
     try {
-      const { sceneNumber, narration, voiceName, voiceStyle } = req.body as {
+      const { sceneNumber, narration, voiceName, voiceStyle, language } = req.body as {
         sceneNumber: number;
         narration: string;
         voiceName: VoicePersona;
         voiceStyle: string;
+        language?: unknown;
       };
       if (!narration?.trim()) {
         res.status(400).json({ error: 'narration is required' });
@@ -209,6 +221,7 @@ export function mountStatelessAgentRoutes(app: Express): void {
         narration: narration.trim(),
         voiceName: safeVoice,
         voiceStyle: voiceStyle || 'Clear, authoritative documentary narrator',
+        language: sanitizeVideoLanguage(language),
       });
       res.json(result);
     } catch (err) {

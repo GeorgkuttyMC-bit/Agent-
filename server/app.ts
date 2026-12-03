@@ -14,7 +14,7 @@ import {
   updateSceneAndRerender,
 } from './orchestrator.js';
 import { mountStatelessAgentRoutes } from './serverlessApp.js';
-import { parseUrlsField, sanitizeExternalUrls, validatePdfUpload } from './urlUtils.js';
+import { parseUrlsField, sanitizeExternalUrls, sanitizeVideoLanguage, validatePdfUpload } from './urlUtils.js';
 import { getServerCapabilities } from './videoProviders.js';
 import type {
   AspectRatio,
@@ -161,12 +161,14 @@ export function createApiApp(): Express {
         : 'motion-synthesis';
 
       const burnSubtitles = req.body.burnSubtitles !== 'false' && req.body.burnSubtitles !== false;
+      const language = sanitizeVideoLanguage(req.body.language);
 
       const input: PipelineInputConfig = {
         topic,
         urls,
         hasPdf: Boolean(pdfBuffer),
         pdfName,
+        language,
         aspectRatio,
         sceneCount,
         voiceName,

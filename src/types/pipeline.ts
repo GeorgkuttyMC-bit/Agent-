@@ -1,5 +1,31 @@
 export type AspectRatio = '16:9' | '9:16';
 
+export type VideoLanguage = 'en' | 'ml' | 'de';
+
+export const VIDEO_LANGUAGES: Record<
+  VideoLanguage,
+  { label: string; nativeLabel: string; promptName: string; ttsDirective: string }
+> = {
+  en: {
+    label: 'English',
+    nativeLabel: 'English',
+    promptName: 'English',
+    ttsDirective: 'Speak in natural, clear English.',
+  },
+  ml: {
+    label: 'Malayalam',
+    nativeLabel: 'മലയാളം (Malayalam)',
+    promptName: 'Malayalam (written in natural Malayalam script / മലയാളം)',
+    ttsDirective: 'Speak in natural, fluent Malayalam.',
+  },
+  de: {
+    label: 'German',
+    nativeLabel: 'Deutsch (German)',
+    promptName: 'German (Deutsch)',
+    ttsDirective: 'Speak in natural, fluent German.',
+  },
+};
+
 export type VoicePersona = 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr';
 
 export type VideoProvider =
@@ -50,6 +76,7 @@ export interface PipelineInputConfig {
   urls: string[];
   hasPdf: boolean;
   pdfName?: string;
+  language?: VideoLanguage;
   aspectRatio: AspectRatio;
   sceneCount: number;
   voiceName: VoicePersona;

@@ -1,6 +1,6 @@
 import { Check, Copy, Download, ExternalLink, Film, Upload, Volume2 } from 'lucide-react';
 import { useRef, useState } from 'react';
-import type { PipelineRun, VideoProvider } from '../types/pipeline';
+import { VIDEO_LANGUAGES, type PipelineRun, type VideoProvider } from '../types/pipeline';
 
 interface VoiceoverVideoViewProps {
   run: PipelineRun;
@@ -81,6 +81,8 @@ export function VoiceoverVideoView({ run, onUploadSceneClip }: VoiceoverVideoVie
             </p>
           </div>
           <div className="flex items-center gap-3 text-xs text-slate-400 font-mono tabular-nums">
+            <span>Lang: {VIDEO_LANGUAGES[run.input.language || 'en'].label}</span>
+            <span aria-hidden="true">·</span>
             <span>Voice: {run.input.voiceName}</span>
             <span aria-hidden="true">·</span>
             <span>Target: {activeToolInfo.label}</span>

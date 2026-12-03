@@ -9,19 +9,20 @@ import {
   assembleFinalVideoInBrowser,
   synthesizeSceneClipInBrowser,
 } from './lib/browserVideoSynth';
-import type {
-  AgentStageId,
-  AgentStageState,
-  CameraMotion,
-  FactEntry,
-  MasterPlan,
-  PipelineRun,
-  ScenePromptAsset,
-  ServerCapabilities,
-  StoryboardScene,
-  VideoClipAsset,
-  VideoProvider,
-  VoiceoverClip,
+import {
+  VIDEO_LANGUAGES,
+  type AgentStageId,
+  type AgentStageState,
+  type CameraMotion,
+  type FactEntry,
+  type MasterPlan,
+  type PipelineRun,
+  type ScenePromptAsset,
+  type ServerCapabilities,
+  type StoryboardScene,
+  type VideoClipAsset,
+  type VideoProvider,
+  type VoiceoverClip,
 } from './types/pipeline';
 
 type WorkspaceTab = 'input' | 'orchestrator' | 'media' | 'final';
@@ -174,6 +175,7 @@ export default function App() {
         urls: payload.urls,
         hasPdf: Boolean(payload.pdfFile),
         pdfName: payload.pdfFile?.name,
+        language: payload.language,
         aspectRatio: payload.aspectRatio,
         sceneCount: payload.sceneCount,
         voiceName: payload.voiceName,
@@ -190,6 +192,7 @@ export default function App() {
       videoClips: [],
     };
     initialRun.stages.input.summary = [
+      `Lang: ${VIDEO_LANGUAGES[payload.language].label}`,
       payload.topic ? `Topic: ${payload.topic.slice(0, 60)}` : null,
       payload.pdfFile ? `PDF: ${payload.pdfFile.name}` : null,
       payload.urls.length > 0 ? `${payload.urls.length} URL(s)` : null,
@@ -232,6 +235,7 @@ export default function App() {
       const orchForm = new FormData();
       orchForm.append('topic', payload.topic);
       orchForm.append('urls', JSON.stringify(payload.urls));
+      orchForm.append('language', payload.language);
       orchForm.append('aspectRatio', payload.aspectRatio);
       orchForm.append('sceneCount', String(payload.sceneCount));
       orchForm.append('voiceStyle', payload.voiceStyle);
@@ -260,7 +264,13 @@ export default function App() {
           const res = await fetch('/api/agents/research', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ masterPlan, topic: payload.topic, urls, pdfBase64 }),
+            body: JSON.stringify({
+              masterPlan,
+              topic: payload.topic,
+              urls,
+              pdfBase64,
+              language: payload.language,
+            }),
           });
           const data = await parseApiJson<{
             factDb?: FactEntry[];
@@ -289,6 +299,7 @@ export default function App() {
               urls,
               pdfBase64,
               sceneCount: payload.sceneCount,
+              language: payload.language,
             }),
           });
           const data = await parseApiJson<{ storyboard?: StoryboardScene[]; error?: string }>(res);
@@ -333,6 +344,7 @@ export default function App() {
             narration: scene.narration,
             voiceName: payload.voiceName,
             voiceStyle: payload.voiceStyle,
+            language: payload.language,
           }),
         });
         const voData = await parseApiJson<VoiceoverClip & { error?: string }>(voRes);
@@ -397,6 +409,7 @@ export default function App() {
       const formData = new FormData();
       formData.append('topic', payload.topic);
       formData.append('urls', JSON.stringify(payload.urls));
+      formData.append('language', payload.language);
       formData.append('aspectRatio', payload.aspectRatio);
       formData.append('sceneCount', String(payload.sceneCount));
       formData.append('voiceName', payload.voiceName);
@@ -458,6 +471,7 @@ export default function App() {
           narration: targetScene.narration,
           voiceName: activeRun.input.voiceName,
           voiceStyle: activeRun.input.voiceStyle,
+          language: activeRun.input.language || 'en',
         }),
       });
       const voData = await parseApiJson<VoiceoverClip & { error?: string }>(voRes);
