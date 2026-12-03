@@ -159,7 +159,12 @@ export function VoiceoverVideoView({ run, onUploadSceneClip }: VoiceoverVideoVie
                     </div>
                     {vo && (
                       <a
-                        href={`${vo.audioUrl}?download=1`}
+                        href={
+                          vo.audioUrl.startsWith('data:') || vo.audioUrl.startsWith('blob:')
+                            ? vo.audioUrl
+                            : `${vo.audioUrl}?download=1`
+                        }
+                        download={vo.audioFile}
                         className="inline-flex items-center gap-1 text-xs text-blue-400 hover:text-blue-300 whitespace-nowrap shrink-0"
                       >
                         <Download className="w-3.5 h-3.5" />
@@ -217,11 +222,16 @@ export function VoiceoverVideoView({ run, onUploadSceneClip }: VoiceoverVideoVie
                       )}
                       {clip && (
                         <a
-                          href={`${clip.videoUrl}?download=1`}
+                          href={
+                            clip.videoUrl.startsWith('data:') || clip.videoUrl.startsWith('blob:')
+                              ? clip.videoUrl
+                              : `${clip.videoUrl}?download=1`
+                          }
+                          download={clip.videoFile}
                           className="inline-flex items-center gap-1 text-xs text-blue-400 hover:text-blue-300 whitespace-nowrap shrink-0"
                         >
                           <Download className="w-3.5 h-3.5" />
-                          <span>MP4</span>
+                          <span>Video</span>
                         </a>
                       )}
                     </div>

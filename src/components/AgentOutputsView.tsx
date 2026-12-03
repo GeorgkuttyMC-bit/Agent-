@@ -457,10 +457,15 @@ export function AgentOutputsView({ run, initialTab = 'research', onUpdateScene }
                         </div>
                         <div className="flex items-center gap-2">
                           <a
-                            href={`${asset.keyframeUrl}?download=1`}
+                            href={
+                              asset.keyframeUrl.startsWith('data:')
+                                ? asset.keyframeUrl
+                                : `${asset.keyframeUrl}?download=1`
+                            }
+                            download={asset.keyframeFile}
                             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[#2A3040] bg-[#181C26] text-xs font-medium text-slate-300 hover:text-white transition-colors whitespace-nowrap shrink-0"
                           >
-                            Download Keyframe PNG
+                            Download Keyframe
                           </a>
                           <button
                             type="button"

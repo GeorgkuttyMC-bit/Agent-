@@ -1,4 +1,3 @@
-import { Resvg } from '@resvg/resvg-js';
 import fs from 'fs/promises';
 import path from 'path';
 import type { AspectRatio, LayoutVariant, StoryboardScene } from '../src/types/pipeline.ts';
@@ -42,17 +41,16 @@ function sanitizeHexColor(color: string, fallback: string): string {
   return /^#[0-9a-fA-F]{6}$/.test(trimmed) ? trimmed : fallback;
 }
 
-export interface KeyframeRenderParams {
+export interface KeyframeSvgParams {
   scene: StoryboardScene;
   projectTitle: string;
   aspectRatio: AspectRatio;
   colorPalette: [string, string, string];
   layoutVariant: LayoutVariant;
-  outputPath: string;
 }
 
-export async function renderSceneKeyframePng(params: KeyframeRenderParams): Promise<void> {
-  const { scene, projectTitle, aspectRatio, colorPalette, layoutVariant, outputPath } = params;
+export function buildSceneKeyframeSvg(params: KeyframeSvgParams): string {
+  const { scene, projectTitle, aspectRatio, colorPalette, layoutVariant } = params;
   const width = aspectRatio === '16:9' ? 1280 : 720;
   const height = aspectRatio === '16:9' ? 720 : 1280;
 
@@ -68,7 +66,6 @@ export async function renderSceneKeyframePng(params: KeyframeRenderParams): Prom
   const safeCaption = escapeXml((scene.onScreenCaption || scene.title).slice(0, 56));
   const sceneTag = `SCENE ${String(scene.sceneNumber).padStart(2, '0')}`;
 
-  // Build deterministic architectural geometric motif based on layoutVariant & sceneNumber
   const cx = Math.round(width * (aspectRatio === '16:9' ? 0.77 : 0.5));
   const cy = Math.round(height * (aspectRatio === '16:9' ? 0.48 : 0.68));
   const rOuter = aspectRatio === '16:9' ? 210 : 190;
@@ -116,7 +113,6 @@ export async function renderSceneKeyframePng(params: KeyframeRenderParams): Prom
     }
     visualMotif = cells.join('');
   } else {
-    // editorial-split or quote-card
     const cardX = aspectRatio === '16:9' ? 730 : 80;
     const cardY = aspectRatio === '16:9' ? 170 : 710;
     const cardW = aspectRatio === '16:9' ? 450 : 560;
@@ -149,7 +145,6 @@ export async function renderSceneKeyframePng(params: KeyframeRenderParams): Prom
     )
     .join('');
 
-  // Subtle architectural grid lines
   const gridLines: string[] = [];
   for (let x = 160; x < width; x += 160) {
     gridLines.push(`<line x1="${x}" y1="0" x2="${x}" y2="${height}" stroke="#FFFFFF" stroke-opacity="0.035" stroke-width="1" />`);
@@ -158,7 +153,7 @@ export async function renderSceneKeyframePng(params: KeyframeRenderParams): Prom
     gridLines.push(`<line x1="0" y1="${y}" x2="${width}" y2="${y}" stroke="#FFFFFF" stroke-opacity="0.035" stroke-width="1" />`);
   }
 
-  const svg = `<?xml version="1.0" encoding="UTF-8"?>
+  return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
   <defs>
     <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
@@ -183,7 +178,16 @@ export async function renderSceneKeyframePng(params: KeyframeRenderParams): Prom
   <line x1="84" y1="${height - 96}" x2="${width - 84}" y2="${height - 96}" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="1" />
   <text x="84" y="${height - 64}" fill="#64748B" font-family="Liberation Sans, sans-serif" font-size="14">${escapeXml(scene.cameraDirection.slice(0, 72))}</text>
 </svg>`;
+}
 
+export interface KeyframeRenderParams extends KeyframeSvgParams {
+  outputPath: string;
+}
+
+export async function renderSceneKeyframePng(params: KeyframeRenderParams): Promise<void> {
+  const width = params.aspectRatio === '16:9' ? 1280 : 720;
+  const svg = buildSceneKeyframeSvg(params);
+  const { Resvg } = await import('@resvg/resvg-js');
   const resvg = new Resvg(svg, {
     fitTo: { mode: 'width', value: width },
     font: {
@@ -193,6 +197,6 @@ export async function renderSceneKeyframePng(params: KeyframeRenderParams): Prom
   });
   const rendered = resvg.render();
   const pngBuffer = rendered.asPng();
-  await fs.mkdir(path.dirname(outputPath), { recursive: true });
-  await fs.writeFile(outputPath, pngBuffer);
+  await fs.mkdir(path.dirname(params.outputPath), { recursive: true });
+  await fs.writeFile(params.outputPath, pngBuffer);
 }

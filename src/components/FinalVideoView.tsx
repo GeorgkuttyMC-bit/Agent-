@@ -58,19 +58,56 @@ export function FinalVideoView({ run }: FinalVideoViewProps) {
             </h2>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
-            <a
-              href={`/api/runs/${encodeURIComponent(run.runId)}/export`}
+            <button
+              type="button"
+              onClick={() => {
+                if (run.runId.startsWith('local_')) {
+                  const blob = new Blob(
+                    [
+                      JSON.stringify(
+                        {
+                          runId: run.runId,
+                          createdAt: run.createdAt,
+                          input: run.input,
+                          masterPlan: run.masterPlan,
+                          factDb: run.factDb,
+                          groundingSources: run.groundingSources,
+                          storyboard: run.storyboard,
+                          promptBuilderPack: run.assets,
+                          finalVideo: run.finalVideo,
+                        },
+                        null,
+                        2
+                      ),
+                    ],
+                    { type: 'application/json' }
+                  );
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `${run.runId}-production-bundle.json`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                } else {
+                  window.location.assign(`/api/runs/${encodeURIComponent(run.runId)}/export`);
+                }
+              }}
               className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-[#2A3040] bg-[#181C26] hover:border-slate-500 text-xs font-medium text-slate-200 transition-colors whitespace-nowrap shrink-0"
             >
               <FileJson className="w-4 h-4" />
               <span>Export Bundle (JSON)</span>
-            </a>
+            </button>
             <a
-              href={`${finalVideo.videoUrl}?download=1`}
+              href={
+                finalVideo.videoUrl.startsWith('blob:') || finalVideo.videoUrl.startsWith('data:')
+                  ? finalVideo.videoUrl
+                  : `${finalVideo.videoUrl}?download=1`
+              }
+              download={finalVideo.videoFile}
               className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white transition-colors whitespace-nowrap shrink-0"
             >
               <Download className="w-4 h-4" />
-              <span>Download Final MP4</span>
+              <span>Download Final Video</span>
             </a>
           </div>
         </div>

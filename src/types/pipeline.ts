@@ -186,5 +186,6 @@ export interface VideoToolCapability {
 export interface ServerCapabilities {
   geminiConfigured: boolean;
   ffmpegAvailable: boolean;
+  serverlessMode: boolean;
   providers: Record<VideoProvider, VideoToolCapability>;
 }

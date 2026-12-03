@@ -1,0 +1,485 @@
+import { Type } from '@google/genai';
+import type {
+  AspectRatio,
+  FactEntry,
+  MasterPlan,
+  ScenePromptAsset,
+  StoryboardScene,
+  VoicePersona,
+} from '../src/types/pipeline.ts';
+import { formatGeminiError, generateContentWithFreeFallback, ttsAi, withRetry } from './geminiClient.ts';
+import { sanitizeExternalUrls } from './orchestrator.ts';
+import { buildSceneKeyframeSvg } from './svgRenderer.ts';
+
+function safeJsonParse<T>(rawText: string | undefined, fallback: T): T {
+  if (!rawText) return fallback;
+  const cleaned = rawText
+    .trim()
+    .replace(/^```json\s*/i, '')
+    .replace(/```$/i, '')
+    .trim();
+  try {
+    return JSON.parse(cleaned) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function getWavDurationSec(wavBuffer: Buffer): number {
+  try {
+    if (wavBuffer.length > 44 && wavBuffer.subarray(0, 4).toString('ascii') === 'RIFF') {
+      const byteRate = wavBuffer.readUInt32LE(28);
+      if (byteRate > 0) {
+        return Math.max(1.5, Number(((wavBuffer.length - 44) / byteRate).toFixed(2)));
+      }
+    }
+  } catch {
+    // Fallback below
+  }
+  return 4.0;
+}
+
+export async function statelessOrchestrate(params: {
+  topic: string;
+  urls: string[];
+  pdfBuffer?: Buffer;
+  pdfName?: string;
+  aspectRatio: AspectRatio;
+  sceneCount: number;
+  voiceStyle: string;
+}): Promise<{ masterPlan: MasterPlan; urls: string[]; pdfBase64?: string }> {
+  const urls = sanitizeExternalUrls(params.urls);
+  const baseSourceSummary = [
+    params.topic ? `Topic Brief:\n${params.topic}` : '',
+    urls.length > 0 ? `Reference URLs:\n${urls.join('\n')}` : '',
+    params.pdfBuffer ? `Attached PDF Document: ${params.pdfName || 'document.pdf'}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const pdfBase64 = params.pdfBuffer ? params.pdfBuffer.toString('base64') : undefined;
+  const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
+  if (pdfBase64) {
+    parts.push({ inlineData: { mimeType: 'application/pdf', data: pdfBase64 } });
+  }
+  parts.push({
+    text: `You are the Gemini Master Orchestrator for a multi-agent video production pipeline.
+Analyze the user's input sources and produce a cohesive production plan for ${params.sceneCount} scenes in ${params.aspectRatio} format.
+
+${baseSourceSummary}
+
+Return JSON strictly matching the schema with clear, concrete directives for:
+- Research Agent (what facts, metrics, and verifiable claims to extract)
+- Script Agent (narrative arc, pacing, voice tone for ${params.voiceStyle})
+- Asset Agent (visual art direction, color system, and motion prompt cues).`,
+  });
+
+  const resp = await generateContentWithFreeFallback({
+    contents: { parts },
+    config: {
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          projectTitle: { type: Type.STRING },
+          thesis: { type: Type.STRING },
+          targetAudience: { type: Type.STRING },
+          visualTone: { type: Type.STRING },
+          narrativeArc: { type: Type.ARRAY, items: { type: Type.STRING } },
+          agentDirectives: {
+            type: Type.OBJECT,
+            properties: {
+              researchFocus: { type: Type.STRING },
+              scriptTone: { type: Type.STRING },
+              assetStyle: { type: Type.STRING },
+            },
+            required: ['researchFocus', 'scriptTone', 'assetStyle'],
+          },
+        },
+        required: ['projectTitle', 'thesis', 'targetAudience', 'visualTone', 'narrativeArc', 'agentDirectives'],
+      },
+    },
+  });
+
+  const masterPlan = safeJsonParse<MasterPlan>(resp.text, {
+    projectTitle: params.topic || params.pdfName || 'Untitled Production',
+    thesis: params.topic || 'Visual documentary synthesis.',
+    targetAudience: 'General curious audience',
+    visualTone: 'Clean editorial documentary',
+    narrativeArc: Array.from({ length: params.sceneCount }, (_, i) => `Beat ${i + 1}`),
+    agentDirectives: {
+      researchFocus: 'Extract key verified facts and statistics.',
+      scriptTone: params.voiceStyle,
+      assetStyle: 'Crisp high-contrast architectural motion graphics.',
+    },
+  });
+
+  return { masterPlan, urls, pdfBase64 };
+}
+
+export async function statelessResearch(params: {
+  masterPlan: MasterPlan;
+  topic: string;
+  urls: string[];
+  pdfBase64?: string;
+}): Promise<{ factDb: FactEntry[]; groundingSources: { title: string; uri: string }[] }> {
+  const urls = sanitizeExternalUrls(params.urls || []);
+  const baseSourceSummary = [
+    params.topic ? `Topic Brief:\n${params.topic}` : '',
+    urls.length > 0 ? `Reference URLs:\n${urls.join('\n')}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
+  if (params.pdfBase64) {
+    parts.push({ inlineData: { mimeType: 'application/pdf', data: params.pdfBase64 } });
+  }
+  parts.push({
+    text: `You are the Research Agent building a verified Fact DB.
+Project: ${params.masterPlan.projectTitle}
+Research Focus: ${params.masterPlan.agentDirectives.researchFocus}
+
+${baseSourceSummary}
+
+Gather 6 to 8 concrete, factual, verifiable points with exact figures, dates, or technical details.`,
+  });
+
+  const tools: Array<{ googleSearch?: Record<string, never>; urlContext?: Record<string, never> }> = [
+    { googleSearch: {} },
+  ];
+  if (urls.length > 0) tools.push({ urlContext: {} });
+
+  let groundedText = baseSourceSummary;
+  const groundingSources: { title: string; uri: string }[] = [];
+  try {
+    const groundedResp = await generateContentWithFreeFallback({
+      contents: { parts },
+      config: { tools },
+    });
+    groundedText = groundedResp.text || baseSourceSummary;
+    const chunks = groundedResp.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+    for (const chunk of chunks) {
+      if (chunk.web?.uri) {
+        groundingSources.push({
+          title: chunk.web.title || chunk.web.uri,
+          uri: chunk.web.uri,
+        });
+      }
+    }
+  } catch {
+    const directResp = await generateContentWithFreeFallback({ contents: { parts } });
+    groundedText = directResp.text || baseSourceSummary;
+  }
+
+  const structureResp = await generateContentWithFreeFallback({
+    contents: `Convert the following research notes into a structured Fact DB array of 6-8 entries.
+Include sourceTitle and sourceUrl from the provided grounding sources when available.
+
+Research Notes:
+${groundedText}
+
+Grounding Sources:
+${JSON.stringify(groundingSources)}`,
+    config: {
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            id: { type: Type.STRING },
+            category: { type: Type.STRING },
+            claim: { type: Type.STRING },
+            metricOrDetail: { type: Type.STRING },
+            confidence: { type: Type.STRING },
+            sourceTitle: { type: Type.STRING },
+            sourceUrl: { type: Type.STRING },
+          },
+          required: ['id', 'category', 'claim', 'metricOrDetail', 'confidence', 'sourceTitle', 'sourceUrl'],
+        },
+      },
+    },
+  });
+
+  const rawFacts = safeJsonParse<FactEntry[]>(structureResp.text, []);
+  const factDb = rawFacts.map((f, idx) => ({
+    ...f,
+    id: f.id || `FACT-${String(idx + 1).padStart(2, '0')}`,
+    confidence:
+      f.confidence === 'Verified' || f.confidence === 'Source-Backed' ? f.confidence : ('Contextual' as const),
+  }));
+
+  return { factDb, groundingSources };
+}
+
+export async function statelessScript(params: {
+  masterPlan: MasterPlan;
+  topic: string;
+  urls: string[];
+  pdfBase64?: string;
+  sceneCount: number;
+}): Promise<{ storyboard: StoryboardScene[] }> {
+  const urls = sanitizeExternalUrls(params.urls || []);
+  const baseSourceSummary = [
+    params.topic ? `Topic Brief:\n${params.topic}` : '',
+    urls.length > 0 ? `Reference URLs:\n${urls.join('\n')}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
+  if (params.pdfBase64) {
+    parts.push({ inlineData: { mimeType: 'application/pdf', data: params.pdfBase64 } });
+  }
+  parts.push({
+    text: `You are the Script Agent producing a tight ${params.sceneCount}-scene video Storyboard.
+Project Title: ${params.masterPlan.projectTitle}
+Thesis: ${params.masterPlan.thesis}
+Audience: ${params.masterPlan.targetAudience}
+Script Tone: ${params.masterPlan.agentDirectives.scriptTone}
+Narrative Arc Beats: ${params.masterPlan.narrativeArc.join(' -> ')}
+
+Source Context:
+${baseSourceSummary}
+
+Rules for each scene:
+- Keep narration crisp, natural for spoken voiceover (~18 to 32 words per scene, 6-11 seconds spoken).
+- Provide a vivid visualDescription, cameraDirection, concise onScreenCaption (<= 65 chars), and a crisp keyStatLabel + keyStatValue highlight.`,
+  });
+
+  const resp = await generateContentWithFreeFallback({
+    contents: { parts },
+    config: {
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            sceneNumber: { type: Type.INTEGER },
+            title: { type: Type.STRING },
+            targetDurationSec: { type: Type.NUMBER },
+            narration: { type: Type.STRING },
+            visualDescription: { type: Type.STRING },
+            cameraDirection: { type: Type.STRING },
+            onScreenCaption: { type: Type.STRING },
+            keyStatLabel: { type: Type.STRING },
+            keyStatValue: { type: Type.STRING },
+          },
+          required: [
+            'sceneNumber',
+            'title',
+            'targetDurationSec',
+            'narration',
+            'visualDescription',
+            'cameraDirection',
+            'onScreenCaption',
+            'keyStatLabel',
+            'keyStatValue',
+          ],
+        },
+      },
+    },
+  });
+
+  const storyboard = safeJsonParse<StoryboardScene[]>(resp.text, [])
+    .slice(0, params.sceneCount)
+    .map((s, idx) => ({
+      ...s,
+      sceneNumber: idx + 1,
+      targetDurationSec: Math.max(4, Math.min(14, Number(s.targetDurationSec) || 7)),
+    }));
+
+  if (storyboard.length === 0) {
+    throw new Error('Script Agent returned an empty storyboard.');
+  }
+  return { storyboard };
+}
+
+export async function statelessAssets(params: {
+  masterPlan: MasterPlan;
+  storyboard: StoryboardScene[];
+  aspectRatio: AspectRatio;
+}): Promise<{ assets: ScenePromptAsset[] }> {
+  const { masterPlan, storyboard, aspectRatio } = params;
+  const resp = await generateContentWithFreeFallback({
+    contents: `You are the Asset Agent & Prompt Builder.
+Design ${storyboard.length} cohesive visual asset specifications and video-generation prompts matching this Storyboard:
+Project: ${masterPlan.projectTitle}
+Visual Tone: ${masterPlan.visualTone}
+Asset Style Directive: ${masterPlan.agentDirectives.assetStyle}
+Aspect Ratio: ${aspectRatio}
+Scenes:
+${storyboard.map((s) => `Scene ${s.sceneNumber}: ${s.title} — ${s.visualDescription}`).join('\n')}
+
+For each scene (1..${storyboard.length}), output:
+- cameraMotion: one of "zoom-in", "zoom-out", "pan-left", "pan-right", "drift"
+- layoutVariant: one of "editorial-split", "metric-spotlight", "timeline-frame", "quote-card", "diagram-grid"
+- colorPalette: array of exactly 3 6-digit hex colors [deepBackgroundHex, secondarySurfaceHex, vibrantAccentHex]
+- masterPrompt, negativePrompt, lightingMood
+- providerPrompts: tailored prompts specifically formatted for "haiper", "pixverse", "ltx", "pika", "hailuo", and "kling".`,
+    config: {
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            sceneNumber: { type: Type.INTEGER },
+            masterPrompt: { type: Type.STRING },
+            negativePrompt: { type: Type.STRING },
+            cameraMotion: { type: Type.STRING },
+            lightingMood: { type: Type.STRING },
+            colorPalette: { type: Type.ARRAY, items: { type: Type.STRING } },
+            layoutVariant: { type: Type.STRING },
+            providerPrompts: {
+              type: Type.OBJECT,
+              properties: {
+                haiper: { type: Type.STRING },
+                pixverse: { type: Type.STRING },
+                ltx: { type: Type.STRING },
+                pika: { type: Type.STRING },
+                hailuo: { type: Type.STRING },
+                kling: { type: Type.STRING },
+              },
+              required: ['haiper', 'pixverse', 'ltx', 'pika', 'hailuo', 'kling'],
+            },
+          },
+          required: [
+            'sceneNumber',
+            'masterPrompt',
+            'negativePrompt',
+            'cameraMotion',
+            'lightingMood',
+            'colorPalette',
+            'layoutVariant',
+            'providerPrompts',
+          ],
+        },
+      },
+    },
+  });
+
+  const specs = safeJsonParse<Omit<ScenePromptAsset, 'keyframeUrl' | 'keyframeFile'>[]>(resp.text, []);
+  const validMotions = new Set(['zoom-in', 'zoom-out', 'pan-left', 'pan-right', 'drift']);
+  const validVariants = new Set([
+    'editorial-split',
+    'metric-spotlight',
+    'timeline-frame',
+    'quote-card',
+    'diagram-grid',
+  ]);
+
+  const assets: ScenePromptAsset[] = storyboard.map((scene, i) => {
+    const spec = specs[i] || specs[0];
+    const palette: [string, string, string] = [
+      spec?.colorPalette?.[0] || '#0D111A',
+      spec?.colorPalette?.[1] || '#172033',
+      spec?.colorPalette?.[2] || '#3B82F6',
+    ];
+    const cameraMotion =
+      spec && validMotions.has(spec.cameraMotion)
+        ? spec.cameraMotion
+        : (['zoom-in', 'pan-right', 'zoom-out', 'pan-left', 'drift'][i % 5] as ScenePromptAsset['cameraMotion']);
+    const layoutVariant =
+      spec && validVariants.has(spec.layoutVariant)
+        ? spec.layoutVariant
+        : (['editorial-split', 'metric-spotlight', 'timeline-frame', 'diagram-grid'][
+            i % 4
+          ] as ScenePromptAsset['layoutVariant']);
+
+    const svg = buildSceneKeyframeSvg({
+      scene,
+      projectTitle: masterPlan.projectTitle,
+      aspectRatio,
+      colorPalette: palette,
+      layoutVariant,
+    });
+    const svgDataUrl = `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`;
+
+    return {
+      sceneNumber: scene.sceneNumber,
+      masterPrompt: spec?.masterPrompt || scene.visualDescription,
+      negativePrompt: spec?.negativePrompt || 'blurry, low contrast, distorted text, watermark',
+      cameraMotion,
+      lightingMood: spec?.lightingMood || 'Soft studio rim lighting',
+      colorPalette: palette,
+      providerPrompts: spec?.providerPrompts || {
+        haiper: `${scene.visualDescription}, editorial lighting`,
+        pixverse: `${scene.visualDescription}, cinematic realism`,
+        ltx: `${scene.visualDescription}, smooth camera movement`,
+        pika: `${scene.visualDescription} -camera ${cameraMotion}`,
+        hailuo: `${scene.visualDescription}, fluid cinematic motion`,
+        kling: `${scene.visualDescription}, cinematic camera`,
+      },
+      layoutVariant,
+      keyframeFile: `keyframe_${String(scene.sceneNumber).padStart(2, '0')}.svg`,
+      keyframeUrl: svgDataUrl,
+    };
+  });
+
+  return { assets };
+}
+
+export async function statelessVoiceover(params: {
+  sceneNumber: number;
+  narration: string;
+  voiceName: VoicePersona;
+  voiceStyle: string;
+}): Promise<{
+  sceneNumber: number;
+  voiceName: VoicePersona;
+  styleUsed: string;
+  durationSec: number;
+  fileSizeBytes: number;
+  audioUrl: string;
+  audioFile: string;
+}> {
+  try {
+    const ttsResponse = await withRetry(() =>
+      ttsAi.models.generateContent({
+        model: 'gemini-3.8-flash-lite-tts',
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: params.narration,
+                speechMetadata: {
+                  style: params.voiceStyle || 'Clear, authoritative documentary narrator',
+                },
+              },
+            ],
+          },
+        ],
+        config: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: params.voiceName || 'Kore' },
+            },
+          },
+        },
+      })
+    );
+
+    const base64Audio = ttsResponse.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+    if (!base64Audio) {
+      throw new Error(`Gemini TTS returned no audio for scene ${params.sceneNumber}.`);
+    }
+
+    const wavBuffer = Buffer.from(base64Audio, 'base64');
+    return {
+      sceneNumber: params.sceneNumber,
+      voiceName: params.voiceName,
+      styleUsed: params.voiceStyle,
+      durationSec: getWavDurationSec(wavBuffer),
+      fileSizeBytes: wavBuffer.length,
+      audioFile: `voice_${String(params.sceneNumber).padStart(2, '0')}.wav`,
+      audioUrl: `data:audio/wav;base64,${base64Audio}`,
+    };
+  } catch (err) {
+    throw new Error(formatGeminiError(err));
+  }
+}

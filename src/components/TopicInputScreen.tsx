@@ -466,11 +466,13 @@ export function TopicInputScreen({
             <span className="mx-2" aria-hidden="true">·</span>
             <span>Gemini 3.8 Flash Lite TTS (Free)</span>
             <span className="mx-2" aria-hidden="true">·</span>
-            <span>FFmpeg H.264 Assembly</span>
+            <span>
+              {capabilities?.serverlessMode ? 'Browser Canvas + WebAudio Assembly' : 'FFmpeg H.264 Assembly'}
+            </span>
           </div>
           <button
             type="submit"
-            disabled={isSubmitting || (capabilities !== null && !capabilities.geminiConfigured)}
+            disabled={isSubmitting}
             className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed text-sm font-semibold text-white transition-colors whitespace-nowrap shrink-0"
           >
             <Play className="w-4 h-4" />

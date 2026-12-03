@@ -1,6 +1,7 @@
 import { Type } from '@google/genai';
 import crypto from 'crypto';
 import fs from 'fs/promises';
+import os from 'os';
 import path from 'path';
 import type {
   AgentStageId,
@@ -26,7 +27,9 @@ import {
 import { renderSceneKeyframePng } from './svgRenderer.ts';
 import { generateSceneVideoClip } from './videoProviders.ts';
 
-export const RUNS_BASE_DIR = path.resolve(process.cwd(), '.studio-runs');
+export const RUNS_BASE_DIR = process.env.VERCEL
+  ? path.join(os.tmpdir(), 'sceneflow-runs')
+  : path.resolve(process.cwd(), '.studio-runs');
 
 type RunListener = (run: PipelineRun) => void;
 const runListeners = new Map<string, Set<RunListener>>();

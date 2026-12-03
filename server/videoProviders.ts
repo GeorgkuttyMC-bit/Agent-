@@ -8,58 +8,66 @@ import type {
 import { checkFfmpegAvailable, probeMediaDuration, renderMotionClip } from './ffmpegEngine.ts';
 
 export async function getServerCapabilities(): Promise<ServerCapabilities> {
-  const ffmpegAvailable = await checkFfmpegAvailable();
+  const isVercel = process.env.VERCEL === '1' || Boolean(process.env.VERCEL_ENV);
+  const ffmpegAvailable = isVercel ? false : await checkFfmpegAvailable();
+  const serverlessMode = isVercel || !ffmpegAvailable;
+  const videoPipelineAvailable = ffmpegAvailable || serverlessMode;
+  const fallbackEngineLabel = ffmpegAvailable ? 'FFmpeg' : 'Browser Canvas';
+
   return {
     geminiConfigured: Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim()),
     ffmpegAvailable,
+    serverlessMode,
     providers: {
       'motion-synthesis': {
-        available: ffmpegAvailable,
-        label: 'FFmpeg Motion Synthesis',
+        available: videoPipelineAvailable,
+        label: ffmpegAvailable ? 'FFmpeg Motion Synthesis' : 'Browser Motion Synthesis',
         freeTier: 'Free · Built-in',
-        note: 'Automatic zero-key video rendering from Asset Agent plates',
+        note: ffmpegAvailable
+          ? 'Automatic zero-key video rendering from Asset Agent plates'
+          : 'Automatic zero-key browser Canvas + WebAudio video rendering',
       },
       haiper: {
-        available: ffmpegAvailable,
+        available: videoPipelineAvailable,
         label: 'Haiper AI',
         freeTier: 'Free',
         webUrl: 'https://haiper.ai',
-        note: 'Free web tool · Prompt Pack + instant FFmpeg fallback or clip import',
+        note: `Free web tool · Prompt Pack + instant ${fallbackEngineLabel} fallback or clip import`,
       },
       pixverse: {
-        available: ffmpegAvailable,
+        available: videoPipelineAvailable,
         label: 'PixVerse',
         freeTier: 'Free',
         webUrl: 'https://app.pixverse.ai',
-        note: 'Free web tool · Prompt Pack + instant FFmpeg fallback or clip import',
+        note: `Free web tool · Prompt Pack + instant ${fallbackEngineLabel} fallback or clip import`,
       },
       ltx: {
-        available: ffmpegAvailable,
+        available: videoPipelineAvailable,
         label: 'LTX Studio',
         freeTier: 'Free',
         webUrl: 'https://ltx.studio',
-        note: 'Free web tool · Prompt Pack + instant FFmpeg fallback or clip import',
+        note: `Free web tool · Prompt Pack + instant ${fallbackEngineLabel} fallback or clip import`,
       },
       pika: {
-        available: ffmpegAvailable,
+        available: videoPipelineAvailable,
         label: 'Pika',
         freeTier: 'Free · Limited',
         webUrl: 'https://pika.art',
-        note: 'Free web tier · Prompt Pack + instant FFmpeg fallback or clip import',
+        note: `Free web tier · Prompt Pack + instant ${fallbackEngineLabel} fallback or clip import`,
       },
       hailuo: {
-        available: ffmpegAvailable,
+        available: videoPipelineAvailable,
         label: 'Hailuo AI',
         freeTier: 'Free · Limited',
         webUrl: 'https://hailuoai.video',
-        note: 'Free web tier · Prompt Pack + instant FFmpeg fallback or clip import',
+        note: `Free web tier · Prompt Pack + instant ${fallbackEngineLabel} fallback or clip import`,
       },
       kling: {
-        available: ffmpegAvailable,
+        available: videoPipelineAvailable,
         label: 'Kling AI',
         freeTier: 'Free · Limited credits',
         webUrl: 'https://klingai.com',
-        note: 'Free credit tier · Prompt Pack + instant FFmpeg fallback or clip import',
+        note: `Free credit tier · Prompt Pack + instant ${fallbackEngineLabel} fallback or clip import`,
       },
     },
   };

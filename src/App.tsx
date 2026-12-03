@@ -5,12 +5,23 @@ import { FinalVideoView } from './components/FinalVideoView';
 import { TopicInputScreen, type TopicSubmissionPayload } from './components/TopicInputScreen';
 import { VoiceoverVideoView } from './components/VoiceoverVideoView';
 import { WorkflowTopology } from './components/WorkflowTopology';
+import {
+  assembleFinalVideoInBrowser,
+  synthesizeSceneClipInBrowser,
+} from './lib/browserVideoSynth';
 import type {
   AgentStageId,
+  AgentStageState,
   CameraMotion,
+  FactEntry,
+  MasterPlan,
   PipelineRun,
+  ScenePromptAsset,
   ServerCapabilities,
+  StoryboardScene,
+  VideoClipAsset,
   VideoProvider,
+  VoiceoverClip,
 } from './types/pipeline';
 
 type WorkspaceTab = 'input' | 'orchestrator' | 'media' | 'final';
@@ -22,11 +33,35 @@ async function parseApiJson<T>(res: Response): Promise<T> {
   } catch {
     if (res.status === 404 || raw.toLowerCase().includes('page could not be found')) {
       throw new Error(
-        'Backend API endpoint not found (404). This app requires the Express + FFmpeg Node server (run via AI Studio preview or "npm start", not static-only hosting).'
+        'API endpoint returned 404. Ensure the serverless /api routes or Node Express server is deployed.'
       );
     }
     throw new Error(raw.slice(0, 180) || `Server returned HTTP ${res.status}`);
   }
+}
+
+function buildInitialStages(): Record<AgentStageId, AgentStageState> {
+  return {
+    input: { id: 'input', label: 'User Input', subtitle: 'Topic / PDF / URL', status: 'completed' },
+    orchestrator: {
+      id: 'orchestrator',
+      label: 'Gemini Master Orchestrator',
+      subtitle: 'Brief & DAG Dispatch',
+      status: 'idle',
+    },
+    research: { id: 'research', label: 'Research Agent', subtitle: 'Fact DB', status: 'idle' },
+    script: { id: 'script', label: 'Script Agent', subtitle: 'Storyboard', status: 'idle' },
+    asset: { id: 'asset', label: 'Asset Agent', subtitle: 'Prompt Builder', status: 'idle' },
+    voiceover: { id: 'voiceover', label: 'Voiceover Agent', subtitle: 'Gemini + TTS', status: 'idle' },
+    video: {
+      id: 'video',
+      label: 'Video Agent',
+      subtitle: 'Haiper · PixVerse · LTX · Pika · Hailuo · Kling',
+      status: 'idle',
+    },
+    editing: { id: 'editing', label: 'Editing Agent', subtitle: 'FFmpeg / Composer', status: 'idle' },
+    final: { id: 'final', label: 'Final MP4 Video', subtitle: 'Output Assembly', status: 'idle' },
+  };
 }
 
 export default function App() {
@@ -45,14 +80,17 @@ export default function App() {
 
   const loadCapabilitiesAndRuns = useCallback(async () => {
     try {
-      const [capRes, runsRes] = await Promise.all([fetch('/api/capabilities'), fetch('/api/runs')]);
+      const capRes = await fetch('/api/capabilities');
       if (capRes.ok) {
-        const capData = (await capRes.json()) as ServerCapabilities;
+        const capData = await parseApiJson<ServerCapabilities>(capRes);
         setCapabilities(capData);
-      }
-      if (runsRes.ok) {
-        const runsData = (await runsRes.json()) as { runs: PipelineRun[] };
-        setRuns(runsData.runs || []);
+        if (!capData.serverlessMode) {
+          const runsRes = await fetch('/api/runs');
+          if (runsRes.ok) {
+            const runsData = await parseApiJson<{ runs: PipelineRun[] }>(runsRes);
+            setRuns(runsData.runs || []);
+          }
+        }
       }
     } catch {
       // Initial load retry handled gracefully on next interaction
@@ -92,7 +130,6 @@ export default function App() {
     };
 
     es.onerror = () => {
-      // EventSource handles transient reconnects; close cleanly if already finished
       setActiveRun((curr) => {
         if (curr && (curr.status === 'completed' || curr.status === 'error')) {
           es.close();
@@ -111,10 +148,252 @@ export default function App() {
     };
   }, []);
 
+  const updateLocalRun = useCallback((updater: (prev: PipelineRun) => PipelineRun) => {
+    setActiveRun((prev) => {
+      if (!prev) return prev;
+      const next = updater({
+        ...prev,
+        updatedAt: new Date().toISOString(),
+        stages: { ...prev.stages },
+      });
+      setRuns((list) => list.map((r) => (r.runId === next.runId ? next : r)));
+      return next;
+    });
+  }, []);
+
+  const runServerlessPipeline = async (payload: TopicSubmissionPayload) => {
+    const runId = `local_${Date.now().toString(36)}`;
+    const now = new Date().toISOString();
+    const initialRun: PipelineRun = {
+      runId,
+      createdAt: now,
+      updatedAt: now,
+      status: 'running',
+      input: {
+        topic: payload.topic,
+        urls: payload.urls,
+        hasPdf: Boolean(payload.pdfFile),
+        pdfName: payload.pdfFile?.name,
+        aspectRatio: payload.aspectRatio,
+        sceneCount: payload.sceneCount,
+        voiceName: payload.voiceName,
+        voiceStyle: payload.voiceStyle,
+        videoProvider: payload.videoProvider,
+        burnSubtitles: payload.burnSubtitles,
+      },
+      stages: buildInitialStages(),
+      factDb: [],
+      groundingSources: [],
+      storyboard: [],
+      assets: [],
+      voiceovers: [],
+      videoClips: [],
+    };
+    initialRun.stages.input.summary = [
+      payload.topic ? `Topic: ${payload.topic.slice(0, 60)}` : null,
+      payload.pdfFile ? `PDF: ${payload.pdfFile.name}` : null,
+      payload.urls.length > 0 ? `${payload.urls.length} URL(s)` : null,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+    setActiveRun(initialRun);
+    setRuns((prev) => [initialRun, ...prev]);
+    setActiveTab('orchestrator');
+    setSelectedStage('orchestrator');
+
+    const markStage = (
+      id: AgentStageId,
+      status: AgentStageState['status'],
+      summary?: string,
+      error?: string
+    ) => {
+      const ts = new Date().toISOString();
+      updateLocalRun((r) => {
+        const cur = r.stages[id];
+        const startedAt = status === 'running' ? ts : cur.startedAt || ts;
+        const durationMs =
+          status === 'completed' || status === 'error'
+            ? Math.max(1, new Date(ts).getTime() - new Date(startedAt).getTime())
+            : cur.durationMs;
+        return {
+          ...r,
+          stages: {
+            ...r.stages,
+            [id]: { ...cur, status, startedAt, completedAt: ts, durationMs, summary, error },
+          },
+        };
+      });
+    };
+
+    try {
+      // 1. Master Orchestrator
+      markStage('orchestrator', 'running', 'Analyzing brief and dispatching parallel agents...');
+      const orchForm = new FormData();
+      orchForm.append('topic', payload.topic);
+      orchForm.append('urls', JSON.stringify(payload.urls));
+      orchForm.append('aspectRatio', payload.aspectRatio);
+      orchForm.append('sceneCount', String(payload.sceneCount));
+      orchForm.append('voiceStyle', payload.voiceStyle);
+      if (payload.pdfFile) orchForm.append('pdf', payload.pdfFile);
+
+      const orchRes = await fetch('/api/agents/orchestrate', { method: 'POST', body: orchForm });
+      const orchData = await parseApiJson<{
+        masterPlan?: MasterPlan;
+        urls?: string[];
+        pdfBase64?: string;
+        error?: string;
+      }>(orchRes);
+      if (!orchRes.ok || !orchData.masterPlan) {
+        throw new Error(orchData.error || 'Master Orchestrator failed');
+      }
+      const { masterPlan, urls = [], pdfBase64 } = orchData;
+      updateLocalRun((r) => ({ ...r, masterPlan }));
+      markStage('orchestrator', 'completed', `Dispatched "${masterPlan.projectTitle}".`);
+
+      // 2. Research + Script in Parallel
+      markStage('research', 'running', 'Gathering grounded facts...');
+      markStage('script', 'running', `Drafting ${payload.sceneCount}-scene storyboard...`);
+
+      const [researchResult, scriptResult] = await Promise.all([
+        (async () => {
+          const res = await fetch('/api/agents/research', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ masterPlan, topic: payload.topic, urls, pdfBase64 }),
+          });
+          const data = await parseApiJson<{
+            factDb?: FactEntry[];
+            groundingSources?: { title: string; uri: string }[];
+            error?: string;
+          }>(res);
+          if (!res.ok || !data.factDb) throw new Error(data.error || 'Research Agent failed');
+          updateLocalRun((r) => ({
+            ...r,
+            factDb: data.factDb!,
+            groundingSources: data.groundingSources || [],
+          }));
+          markStage('research', 'completed', `Compiled ${data.factDb.length} verified facts.`);
+          return data;
+        })().catch((err) => {
+          markStage('research', 'error', undefined, err instanceof Error ? err.message : String(err));
+          throw err;
+        }),
+        (async () => {
+          const res = await fetch('/api/agents/script', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              masterPlan,
+              topic: payload.topic,
+              urls,
+              pdfBase64,
+              sceneCount: payload.sceneCount,
+            }),
+          });
+          const data = await parseApiJson<{ storyboard?: StoryboardScene[]; error?: string }>(res);
+          if (!res.ok || !data.storyboard) throw new Error(data.error || 'Script Agent failed');
+          updateLocalRun((r) => ({ ...r, storyboard: data.storyboard! }));
+          markStage('script', 'completed', `Generated ${data.storyboard.length}-scene Storyboard.`);
+          return data.storyboard;
+        })().catch((err) => {
+          markStage('script', 'error', undefined, err instanceof Error ? err.message : String(err));
+          throw err;
+        }),
+      ]);
+
+      void researchResult;
+      const storyboard = scriptResult;
+
+      // 3. Asset Agent -> Prompt Builder + SVG Plates
+      markStage('asset', 'running', 'Building prompts and keyframe plates...');
+      const assetRes = await fetch('/api/agents/assets', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ masterPlan, storyboard, aspectRatio: payload.aspectRatio }),
+      });
+      const assetData = await parseApiJson<{ assets?: ScenePromptAsset[]; error?: string }>(assetRes);
+      if (!assetRes.ok || !assetData.assets) {
+        markStage('asset', 'error', undefined, assetData.error || 'Asset Agent failed');
+        throw new Error(assetData.error || 'Asset Agent failed');
+      }
+      const assets = assetData.assets;
+      updateLocalRun((r) => ({ ...r, assets }));
+      markStage('asset', 'completed', `Built Prompt Pack & ${assets.length} keyframe plates.`);
+
+      // 4. Voiceover Agent (Gemini 3.8 TTS per scene)
+      markStage('voiceover', 'running', `Synthesizing ${storyboard.length} WAV tracks...`);
+      const voiceovers: VoiceoverClip[] = [];
+      for (const scene of storyboard) {
+        const voRes = await fetch('/api/agents/voiceover', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sceneNumber: scene.sceneNumber,
+            narration: scene.narration,
+            voiceName: payload.voiceName,
+            voiceStyle: payload.voiceStyle,
+          }),
+        });
+        const voData = await parseApiJson<VoiceoverClip & { error?: string }>(voRes);
+        if (!voRes.ok || !voData.audioUrl) {
+          markStage('voiceover', 'error', undefined, voData.error || 'Voiceover Agent failed');
+          throw new Error(voData.error || 'Voiceover Agent failed');
+        }
+        voiceovers.push({ ...voData, status: 'completed' });
+        updateLocalRun((r) => ({ ...r, voiceovers: [...voiceovers] }));
+      }
+      markStage('voiceover', 'completed', `Generated ${voiceovers.length} Gemini TTS WAV tracks.`);
+
+      // 5. Video Agent (Browser Motion Synthesis)
+      markStage('video', 'running', 'Rendering scene motion clips...');
+      const videoClips: VideoClipAsset[] = [];
+      for (const scene of storyboard) {
+        const asset = assets.find((a) => a.sceneNumber === scene.sceneNumber) || assets[0];
+        const vo = voiceovers.find((v) => v.sceneNumber === scene.sceneNumber);
+        const clip = await synthesizeSceneClipInBrowser({
+          scene,
+          asset,
+          durationSec: vo ? vo.durationSec + 0.35 : scene.targetDurationSec,
+          aspectRatio: payload.aspectRatio,
+        });
+        videoClips.push(clip);
+        updateLocalRun((r) => ({ ...r, videoClips: [...videoClips] }));
+      }
+      markStage('video', 'completed', `Rendered ${videoClips.length} scene clips.`);
+
+      // 6. Editing Agent & Final Video Assembly
+      markStage('editing', 'running', 'Compositing audio, visuals, and captions...');
+      const finalVideo = await assembleFinalVideoInBrowser({
+        storyboard,
+        assets,
+        voiceovers,
+        aspectRatio: payload.aspectRatio,
+        burnSubtitles: payload.burnSubtitles,
+      });
+      updateLocalRun((r) => ({ ...r, finalVideo, status: 'completed' }));
+      markStage('editing', 'completed', `Assembled ${finalVideo.chapters.length} synced scenes.`);
+      markStage(
+        'final',
+        'completed',
+        `Final video ready (${finalVideo.durationSec}s · ${(finalVideo.fileSizeBytes / (1024 * 1024)).toFixed(2)} MB).`
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Pipeline execution failed';
+      updateLocalRun((r) => ({ ...r, status: 'error', error: msg }));
+    }
+  };
+
   const handleStartPipeline = async (payload: TopicSubmissionPayload) => {
     setIsSubmitting(true);
     setSubmitError(null);
     try {
+      if (capabilities?.serverlessMode) {
+        setIsSubmitting(false);
+        void runServerlessPipeline(payload);
+        return;
+      }
+
       const formData = new FormData();
       formData.append('topic', payload.topic);
       formData.append('urls', JSON.stringify(payload.urls));
@@ -155,6 +434,55 @@ export default function App() {
     updates: { narration?: string; onScreenCaption?: string; cameraMotion?: CameraMotion }
   ) => {
     if (!activeRun) return;
+    if (activeRun.runId.startsWith('local_')) {
+      const updatedStoryboard = activeRun.storyboard.map((s) =>
+        s.sceneNumber === sceneNumber
+          ? {
+              ...s,
+              narration: updates.narration?.trim() || s.narration,
+              onScreenCaption: updates.onScreenCaption?.trim() || s.onScreenCaption,
+            }
+          : s
+      );
+      const updatedAssets = activeRun.assets.map((a) =>
+        a.sceneNumber === sceneNumber && updates.cameraMotion
+          ? { ...a, cameraMotion: updates.cameraMotion }
+          : a
+      );
+      const targetScene = updatedStoryboard.find((s) => s.sceneNumber === sceneNumber)!;
+      const voRes = await fetch('/api/agents/voiceover', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sceneNumber,
+          narration: targetScene.narration,
+          voiceName: activeRun.input.voiceName,
+          voiceStyle: activeRun.input.voiceStyle,
+        }),
+      });
+      const voData = await parseApiJson<VoiceoverClip & { error?: string }>(voRes);
+      if (!voRes.ok || !voData.audioUrl) throw new Error(voData.error || 'Voiceover update failed');
+
+      const updatedVoiceovers = activeRun.voiceovers.map((v) =>
+        v.sceneNumber === sceneNumber ? { ...voData, status: 'completed' as const } : v
+      );
+      const finalVideo = await assembleFinalVideoInBrowser({
+        storyboard: updatedStoryboard,
+        assets: updatedAssets,
+        voiceovers: updatedVoiceovers,
+        aspectRatio: activeRun.input.aspectRatio,
+        burnSubtitles: activeRun.input.burnSubtitles,
+      });
+      updateLocalRun((r) => ({
+        ...r,
+        storyboard: updatedStoryboard,
+        assets: updatedAssets,
+        voiceovers: updatedVoiceovers,
+        finalVideo,
+      }));
+      return;
+    }
+
     const res = await fetch(
       `/api/runs/${encodeURIComponent(activeRun.runId)}/scenes/${sceneNumber}/update`,
       {
@@ -177,6 +505,24 @@ export default function App() {
     sourceTool: VideoProvider
   ) => {
     if (!activeRun) return;
+    if (activeRun.runId.startsWith('local_')) {
+      const clipUrl = URL.createObjectURL(file);
+      const updatedClips = activeRun.videoClips.map((c) =>
+        c.sceneNumber === sceneNumber
+          ? {
+              ...c,
+              provider: sourceTool,
+              sourceType: 'uploaded-clip' as const,
+              sourceTool,
+              videoUrl: clipUrl,
+              videoFile: file.name,
+            }
+          : c
+      );
+      updateLocalRun((r) => ({ ...r, videoClips: updatedClips }));
+      return;
+    }
+
     const formData = new FormData();
     formData.append('clip', file);
     formData.append('sourceTool', sourceTool);
@@ -217,10 +563,15 @@ export default function App() {
 
   const handleSelectSavedRun = async (runId: string) => {
     if (!runId) return;
+    if (runId.startsWith('local_')) {
+      const found = runs.find((r) => r.runId === runId);
+      if (found) setActiveRun(found);
+      return;
+    }
     try {
       const res = await fetch(`/api/runs/${encodeURIComponent(runId)}`);
       if (!res.ok) return;
-      const data = (await res.json()) as { run: PipelineRun };
+      const data = await parseApiJson<{ run: PipelineRun }>(res);
       setActiveRun(data.run);
       if (data.run.status === 'running') {
         subscribeToRunStream(data.run.runId);
@@ -242,7 +593,6 @@ export default function App() {
       {/* Strict 3-Zone Top Navigation Contract */}
       <header className="border-b border-[#1E222E] bg-[#0D1016]">
         <div className="max-w-[1440px] mx-auto px-6 h-16 flex items-center justify-between gap-8">
-          {/* Zone 1: Single-element brand wordmark */}
           <a
             href="#top"
             onClick={(e) => {
@@ -256,7 +606,6 @@ export default function App() {
             SceneFlow Studio
           </a>
 
-          {/* Zone 2: Clean single-line navigation links */}
           <nav aria-label="Pipeline stages" className="hidden md:flex items-center gap-6 text-sm font-medium">
             <button
               type="button"
@@ -312,11 +661,10 @@ export default function App() {
                   : 'border-transparent text-slate-400 hover:text-slate-200'
               }`}
             >
-              Final MP4
+              Final Video
             </button>
           </nav>
 
-          {/* Zone 3: 1 primary action */}
           <div className="shrink-0">
             <button
               type="button"
@@ -334,7 +682,7 @@ export default function App() {
         </div>
       </header>
 
-      {/* Workspace Toolbar (Run selector + Status + Mobile Stage Switcher) */}
+      {/* Workspace Toolbar */}
       <div className="border-b border-[#191D28] bg-[#0B0D11]">
         <div className="max-w-[1440px] mx-auto px-6 py-3 flex flex-wrap items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-4 min-w-0">
@@ -395,21 +743,20 @@ export default function App() {
                     className="inline-flex items-center gap-1.5 ml-2 px-3 py-1 rounded-md bg-emerald-600/20 border border-emerald-500/40 text-emerald-300 hover:bg-emerald-600/30 text-xs font-medium transition-colors whitespace-nowrap shrink-0"
                   >
                     <Film className="w-3.5 h-3.5" />
-                    <span>Open Final MP4</span>
+                    <span>Open Final Video</span>
                   </button>
                 )}
               </div>
             )}
           </div>
 
-          {/* Mobile compact nav */}
           <div className="flex md:hidden items-center gap-1 p-1 rounded-lg bg-[#13161D] border border-[#222632]">
             {(
               [
                 ['input', 'Input'],
                 ['orchestrator', 'Agents'],
                 ['media', 'Audio/Clip'],
-                ['final', 'Final MP4'],
+                ['final', 'Final Video'],
               ] as const
             ).map(([id, label]) => (
               <button
@@ -427,19 +774,12 @@ export default function App() {
         </div>
       </div>
 
-      {/* Missing API Key / FFmpeg Notice */}
-      {capabilities && (!capabilities.geminiConfigured || !capabilities.ffmpegAvailable) && (
+      {/* Missing GEMINI_API_KEY Notice */}
+      {capabilities && !capabilities.geminiConfigured && (
         <div className="max-w-[1440px] w-full mx-auto px-6 pt-4">
           <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
-            {!capabilities.geminiConfigured && (
-              <div>
-                GEMINI_API_KEY is not configured. Open <strong>Settings &gt; Secrets</strong> and add
-                GEMINI_API_KEY to enable orchestration, research, scriptwriting, and TTS.
-              </div>
-            )}
-            {!capabilities.ffmpegAvailable && (
-              <div>FFmpeg was not detected on the server PATH. Video assembly requires FFmpeg.</div>
-            )}
+            GEMINI_API_KEY is not configured in the server environment. Add GEMINI_API_KEY in{' '}
+            <strong>Settings &gt; Secrets</strong> (or your deployment Environment Variables) to enable the free Gemini models.
           </div>
         </div>
       )}
@@ -447,7 +787,6 @@ export default function App() {
       {/* Main 1440px Studio Grid */}
       <main className="flex-1 max-w-[1440px] w-full mx-auto px-6 py-6">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Primary Stage Viewport */}
           <div className="lg:col-span-8 min-w-0">
             {activeRun?.status === 'error' && activeTab !== 'input' && (
               <div
@@ -508,12 +847,11 @@ export default function App() {
                 <FinalVideoView run={activeRun} />
               ) : (
                 <div className="rounded-xl border border-[#222632] bg-[#13161D] p-10 text-center text-sm text-slate-400">
-                  Start a pipeline run from Topic Input to assemble and download the Final MP4 Video.
+                  Start a pipeline run from Topic Input to assemble and download the Final Video.
                 </div>
               ))}
           </div>
 
-          {/* Persistent Workflow Topology Sidebar */}
           <aside className="lg:col-span-4 lg:sticky lg:top-6">
             <WorkflowTopology
               stages={activeRun?.stages}
