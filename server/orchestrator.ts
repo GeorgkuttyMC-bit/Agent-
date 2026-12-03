@@ -369,6 +369,23 @@ ${baseSourceSummary}
 Gather 6 to 10 concrete, factual, verifiable points with exact figures, dates, or technical details from the attached document, reference URLs, and web search.`,
         });
 
+        const rawParts = [
+          ...researchParts.slice(0, -1),
+          {
+            text: `You are the Research Agent building a verified Fact DB.
+Project: ${masterPlan.projectTitle}
+Target Language: ${langInfo.promptName}
+Research Focus: ${masterPlan.agentDirectives.researchFocus}
+
+${baseSourceSummary}
+
+Gather 6 to 8 concrete, factual, verifiable points with exact figures, dates, or technical details.
+Write category, claim, and metricOrDetail in ${langInfo.promptName}.
+Return ONLY a valid JSON array (no markdown fences) where every item has keys:
+"id" ("FACT-01"...), "category", "claim", "metricOrDetail", "confidence" ("Verified"|"Source-Backed"|"Contextual"), "sourceTitle", "sourceUrl".`,
+          },
+        ];
+
         const tools: Array<{ googleSearch?: Record<string, never>; urlContext?: Record<string, never> }> = [
           { googleSearch: {} },
         ];
@@ -376,13 +393,30 @@ Gather 6 to 10 concrete, factual, verifiable points with exact figures, dates, o
           tools.push({ urlContext: {} });
         }
 
+        const extractFactArray = (text: string | undefined): FactEntry[] => {
+          const parsed = safeJsonParse<FactEntry[]>(text, []);
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+          if (!text) return [];
+          const match = text.match(/\[[\s\S]*\]/);
+          if (match) {
+            const inner = safeJsonParse<FactEntry[]>(match[0], []);
+            if (Array.isArray(inner) && inner.length > 0) return inner;
+          }
+          return [];
+        };
+
+        let rawFacts: FactEntry[] = [];
         let groundedText = baseSourceSummary;
         const sources: { title: string; uri: string }[] = [];
+
         try {
-          const groundedResp = await generateContentWithFreeFallback({
-            contents: { parts: researchParts },
-            config: { tools },
-          });
+          const groundedResp = await generateContentWithFreeFallback(
+            {
+              contents: { parts: rawParts },
+              config: { tools },
+            },
+            { maxFallbackRetries: 0 }
+          );
           groundedText = groundedResp.text || baseSourceSummary;
           const chunks = groundedResp.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
           for (const chunk of chunks) {
@@ -393,25 +427,31 @@ Gather 6 to 10 concrete, factual, verifiable points with exact figures, dates, o
               });
             }
           }
+          rawFacts = extractFactArray(groundedText);
         } catch {
-          // If Search/URL grounding hits free-tier quota, fall back cleanly to direct document/topic fact extraction
-          const directResp = await generateLiteContentWithFreeFallback({
-            contents: { parts: researchParts },
-          });
-          groundedText = directResp.text || baseSourceSummary;
+          // Search grounding failed or hit free-tier quota; fall through to direct JSON fallback
         }
         run.groundingSources = sources;
 
-        const structureResp = await generateLiteContentWithFreeFallback({
-          contents: `Convert the following research notes into a structured Fact DB array of 6-8 entries.
+        if (rawFacts.length === 0) {
+          const structureResp = await generateLiteContentWithFreeFallback({
+            contents: {
+              parts: [
+                ...researchParts.slice(0, -1),
+                {
+                  text: `Compile a structured Fact DB JSON array of 6-8 verified factual entries for this project.
 Write category, claim, and metricOrDetail in ${langInfo.promptName}.
 Include sourceTitle and sourceUrl from the provided grounding sources when available (otherwise reference the PDF/Topic).
 
+Project: ${masterPlan.projectTitle}
 Research Notes:
 ${groundedText}
 
 Grounding Sources:
 ${JSON.stringify(sources)}`,
+                },
+              ],
+            },
             config: {
               responseMimeType: 'application/json',
               responseSchema: {
@@ -431,15 +471,21 @@ ${JSON.stringify(sources)}`,
                 },
               },
             },
-        });
+          });
+          rawFacts = extractFactArray(structureResp.text);
+        }
 
-        const rawFacts = safeJsonParse<FactEntry[]>(structureResp.text, []);
-        run.factDb = rawFacts.map((f, idx) => ({
-          ...f,
-          id: f.id || `FACT-${String(idx + 1).padStart(2, '0')}`,
-          confidence:
-            f.confidence === 'Verified' || f.confidence === 'Source-Backed' ? f.confidence : 'Contextual',
-        }));
+        run.factDb = rawFacts.map((f, idx) => {
+          const fallbackSrc = sources[idx % Math.max(1, sources.length)];
+          return {
+            ...f,
+            id: f.id || `FACT-${String(idx + 1).padStart(2, '0')}`,
+            confidence:
+              f.confidence === 'Verified' || f.confidence === 'Source-Backed' ? f.confidence : 'Contextual',
+            sourceTitle: f.sourceTitle || fallbackSrc?.title || 'Topic Context',
+            sourceUrl: f.sourceUrl || fallbackSrc?.uri || '',
+          };
+        });
 
         await setStageStatus(
           run,
@@ -673,10 +719,11 @@ For each scene (1..${input.sceneCount}), output:
       }
     };
 
+    const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
     const [, scenes, promptSpecs] = await Promise.all([
       runResearchAgent(),
-      runScriptAgent(),
-      runAssetPromptAgent(),
+      pause(1200).then(() => runScriptAgent()),
+      pause(2400).then(() => runAssetPromptAgent()),
     ]);
 
     // Render high-res artistic PNG plates + resolve free Wikimedia/NASA stock video clips per scene

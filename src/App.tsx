@@ -46,6 +46,9 @@ async function parseApiJson<T>(res: Response): Promise<T> {
 
 function isRetryableAgentFailure(status: number, msg: string): boolean {
   const lower = msg.toLowerCase();
+  if (lower.includes('daily request limit')) {
+    return false;
+  }
   return (
     status === 429 ||
     status === 502 ||
@@ -79,11 +82,11 @@ async function fetchAgentWithRetry<T extends { error?: string }>(
         throw new Error(lastMsg);
       }
       const isRateLimit = res.status === 429 || lastMsg.includes('429') || lastMsg.toLowerCase().includes('rate limit');
-      const waitSec = isRateLimit ? 14 : 4;
+      const waitSec = isRateLimit ? (attempt === 0 ? 10 : 15) : 4;
       onRetryStatus(
         isRateLimit
-          ? `Free-tier rate limit pause — retrying in ${waitSec}s (attempt ${attempt + 2}/3)...`
-          : `Model busy/timed out — switching fallback & retrying in ${waitSec}s...`
+          ? `Pacing free-tier quota — continuing in ${waitSec}s...`
+          : `Switching free model — retrying in ${waitSec}s...`
       );
       await new Promise((resolve) => setTimeout(resolve, waitSec * 1000));
     } catch (err) {
@@ -92,11 +95,11 @@ async function fetchAgentWithRetry<T extends { error?: string }>(
         throw new Error(lastMsg);
       }
       const isRateLimit = lastMsg.includes('429') || lastMsg.toLowerCase().includes('rate limit');
-      const waitSec = isRateLimit ? 14 : 4;
+      const waitSec = isRateLimit ? (attempt === 0 ? 10 : 15) : 4;
       onRetryStatus(
         isRateLimit
-          ? `Free-tier rate limit pause — retrying in ${waitSec}s (attempt ${attempt + 2}/3)...`
-          : `Step timed out — retrying with fast free model in ${waitSec}s...`
+          ? `Pacing free-tier quota — continuing in ${waitSec}s...`
+          : `Switching free model — retrying in ${waitSec}s...`
       );
       await new Promise((resolve) => setTimeout(resolve, waitSec * 1000));
     }
@@ -323,74 +326,76 @@ export default function App() {
       updateLocalRun((r) => ({ ...r, masterPlan }));
       markStage('orchestrator', 'completed', `Dispatched "${masterPlan.projectTitle}".`);
 
-      // 2. Research + Script in Parallel
+      // 2. Research -> Script executed sequentially with brief pacing to avoid concurrent free-tier 429 bursts
+      const pace = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+      await pace(1500);
       markStage('research', 'running', 'Gathering grounded facts...');
+
+      const researchData = await fetchAgentWithRetry<{
+        factDb?: FactEntry[];
+        groundingSources?: { title: string; uri: string }[];
+        error?: string;
+      }>(
+        '/api/agents/research',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            masterPlan,
+            topic: payload.topic,
+            urls,
+            pdfBase64,
+            language: payload.language,
+          }),
+        },
+        (msg) => markStage('research', 'running', msg)
+      ).catch((err) => {
+        markStage('research', 'error', undefined, err instanceof Error ? err.message : String(err));
+        throw err;
+      });
+      if (!researchData.factDb) {
+        markStage('research', 'error', undefined, researchData.error || 'Research Agent failed');
+        throw new Error(researchData.error || 'Research Agent failed');
+      }
+      updateLocalRun((r) => ({
+        ...r,
+        factDb: researchData.factDb!,
+        groundingSources: researchData.groundingSources || [],
+      }));
+      markStage('research', 'completed', `Compiled ${researchData.factDb.length} verified facts.`);
+
+      await pace(1500);
       markStage('script', 'running', `Drafting ${payload.sceneCount}-scene storyboard...`);
+      const scriptData = await fetchAgentWithRetry<{ storyboard?: StoryboardScene[]; error?: string }>(
+        '/api/agents/script',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            masterPlan,
+            topic: payload.topic,
+            urls,
+            pdfBase64,
+            sceneCount: payload.sceneCount,
+            language: payload.language,
+          }),
+        },
+        (msg) => markStage('script', 'running', msg)
+      ).catch((err) => {
+        markStage('script', 'error', undefined, err instanceof Error ? err.message : String(err));
+        throw err;
+      });
+      if (!scriptData.storyboard) {
+        markStage('script', 'error', undefined, scriptData.error || 'Script Agent failed');
+        throw new Error(scriptData.error || 'Script Agent failed');
+      }
+      updateLocalRun((r) => ({ ...r, storyboard: scriptData.storyboard! }));
+      markStage('script', 'completed', `Generated ${scriptData.storyboard.length}-scene Storyboard.`);
 
-      const [researchResult, scriptResult] = await Promise.all([
-        (async () => {
-          const data = await fetchAgentWithRetry<{
-            factDb?: FactEntry[];
-            groundingSources?: { title: string; uri: string }[];
-            error?: string;
-          }>(
-            '/api/agents/research',
-            {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                masterPlan,
-                topic: payload.topic,
-                urls,
-                pdfBase64,
-                language: payload.language,
-              }),
-            },
-            (msg) => markStage('research', 'running', msg)
-          );
-          if (!data.factDb) throw new Error(data.error || 'Research Agent failed');
-          updateLocalRun((r) => ({
-            ...r,
-            factDb: data.factDb!,
-            groundingSources: data.groundingSources || [],
-          }));
-          markStage('research', 'completed', `Compiled ${data.factDb.length} verified facts.`);
-          return data;
-        })().catch((err) => {
-          markStage('research', 'error', undefined, err instanceof Error ? err.message : String(err));
-          throw err;
-        }),
-        (async () => {
-          const data = await fetchAgentWithRetry<{ storyboard?: StoryboardScene[]; error?: string }>(
-            '/api/agents/script',
-            {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                masterPlan,
-                topic: payload.topic,
-                urls,
-                pdfBase64,
-                sceneCount: payload.sceneCount,
-                language: payload.language,
-              }),
-            },
-            (msg) => markStage('script', 'running', msg)
-          );
-          if (!data.storyboard) throw new Error(data.error || 'Script Agent failed');
-          updateLocalRun((r) => ({ ...r, storyboard: data.storyboard! }));
-          markStage('script', 'completed', `Generated ${data.storyboard.length}-scene Storyboard.`);
-          return data.storyboard;
-        })().catch((err) => {
-          markStage('script', 'error', undefined, err instanceof Error ? err.message : String(err));
-          throw err;
-        }),
-      ]);
+      const storyboard = scriptData.storyboard;
 
-      void researchResult;
-      const storyboard = scriptResult;
-
-      // 3. Asset Agent -> Prompt Builder + SVG Plates
+      // 3. Asset Agent -> Prompt Builder + Stock Videos + SVG Plates
+      await pace(1200);
       markStage('asset', 'running', 'Building prompts and keyframe plates...');
       const assetData = await fetchAgentWithRetry<{ assets?: ScenePromptAsset[]; error?: string }>(
         '/api/agents/assets',
@@ -410,15 +415,16 @@ export default function App() {
       }
       const assets = assetData.assets;
       updateLocalRun((r) => ({ ...r, assets }));
-      markStage('asset', 'completed', `Built Prompt Pack & ${assets.length} keyframe plates.`);
+      markStage('asset', 'completed', `Built Prompt Pack & ${assets.length} animated scenes.`);
 
-      // 4. Voiceover Agent (Gemini 3.8 TTS per scene)
+      // 4. Voiceover Agent (Gemini 3.8 TTS per scene, alternating lite/flash with pacing)
+      await pace(1000);
       markStage('voiceover', 'running', `Synthesizing ${storyboard.length} WAV tracks...`);
       const voiceovers: VoiceoverClip[] = [];
       for (let idx = 0; idx < storyboard.length; idx++) {
         const scene = storyboard[idx];
         if (idx > 0) {
-          await new Promise((resolve) => setTimeout(resolve, 1200));
+          await pace(1800);
         }
 
         markStage(

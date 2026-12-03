@@ -158,28 +158,48 @@ export async function statelessResearch(params: {
   if (params.pdfBase64) {
     parts.push({ inlineData: { mimeType: 'application/pdf', data: params.pdfBase64 } });
   }
-  parts.push({
-    text: `You are the Research Agent building a verified Fact DB.
+  const rawParts = [
+    ...parts.slice(0, -1),
+    {
+      text: `You are the Research Agent building a verified Fact DB.
 Project: ${params.masterPlan.projectTitle}
 Target Language: ${langInfo.promptName}
 Research Focus: ${params.masterPlan.agentDirectives.researchFocus}
 
 ${baseSourceSummary}
 
-Gather 6 to 8 concrete, factual, verifiable points with exact figures, dates, or technical details.`,
-  });
+Gather 6 to 8 concrete, factual, verifiable points with exact figures, dates, or technical details.
+Write category, claim, and metricOrDetail in ${langInfo.promptName}.
+Return ONLY a valid JSON array (no markdown fences) where every item has keys:
+"id" ("FACT-01"...), "category", "claim", "metricOrDetail", "confidence" ("Verified"|"Source-Backed"|"Contextual"), "sourceTitle", "sourceUrl".`,
+    },
+  ];
 
   const tools: Array<{ googleSearch?: Record<string, never>; urlContext?: Record<string, never> }> = [
     { googleSearch: {} },
   ];
   if (urls.length > 0) tools.push({ urlContext: {} });
 
+  const extractFactArray = (text: string | undefined): FactEntry[] => {
+    const parsed = safeJsonParse<FactEntry[]>(text, []);
+    if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    if (!text) return [];
+    const match = text.match(/\[[\s\S]*\]/);
+    if (match) {
+      const inner = safeJsonParse<FactEntry[]>(match[0], []);
+      if (Array.isArray(inner) && inner.length > 0) return inner;
+    }
+    return [];
+  };
+
+  let rawFacts: FactEntry[] = [];
   let groundedText = baseSourceSummary;
   const groundingSources: { title: string; uri: string }[] = [];
+
   try {
     const groundedResp = await generateContentWithFreeFallback(
       {
-        contents: { parts },
+        contents: { parts: rawParts },
         config: { tools },
       },
       { maxFallbackRetries: 0 }
@@ -194,58 +214,69 @@ Gather 6 to 8 concrete, factual, verifiable points with exact figures, dates, or
         });
       }
     }
+    rawFacts = extractFactArray(groundedText);
   } catch {
-    try {
-      const directResp = await generateLiteContentWithFreeFallback({ contents: { parts } });
-      groundedText = directResp.text || baseSourceSummary;
-    } catch (directErr) {
-      throw new Error(formatGeminiError(directErr));
-    }
+    // Search grounding failed or hit free-tier quota; fall through to single direct JSON call below
   }
 
-  let structureResp;
-  try {
-    structureResp = await generateLiteContentWithFreeFallback({
-      contents: `Convert the following research notes into a structured Fact DB array of 6-8 entries.
+  if (rawFacts.length === 0) {
+    try {
+      const structureResp = await generateLiteContentWithFreeFallback({
+        contents: {
+          parts: [
+            ...parts.slice(0, -1),
+            {
+              text: `Compile a structured Fact DB JSON array of 6-8 verified factual entries for this project.
 Write category, claim, and metricOrDetail in ${langInfo.promptName}.
-Include sourceTitle and sourceUrl from the provided grounding sources when available.
+Include sourceTitle and sourceUrl from the grounding sources or source context when available.
 
-Research Notes:
+Project: ${params.masterPlan.projectTitle}
+Research Focus: ${params.masterPlan.agentDirectives.researchFocus}
+Notes / Source Context:
 ${groundedText}
 
 Grounding Sources:
 ${JSON.stringify(groundingSources)}`,
-      config: {
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.ARRAY,
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              id: { type: Type.STRING },
-              category: { type: Type.STRING },
-              claim: { type: Type.STRING },
-              metricOrDetail: { type: Type.STRING },
-              confidence: { type: Type.STRING },
-              sourceTitle: { type: Type.STRING },
-              sourceUrl: { type: Type.STRING },
             },
-            required: ['id', 'category', 'claim', 'metricOrDetail', 'confidence', 'sourceTitle', 'sourceUrl'],
+          ],
+        },
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                id: { type: Type.STRING },
+                category: { type: Type.STRING },
+                claim: { type: Type.STRING },
+                metricOrDetail: { type: Type.STRING },
+                confidence: { type: Type.STRING },
+                sourceTitle: { type: Type.STRING },
+                sourceUrl: { type: Type.STRING },
+              },
+              required: ['id', 'category', 'claim', 'metricOrDetail', 'confidence', 'sourceTitle', 'sourceUrl'],
+            },
           },
         },
-      },
-    });
-  } catch (err) {
-    throw new Error(formatGeminiError(err));
+      });
+      rawFacts = extractFactArray(structureResp.text);
+    } catch (err) {
+      throw new Error(formatGeminiError(err));
+    }
   }
 
-  const rawFacts = safeJsonParse<FactEntry[]>(structureResp.text, []);
-  const factDb = rawFacts.map((f, idx) => ({
-    ...f,
-    id: f.id || `FACT-${String(idx + 1).padStart(2, '0')}`,
-    confidence:
-      f.confidence === 'Verified' || f.confidence === 'Source-Backed' ? f.confidence : ('Contextual' as const),
-  }));
+  const factDb = rawFacts.map((f, idx) => {
+    const fallbackSrc = groundingSources[idx % Math.max(1, groundingSources.length)];
+    return {
+      ...f,
+      id: f.id || `FACT-${String(idx + 1).padStart(2, '0')}`,
+      confidence:
+        f.confidence === 'Verified' || f.confidence === 'Source-Backed' ? f.confidence : ('Contextual' as const),
+      sourceTitle: f.sourceTitle || fallbackSrc?.title || 'Topic Context',
+      sourceUrl: f.sourceUrl || fallbackSrc?.uri || '',
+    };
+  });
 
   return { factDb, groundingSources };
 }

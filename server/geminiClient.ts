@@ -8,6 +8,38 @@ import {
 let cachedAi: GoogleGenAI | null = null;
 let cachedTtsAi: GoogleGenAI | null = null;
 
+// Tracks per-model 429 cooldown windows across requests so agents automatically
+// skip a saturated free model and route directly to the healthy alternate free model.
+const modelCooldownUntil = new Map<string, number>();
+
+function isModelCoolingDown(model: string): boolean {
+  const until = modelCooldownUntil.get(model);
+  if (!until) return false;
+  if (Date.now() >= until) {
+    modelCooldownUntil.delete(model);
+    return false;
+  }
+  return true;
+}
+
+function markModelCooldown(model: string, err: unknown): void {
+  const msg = err instanceof Error ? err.message : String(err);
+  if (msg.includes('GenerateRequestsPerDay') || msg.includes('per day')) {
+    modelCooldownUntil.set(model, Date.now() + 3600_000);
+    return;
+  }
+  if (
+    msg.includes('429') ||
+    msg.includes('RESOURCE_EXHAUSTED') ||
+    msg.includes('503') ||
+    msg.includes('UNAVAILABLE') ||
+    msg.includes('timed out')
+  ) {
+    const delayMs = extractRetryDelayMs(err) ?? 20000;
+    modelCooldownUntil.set(model, Date.now() + delayMs);
+  }
+}
+
 function requireGeminiKey(): string {
   const key = process.env.GEMINI_API_KEY?.trim();
   if (!key) {
@@ -55,6 +87,9 @@ export function formatGeminiError(err: unknown): string {
   if (raw.includes('API_KEY_INVALID') || raw.includes('PERMISSION_DENIED') || raw.includes('403')) {
     return 'Gemini API key is missing or unauthorized. Check GEMINI_API_KEY in Settings > Secrets.';
   }
+  if (raw.includes('GenerateRequestsPerDay') || raw.includes('per day')) {
+    return 'Free-tier daily request limit reached (429) for this Gemini model on the current API key. Try again after quota reset or switch API keys.';
+  }
   if (raw.includes('RESOURCE_EXHAUSTED') || raw.includes('429')) {
     return 'Gemini API rate limit reached (429). Please wait a few seconds and try again.';
   }
@@ -81,7 +116,7 @@ function extractRetryDelayMs(err: unknown): number | null {
   if (secMatch) {
     const secs = parseFloat(secMatch[1]);
     if (Number.isFinite(secs) && secs > 0) {
-      return Math.min(26000, Math.max(4000, Math.ceil((secs + 1) * 1000)));
+      return Math.min(24000, Math.max(4000, Math.ceil((secs + 1) * 1000)));
     }
   }
   return null;
@@ -139,86 +174,90 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
   });
 }
 
+async function callFreeModelPair(
+  params: Omit<GenerateContentParameters, 'model'>,
+  preferredOrder: ['gemini-4-hydrogen' | 'gemini-3.1-flash-lite', 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite'],
+  options?: { maxRounds?: number; timeoutMs?: number; thinkingLevel?: ThinkingLevel }
+): Promise<GenerateContentResponse> {
+  const timeoutMs = options?.timeoutMs ?? (isServerlessRuntime ? 24000 : 28000);
+  const maxRounds = options?.maxRounds ?? (isServerlessRuntime ? 1 : 2);
+  const defaultThinking = options?.thinkingLevel ?? ThinkingLevel.LOW;
+
+  let lastErr: unknown;
+  for (let round = 0; round < maxRounds; round++) {
+    const roundStartMs = Date.now();
+    // Try non-cooling models first so we don't hit an already rate-limited/daily-capped model
+    const orderedModels = [
+      ...preferredOrder.filter((m) => !isModelCoolingDown(m)),
+      ...preferredOrder.filter((m) => isModelCoolingDown(m)),
+    ];
+    const uniqueModels = Array.from(new Set(orderedModels));
+
+    for (const model of uniqueModels) {
+      try {
+        const config =
+          model === 'gemini-4-hydrogen'
+            ? {
+                ...params.config,
+                thinkingConfig: params.config?.thinkingConfig ?? {
+                  thinkingLevel: defaultThinking,
+                },
+              }
+            : params.config;
+
+        return await withTimeout(
+          getAi().models.generateContent({
+            ...params,
+            model,
+            config,
+          }),
+          timeoutMs,
+          model
+        );
+      } catch (err) {
+        lastErr = err;
+        const errMsg = err instanceof Error ? err.message : String(err);
+        console.warn(`[geminiClient] ${model} (round ${round + 1}) failed:`, errMsg.slice(0, 220));
+        markModelCooldown(model, err);
+        if (!isTransientCapacityError(err)) {
+          throw err;
+        }
+      }
+    }
+
+    if (round + 1 < maxRounds && Date.now() - roundStartMs < 15000) {
+      const waitMs = extractRetryDelayMs(lastErr) ?? 9000;
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+    } else {
+      break;
+    }
+  }
+  throw lastErr;
+}
+
 export async function generateContentWithFreeFallback(
   params: Omit<GenerateContentParameters, 'model'>,
   options?: { maxFallbackRetries?: number }
 ): Promise<GenerateContentResponse> {
-  const primaryTimeoutMs = isServerlessRuntime ? 12000 : 20000;
-  const fallbackTimeoutMs = isServerlessRuntime ? 12000 : 20000;
-  const fallbackRetries = options?.maxFallbackRetries ?? (isServerlessRuntime ? 1 : 2);
-  try {
-    return await withTimeout(
-      getAi().models.generateContent({
-        ...params,
-        model: 'gemini-4-hydrogen',
-        config: {
-          ...params.config,
-          thinkingConfig: params.config?.thinkingConfig ?? {
-            thinkingLevel: ThinkingLevel.LOW,
-          },
-        },
-      }),
-      primaryTimeoutMs,
-      'gemini-4-hydrogen'
-    );
-  } catch (primaryErr) {
-    if (!isTransientCapacityError(primaryErr)) {
-      throw primaryErr;
-    }
-    return await withRetry(
-      () =>
-        withTimeout(
-          getAi().models.generateContent({
-            ...params,
-            model: 'gemini-3.1-flash-lite',
-          }),
-          fallbackTimeoutMs,
-          'gemini-3.1-flash-lite'
-        ),
-      fallbackRetries
-    );
-  }
+  const maxRounds =
+    options?.maxFallbackRetries === 0 ? 1 : isServerlessRuntime ? 1 : 2;
+  return callFreeModelPair(params, ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'], {
+    maxRounds,
+    timeoutMs: isServerlessRuntime ? 14000 : 18000,
+    thinkingLevel: ThinkingLevel.LOW,
+  });
 }
 
-// Routes lightweight JSON structuring & scripting to gemini-3.1-flash-lite first
-// for low latency (<4s) and to preserve gemini-4-hydrogen quota for reasoning/search.
+// Routes lightweight JSON structuring, scripting & assets to gemini-3.1-flash-lite primary
+// (preserving gemini-4-hydrogen's stricter 20 RPD free-tier quota for search grounding).
 export async function generateLiteContentWithFreeFallback(
   params: Omit<GenerateContentParameters, 'model'>
 ): Promise<GenerateContentResponse> {
-  const primaryTimeoutMs = isServerlessRuntime ? 12000 : 18000;
-  const fallbackTimeoutMs = isServerlessRuntime ? 12000 : 18000;
-  try {
-    return await withTimeout(
-      getAi().models.generateContent({
-        ...params,
-        model: 'gemini-3.1-flash-lite',
-      }),
-      primaryTimeoutMs,
-      'gemini-3.1-flash-lite'
-    );
-  } catch (primaryErr) {
-    if (!isTransientCapacityError(primaryErr)) {
-      throw primaryErr;
-    }
-    return await withRetry(
-      () =>
-        withTimeout(
-          getAi().models.generateContent({
-            ...params,
-            model: 'gemini-4-hydrogen',
-            config: {
-              ...params.config,
-              thinkingConfig: params.config?.thinkingConfig ?? {
-                thinkingLevel: ThinkingLevel.LOW,
-              },
-            },
-          }),
-          fallbackTimeoutMs,
-          'gemini-4-hydrogen'
-        ),
-      isServerlessRuntime ? 1 : 2
-    );
-  }
+  return callFreeModelPair(params, ['gemini-3.1-flash-lite', 'gemini-4-hydrogen'], {
+    maxRounds: isServerlessRuntime ? 1 : 2,
+    timeoutMs: isServerlessRuntime ? 25000 : 28000,
+    thinkingLevel: ThinkingLevel.LOW,
+  });
 }
 
 // Alternates and falls back across both free Gemini 3.8 TTS models
@@ -237,7 +276,11 @@ export async function generateSpeechWithFreeFallback(
 
   let lastErr: unknown;
   for (let round = 0; round < maxRounds; round++) {
-    for (const model of models) {
+    const orderedModels = [
+      ...models.filter((m) => !isModelCoolingDown(m)),
+      ...models.filter((m) => isModelCoolingDown(m)),
+    ];
+    for (const model of orderedModels) {
       try {
         return await withTimeout(
           getTtsAi().models.generateContent({
@@ -249,6 +292,7 @@ export async function generateSpeechWithFreeFallback(
         );
       } catch (err) {
         lastErr = err;
+        markModelCooldown(model, err);
         if (!isTransientCapacityError(err)) {
           throw err;
         }
