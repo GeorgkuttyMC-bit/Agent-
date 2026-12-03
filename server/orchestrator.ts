@@ -17,7 +17,12 @@ import type {
   VoiceoverClip,
 } from '../src/types/pipeline.ts';
 import { assembleFinalVideo, normalizeUploadedClip, probeMediaDuration } from './ffmpegEngine.ts';
-import { ai, formatGeminiError, ttsAi, withRetry } from './geminiClient.ts';
+import {
+  formatGeminiError,
+  generateContentWithFreeFallback,
+  ttsAi,
+  withRetry,
+} from './geminiClient.ts';
 import { renderSceneKeyframePng } from './svgRenderer.ts';
 import { generateSceneVideoClip } from './videoProviders.ts';
 
@@ -68,16 +73,26 @@ export function getRunDir(runId: string): string {
   return resolved;
 }
 
+const writeQueues = new Map<string, Promise<void>>();
+
 export async function saveRunSnapshot(run: PipelineRun): Promise<void> {
   run.updatedAt = new Date().toISOString();
   activeRuns.set(run.runId, run);
-  const dir = getRunDir(run.runId);
-  await fs.mkdir(dir, { recursive: true });
-  const target = path.join(dir, 'run.json');
-  const tmp = path.join(dir, `run.${Date.now()}.tmp`);
-  await fs.writeFile(tmp, JSON.stringify(run, null, 2), 'utf8');
-  await fs.rename(tmp, target);
   notifyListeners(run);
+
+  const prev = writeQueues.get(run.runId) || Promise.resolve();
+  const next = prev
+    .catch(() => {})
+    .then(async () => {
+      const dir = getRunDir(run.runId);
+      await fs.mkdir(dir, { recursive: true });
+      const target = path.join(dir, 'run.json');
+      const tmp = path.join(dir, `run.${crypto.randomBytes(6).toString('hex')}.tmp`);
+      await fs.writeFile(tmp, JSON.stringify(run, null, 2), 'utf8');
+      await fs.rename(tmp, target);
+    });
+  writeQueues.set(run.runId, next);
+  await next;
 }
 
 export async function loadRun(runId: string): Promise<PipelineRun | null> {
@@ -297,11 +312,9 @@ Return JSON strictly matching the schema with clear, concrete directives for:
 - Asset Agent (visual art direction, color system, and motion prompt cues).`,
     });
 
-    const masterResp = await withRetry(() =>
-      ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: { parts: masterParts },
-        config: {
+    const masterResp = await generateContentWithFreeFallback({
+      contents: { parts: masterParts },
+      config: {
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -325,10 +338,9 @@ Return JSON strictly matching the schema with clear, concrete directives for:
               },
             },
             required: ['projectTitle', 'thesis', 'targetAudience', 'visualTone', 'narrativeArc', 'agentDirectives'],
-          },
         },
-      })
-    );
+      },
+    });
 
     const masterPlan = safeJsonParse<MasterPlan>(masterResp.text, {
       projectTitle: input.topic || input.pdfName || 'Untitled Production',
@@ -381,34 +393,38 @@ Gather 6 to 10 concrete, factual, verifiable points with exact figures, dates, o
           tools.push({ urlContext: {} });
         }
 
-        const groundedResp = await withRetry(() =>
-          ai.models.generateContent({
-            model: 'gemini-4-hydrogen',
+        let groundedText = baseSourceSummary;
+        const sources: { title: string; uri: string }[] = [];
+        try {
+          const groundedResp = await generateContentWithFreeFallback({
             contents: { parts: researchParts },
             config: { tools },
-          })
-        );
-
-        const chunks = groundedResp.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
-        const sources: { title: string; uri: string }[] = [];
-        for (const chunk of chunks) {
-          if (chunk.web?.uri) {
-            sources.push({
-              title: chunk.web.title || chunk.web.uri,
-              uri: chunk.web.uri,
-            });
+          });
+          groundedText = groundedResp.text || baseSourceSummary;
+          const chunks = groundedResp.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+          for (const chunk of chunks) {
+            if (chunk.web?.uri) {
+              sources.push({
+                title: chunk.web.title || chunk.web.uri,
+                uri: chunk.web.uri,
+              });
+            }
           }
+        } catch {
+          // If Search/URL grounding hits free-tier quota, fall back cleanly to direct document/topic fact extraction
+          const directResp = await generateContentWithFreeFallback({
+            contents: { parts: researchParts },
+          });
+          groundedText = directResp.text || baseSourceSummary;
         }
         run.groundingSources = sources;
 
-        const structureResp = await withRetry(() =>
-          ai.models.generateContent({
-            model: 'gemini-4-hydrogen',
-            contents: `Convert the following grounded research notes into a structured Fact DB array of 6-8 entries.
+        const structureResp = await generateContentWithFreeFallback({
+          contents: `Convert the following research notes into a structured Fact DB array of 6-8 entries.
 Include sourceTitle and sourceUrl from the provided grounding sources when available (otherwise reference the PDF/Topic).
 
 Research Notes:
-${groundedResp.text || baseSourceSummary}
+${groundedText}
 
 Grounding Sources:
 ${JSON.stringify(sources)}`,
@@ -431,8 +447,7 @@ ${JSON.stringify(sources)}`,
                 },
               },
             },
-          })
-        );
+        });
 
         const rawFacts = safeJsonParse<FactEntry[]>(structureResp.text, []);
         run.factDb = rawFacts.map((f, idx) => ({
@@ -475,11 +490,9 @@ Rules for each scene:
 - Provide a vivid visualDescription, cameraDirection, concise onScreenCaption (<= 65 chars), and a crisp keyStatLabel + keyStatValue highlight.`,
         });
 
-        const scriptResp = await withRetry(() =>
-          ai.models.generateContent({
-            model: 'gemini-4-hydrogen',
-            contents: { parts: scriptParts },
-            config: {
+        const scriptResp = await generateContentWithFreeFallback({
+          contents: { parts: scriptParts },
+          config: {
               responseMimeType: 'application/json',
               responseSchema: {
                 type: Type.ARRAY,
@@ -510,8 +523,7 @@ Rules for each scene:
                 },
               },
             },
-          })
-        );
+        });
 
         const scenes = safeJsonParse<StoryboardScene[]>(scriptResp.text, [])
           .slice(0, input.sceneCount)
@@ -542,10 +554,8 @@ Rules for each scene:
 
     const runAssetPromptAgent = async (): Promise<Omit<ScenePromptAsset, 'keyframeUrl' | 'keyframeFile'>[]> => {
       try {
-        const assetResp = await withRetry(() =>
-          ai.models.generateContent({
-            model: 'gemini-4-hydrogen',
-            contents: `You are the Asset Agent & Prompt Builder.
+        const assetResp = await generateContentWithFreeFallback({
+          contents: `You are the Asset Agent & Prompt Builder.
 Design ${input.sceneCount} cohesive visual asset specifications and video-generation prompts matching this Master Plan:
 Project: ${masterPlan.projectTitle}
 Visual Tone: ${masterPlan.visualTone}
@@ -604,8 +614,7 @@ For each scene (1..${input.sceneCount}), output:
                 },
               },
             },
-          })
-        );
+        });
 
         const specs = safeJsonParse<Omit<ScenePromptAsset, 'keyframeUrl' | 'keyframeFile'>[]>(
           assetResp.text,
@@ -699,7 +708,13 @@ For each scene (1..${input.sceneCount}), output:
     // ------------------------------------------------------------------
     await runDownstreamProductionStages(run);
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+    const message = formatGeminiError(err);
+    const runningStage = (Object.keys(run.stages) as AgentStageId[]).find(
+      (id) => run.stages[id].status === 'running'
+    );
+    if (runningStage) {
+      await setStageStatus(run, runningStage, 'error', undefined, message);
+    }
     run.status = 'error';
     run.error = message;
     await saveRunSnapshot(run);

@@ -15,6 +15,20 @@ import type {
 
 type WorkspaceTab = 'input' | 'orchestrator' | 'media' | 'final';
 
+async function parseApiJson<T>(res: Response): Promise<T> {
+  const raw = await res.text();
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    if (res.status === 404 || raw.toLowerCase().includes('page could not be found')) {
+      throw new Error(
+        'Backend API endpoint not found (404). This app requires the Express + FFmpeg Node server (run via AI Studio preview or "npm start", not static-only hosting).'
+      );
+    }
+    throw new Error(raw.slice(0, 180) || `Server returned HTTP ${res.status}`);
+  }
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('input');
   const [agentSubTab, setAgentSubTab] = useState<'research' | 'script' | 'asset'>('research');
@@ -119,9 +133,9 @@ export default function App() {
         body: formData,
       });
 
-      const data = (await res.json()) as { run?: PipelineRun; error?: string };
+      const data = await parseApiJson<{ run?: PipelineRun; error?: string }>(res);
       if (!res.ok || !data.run) {
-        throw new Error(data.error || 'Failed to start pipeline');
+        throw new Error(data.error || `Failed to start pipeline (HTTP ${res.status})`);
       }
 
       setActiveRun(data.run);
@@ -149,9 +163,9 @@ export default function App() {
         body: JSON.stringify(updates),
       }
     );
-    const data = (await res.json()) as { run?: PipelineRun; error?: string };
+    const data = await parseApiJson<{ run?: PipelineRun; error?: string }>(res);
     if (!res.ok || !data.run) {
-      throw new Error(data.error || 'Failed to update scene');
+      throw new Error(data.error || `Failed to update scene (HTTP ${res.status})`);
     }
     setActiveRun(data.run);
     subscribeToRunStream(data.run.runId);
@@ -173,9 +187,9 @@ export default function App() {
         body: formData,
       }
     );
-    const data = (await res.json()) as { run?: PipelineRun; error?: string };
+    const data = await parseApiJson<{ run?: PipelineRun; error?: string }>(res);
     if (!res.ok || !data.run) {
-      throw new Error(data.error || 'Failed to upload scene clip');
+      throw new Error(data.error || `Failed to upload scene clip (HTTP ${res.status})`);
     }
     setActiveRun(data.run);
     subscribeToRunStream(data.run.runId);

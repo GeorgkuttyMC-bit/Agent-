@@ -52,11 +52,11 @@ export async function renderMotionClip(params: MotionClipParams): Promise<void> 
   const fps = 30;
   const totalFrames = Math.max(fps * 2, Math.round(clampedDur * fps));
 
-  const upscaleW = width * 2;
+  const upscaleW = Math.round(width * 1.25);
   let zoomExpr = '';
   switch (cameraMotion) {
     case 'zoom-out':
-      zoomExpr = `zoompan=z='if(lte(on,1),1.16,max(1.0,zoom-0.0008))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${totalFrames}:s=${width}x${height}:fps=${fps}`;
+      zoomExpr = `zoompan=z='if(lte(on,1),1.14,max(1.0,zoom-0.0008))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${totalFrames}:s=${width}x${height}:fps=${fps}`;
       break;
     case 'pan-right':
       zoomExpr = `zoompan=z='1.10':x='(iw-iw/zoom)*on/${totalFrames}':y='ih/2-(ih/zoom/2)':d=${totalFrames}:s=${width}x${height}:fps=${fps}`;
@@ -69,7 +69,7 @@ export async function renderMotionClip(params: MotionClipParams): Promise<void> 
       break;
     case 'zoom-in':
     default:
-      zoomExpr = `zoompan=z='min(zoom+0.0008,1.16)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${totalFrames}:s=${width}x${height}:fps=${fps}`;
+      zoomExpr = `zoompan=z='min(zoom+0.0008,1.14)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${totalFrames}:s=${width}x${height}:fps=${fps}`;
       break;
   }
 
@@ -92,7 +92,7 @@ export async function renderMotionClip(params: MotionClipParams): Promise<void> 
       '-c:v',
       'libx264',
       '-preset',
-      'fast',
+      'veryfast',
       '-crf',
       '21',
       '-pix_fmt',
