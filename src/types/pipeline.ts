@@ -1,0 +1,190 @@
+export type AspectRatio = '16:9' | '9:16';
+
+export type VoicePersona = 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr';
+
+export type VideoProvider =
+  | 'motion-synthesis'
+  | 'haiper'
+  | 'pixverse'
+  | 'ltx'
+  | 'pika'
+  | 'hailuo'
+  | 'kling';
+
+export type CameraMotion = 'zoom-in' | 'zoom-out' | 'pan-left' | 'pan-right' | 'drift';
+
+export type LayoutVariant =
+  | 'editorial-split'
+  | 'metric-spotlight'
+  | 'timeline-frame'
+  | 'quote-card'
+  | 'diagram-grid';
+
+export type AgentStageId =
+  | 'input'
+  | 'orchestrator'
+  | 'research'
+  | 'script'
+  | 'asset'
+  | 'voiceover'
+  | 'video'
+  | 'editing'
+  | 'final';
+
+export type AgentStatus = 'idle' | 'running' | 'completed' | 'error';
+
+export interface AgentStageState {
+  id: AgentStageId;
+  label: string;
+  subtitle: string;
+  status: AgentStatus;
+  startedAt?: string;
+  completedAt?: string;
+  durationMs?: number;
+  summary?: string;
+  error?: string;
+}
+
+export interface PipelineInputConfig {
+  topic: string;
+  urls: string[];
+  hasPdf: boolean;
+  pdfName?: string;
+  aspectRatio: AspectRatio;
+  sceneCount: number;
+  voiceName: VoicePersona;
+  voiceStyle: string;
+  videoProvider: VideoProvider;
+  burnSubtitles: boolean;
+}
+
+export interface MasterPlan {
+  projectTitle: string;
+  thesis: string;
+  targetAudience: string;
+  visualTone: string;
+  narrativeArc: string[];
+  agentDirectives: {
+    researchFocus: string;
+    scriptTone: string;
+    assetStyle: string;
+  };
+}
+
+export interface FactEntry {
+  id: string;
+  category: string;
+  claim: string;
+  metricOrDetail: string;
+  confidence: 'Verified' | 'Contextual' | 'Source-Backed';
+  sourceTitle: string;
+  sourceUrl: string;
+}
+
+export interface StoryboardScene {
+  sceneNumber: number;
+  title: string;
+  targetDurationSec: number;
+  narration: string;
+  visualDescription: string;
+  cameraDirection: string;
+  onScreenCaption: string;
+  keyStatLabel: string;
+  keyStatValue: string;
+}
+
+export interface ScenePromptAsset {
+  sceneNumber: number;
+  masterPrompt: string;
+  negativePrompt: string;
+  cameraMotion: CameraMotion;
+  lightingMood: string;
+  colorPalette: [string, string, string];
+  providerPrompts: {
+    haiper: string;
+    pixverse: string;
+    ltx: string;
+    pika: string;
+    hailuo: string;
+    kling: string;
+  };
+  layoutVariant: LayoutVariant;
+  keyframeUrl: string;
+  keyframeFile: string;
+}
+
+export interface VoiceoverClip {
+  sceneNumber: number;
+  voiceName: VoicePersona;
+  styleUsed: string;
+  durationSec: number;
+  fileSizeBytes: number;
+  audioUrl: string;
+  audioFile: string;
+  status: AgentStatus;
+}
+
+export interface VideoClipAsset {
+  sceneNumber: number;
+  provider: VideoProvider;
+  sourceType: 'ffmpeg-motion' | 'uploaded-clip';
+  sourceTool?: VideoProvider;
+  durationSec: number;
+  width: number;
+  height: number;
+  fps: number;
+  videoUrl: string;
+  videoFile: string;
+  status: AgentStatus;
+}
+
+export interface VideoChapter {
+  sceneNumber: number;
+  title: string;
+  startSec: number;
+  endSec: number;
+}
+
+export interface FinalVideoOutput {
+  videoUrl: string;
+  videoFile: string;
+  durationSec: number;
+  width: number;
+  height: number;
+  fileSizeBytes: number;
+  codec: string;
+  ffmpegSteps: string[];
+  chapters: VideoChapter[];
+}
+
+export interface PipelineRun {
+  runId: string;
+  createdAt: string;
+  updatedAt: string;
+  status: 'running' | 'completed' | 'error';
+  error?: string;
+  input: PipelineInputConfig;
+  stages: Record<AgentStageId, AgentStageState>;
+  masterPlan?: MasterPlan;
+  factDb: FactEntry[];
+  groundingSources: { title: string; uri: string }[];
+  storyboard: StoryboardScene[];
+  assets: ScenePromptAsset[];
+  voiceovers: VoiceoverClip[];
+  videoClips: VideoClipAsset[];
+  finalVideo?: FinalVideoOutput;
+}
+
+export interface VideoToolCapability {
+  available: boolean;
+  label: string;
+  freeTier: string;
+  webUrl?: string;
+  note: string;
+}
+
+export interface ServerCapabilities {
+  geminiConfigured: boolean;
+  ffmpegAvailable: boolean;
+  providers: Record<VideoProvider, VideoToolCapability>;
+}

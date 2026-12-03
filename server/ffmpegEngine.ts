@@ -1,0 +1,335 @@
+import { execFile } from 'child_process';
+import fs from 'fs/promises';
+import path from 'path';
+import { promisify } from 'util';
+import type { CameraMotion, FinalVideoOutput, VideoChapter } from '../src/types/pipeline.ts';
+
+const execFileAsync = promisify(execFile);
+
+export async function checkFfmpegAvailable(): Promise<boolean> {
+  try {
+    await execFileAsync('ffmpeg', ['-version'], { timeout: 5000 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function probeMediaDuration(filePath: string): Promise<number> {
+  try {
+    const { stdout } = await execFileAsync(
+      'ffprobe',
+      [
+        '-v',
+        'error',
+        '-show_entries',
+        'format=duration',
+        '-of',
+        'default=noprint_wrappers=1:nokey=1',
+        filePath,
+      ],
+      { timeout: 10000 }
+    );
+    const parsed = parseFloat(stdout.trim());
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 4.0;
+  } catch {
+    return 4.0;
+  }
+}
+
+export interface MotionClipParams {
+  imagePath: string;
+  outputPath: string;
+  durationSec: number;
+  width: number;
+  height: number;
+  cameraMotion: CameraMotion;
+}
+
+export async function renderMotionClip(params: MotionClipParams): Promise<void> {
+  const { imagePath, outputPath, durationSec, width, height, cameraMotion } = params;
+  const clampedDur = Math.max(2.0, Math.min(20.0, durationSec));
+  const fps = 30;
+  const totalFrames = Math.max(fps * 2, Math.round(clampedDur * fps));
+
+  const upscaleW = width * 2;
+  let zoomExpr = '';
+  switch (cameraMotion) {
+    case 'zoom-out':
+      zoomExpr = `zoompan=z='if(lte(on,1),1.16,max(1.0,zoom-0.0008))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${totalFrames}:s=${width}x${height}:fps=${fps}`;
+      break;
+    case 'pan-right':
+      zoomExpr = `zoompan=z='1.10':x='(iw-iw/zoom)*on/${totalFrames}':y='ih/2-(ih/zoom/2)':d=${totalFrames}:s=${width}x${height}:fps=${fps}`;
+      break;
+    case 'pan-left':
+      zoomExpr = `zoompan=z='1.10':x='(iw-iw/zoom)*(1-on/${totalFrames})':y='ih/2-(ih/zoom/2)':d=${totalFrames}:s=${width}x${height}:fps=${fps}`;
+      break;
+    case 'drift':
+      zoomExpr = `zoompan=z='1.08':x='(iw-iw/zoom)*0.5*(1+sin(on*0.025))':y='ih/2-(ih/zoom/2)':d=${totalFrames}:s=${width}x${height}:fps=${fps}`;
+      break;
+    case 'zoom-in':
+    default:
+      zoomExpr = `zoompan=z='min(zoom+0.0008,1.16)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${totalFrames}:s=${width}x${height}:fps=${fps}`;
+      break;
+  }
+
+  const fadeOutStart = Math.max(0.5, clampedDur - 0.35).toFixed(2);
+  const vf = `scale=${upscaleW}:-1,${zoomExpr},fade=t=in:st=0:d=0.35,fade=t=out:st=${fadeOutStart}:d=0.35,format=yuv420p`;
+
+  await fs.mkdir(path.dirname(outputPath), { recursive: true });
+  await execFileAsync(
+    'ffmpeg',
+    [
+      '-y',
+      '-loop',
+      '1',
+      '-i',
+      imagePath,
+      '-vf',
+      vf,
+      '-t',
+      clampedDur.toFixed(3),
+      '-c:v',
+      'libx264',
+      '-preset',
+      'fast',
+      '-crf',
+      '21',
+      '-pix_fmt',
+      'yuv420p',
+      '-an',
+      outputPath,
+    ],
+    { timeout: 120000 }
+  );
+}
+
+export async function normalizeUploadedClip(params: {
+  inputPath: string;
+  outputPath: string;
+  width: number;
+  height: number;
+}): Promise<number> {
+  const { inputPath, outputPath, width, height } = params;
+  const vf = `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=#0B0D11,fps=30,format=yuv420p`;
+
+  await execFileAsync(
+    'ffmpeg',
+    [
+      '-y',
+      '-i',
+      inputPath,
+      '-vf',
+      vf,
+      '-c:v',
+      'libx264',
+      '-preset',
+      'fast',
+      '-crf',
+      '20',
+      '-an',
+      outputPath,
+    ],
+    { timeout: 120000 }
+  );
+
+  return probeMediaDuration(outputPath);
+}
+
+function formatSrtTimestamp(sec: number): string {
+  const totalMs = Math.max(0, Math.round(sec * 1000));
+  const hours = Math.floor(totalMs / 3600000);
+  const mins = Math.floor((totalMs % 3600000) / 60000);
+  const secs = Math.floor((totalMs % 60000) / 1000);
+  const ms = totalMs % 1000;
+  return `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')},${String(ms).padStart(3, '0')}`;
+}
+
+export interface AssemblySceneInput {
+  sceneNumber: number;
+  title: string;
+  caption: string;
+  videoFile: string;
+  audioFile?: string;
+}
+
+export interface AssembleFinalParams {
+  runDir: string;
+  runId: string;
+  scenes: AssemblySceneInput[];
+  width: number;
+  height: number;
+  burnSubtitles: boolean;
+}
+
+export async function assembleFinalVideo(params: AssembleFinalParams): Promise<FinalVideoOutput> {
+  const { runDir, runId, scenes, width, height, burnSubtitles } = params;
+  const ffmpegSteps: string[] = [];
+  const chapters: VideoChapter[] = [];
+  const segmentFiles: string[] = [];
+  const srtBlocks: string[] = [];
+
+  let cursorSec = 0;
+
+  for (const scene of scenes) {
+    const videoPath = path.join(runDir, scene.videoFile);
+    const audioPath = scene.audioFile ? path.join(runDir, scene.audioFile) : null;
+    const segFile = `seg_${String(scene.sceneNumber).padStart(2, '0')}.mp4`;
+    const segPath = path.join(runDir, segFile);
+
+    const videoDur = await probeMediaDuration(videoPath);
+    let audioDur = 0;
+    let hasAudio = false;
+    if (audioPath) {
+      try {
+        await fs.access(audioPath);
+        audioDur = await probeMediaDuration(audioPath);
+        hasAudio = true;
+      } catch {
+        hasAudio = false;
+      }
+    }
+
+    const targetDur = Math.max(2.5, hasAudio ? audioDur + 0.35 : videoDur);
+    const padDur = Math.max(0, targetDur - videoDur + 0.5);
+
+    const vf = `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=#0B0D11,fps=30,tpad=stop_mode=clone:stop_duration=${padDur.toFixed(2)},format=yuv420p`;
+
+    const args: string[] = ['-y', '-i', videoPath];
+    if (hasAudio && audioPath) {
+      args.push('-i', audioPath);
+    } else {
+      args.push('-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000');
+    }
+
+    args.push(
+      '-vf',
+      vf,
+      '-af',
+      'apad,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo',
+      '-t',
+      targetDur.toFixed(3),
+      '-c:v',
+      'libx264',
+      '-preset',
+      'fast',
+      '-crf',
+      '20',
+      '-c:a',
+      'aac',
+      '-b:a',
+      '192k',
+      '-shortest',
+      segPath
+    );
+
+    await execFileAsync('ffmpeg', args, { timeout: 120000 });
+    segmentFiles.push(segFile);
+
+    const startSec = cursorSec;
+    const endSec = cursorSec + targetDur;
+    chapters.push({
+      sceneNumber: scene.sceneNumber,
+      title: scene.title,
+      startSec: Number(startSec.toFixed(2)),
+      endSec: Number(endSec.toFixed(2)),
+    });
+
+    const cleanCaption = (scene.caption || scene.title).replace(/[\r\n]+/g, ' ').trim();
+    srtBlocks.push(
+      `${scene.sceneNumber}\n${formatSrtTimestamp(startSec + 0.15)} --> ${formatSrtTimestamp(Math.max(startSec + 0.5, endSec - 0.15))}\n${cleanCaption}\n`
+    );
+
+    cursorSec = endSec;
+  }
+
+  ffmpegSteps.push(
+    `Normalized ${segmentFiles.length} scene segments (${width}x${height} @ 30fps, H.264/AAC 48kHz stereo) synced to voiceover durations.`
+  );
+
+  const concatFilePath = path.join(runDir, 'concat.txt');
+  const concatBody = segmentFiles.map((f) => `file '${f}'`).join('\n') + '\n';
+  await fs.writeFile(concatFilePath, concatBody, 'utf8');
+
+  const finalFile = 'final_video.mp4';
+  const finalPath = path.join(runDir, finalFile);
+
+  if (burnSubtitles && srtBlocks.length > 0) {
+    const srtPath = path.join(runDir, 'subtitles.srt');
+    await fs.writeFile(srtPath, srtBlocks.join('\n'), 'utf8');
+    ffmpegSteps.push('Generated time-aligned SRT subtitle track for scene captions.');
+
+    await execFileAsync(
+      'ffmpeg',
+      [
+        '-y',
+        '-f',
+        'concat',
+        '-safe',
+        '0',
+        '-i',
+        'concat.txt',
+        '-vf',
+        "subtitles=subtitles.srt:force_style='FontName=Liberation Sans,FontSize=17,PrimaryColour=&H00F8FAFC,OutlineColour=&H000B0D11,BackColour=&H900B0D11,BorderStyle=3,Outline=1,MarginV=26'",
+        '-c:v',
+        'libx264',
+        '-preset',
+        'fast',
+        '-crf',
+        '20',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '192k',
+        '-movflags',
+        '+faststart',
+        finalFile,
+      ],
+      { cwd: runDir, timeout: 180000 }
+    );
+    ffmpegSteps.push('Concatenated segments, burned captions, and wrote MP4 with faststart atom.');
+  } else {
+    await execFileAsync(
+      'ffmpeg',
+      [
+        '-y',
+        '-f',
+        'concat',
+        '-safe',
+        '0',
+        '-i',
+        'concat.txt',
+        '-c:v',
+        'libx264',
+        '-preset',
+        'fast',
+        '-crf',
+        '20',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '192k',
+        '-movflags',
+        '+faststart',
+        finalFile,
+      ],
+      { cwd: runDir, timeout: 180000 }
+    );
+    ffmpegSteps.push('Concatenated all scene segments into final H.264/AAC MP4 with faststart atom.');
+  }
+
+  const stat = await fs.stat(finalPath);
+  const actualDuration = await probeMediaDuration(finalPath);
+
+  return {
+    videoUrl: `/api/runs/${encodeURIComponent(runId)}/files/${finalFile}`,
+    videoFile: finalFile,
+    durationSec: Number(actualDuration.toFixed(2)),
+    width,
+    height,
+    fileSizeBytes: stat.size,
+    codec: 'H.264 / AAC',
+    ffmpegSteps,
+    chapters,
+  };
+}

@@ -1,0 +1,6 @@
+{
+  "name": "SceneFlow Studio",
+  "description": "Multi-agent video production pipeline powered by Gemini orchestration, grounded research, storyboard prompting, TTS voiceover, and FFmpeg assembly.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

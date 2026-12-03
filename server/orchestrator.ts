@@ -1,0 +1,1062 @@
+import { Type } from '@google/genai';
+import crypto from 'crypto';
+import fs from 'fs/promises';
+import path from 'path';
+import type {
+  AgentStageId,
+  AgentStageState,
+  AgentStatus,
+  FactEntry,
+  MasterPlan,
+  PipelineInputConfig,
+  PipelineRun,
+  ScenePromptAsset,
+  StoryboardScene,
+  VideoClipAsset,
+  VideoProvider,
+  VoiceoverClip,
+} from '../src/types/pipeline.ts';
+import { assembleFinalVideo, normalizeUploadedClip, probeMediaDuration } from './ffmpegEngine.ts';
+import { ai, formatGeminiError, ttsAi, withRetry } from './geminiClient.ts';
+import { renderSceneKeyframePng } from './svgRenderer.ts';
+import { generateSceneVideoClip } from './videoProviders.ts';
+
+export const RUNS_BASE_DIR = path.resolve(process.cwd(), '.studio-runs');
+
+type RunListener = (run: PipelineRun) => void;
+const runListeners = new Map<string, Set<RunListener>>();
+const activeRuns = new Map<string, PipelineRun>();
+
+export function subscribeToRun(runId: string, listener: RunListener): () => void {
+  if (!runListeners.has(runId)) {
+    runListeners.set(runId, new Set());
+  }
+  runListeners.get(runId)!.add(listener);
+  return () => {
+    const set = runListeners.get(runId);
+    if (set) {
+      set.delete(listener);
+      if (set.size === 0) runListeners.delete(runId);
+    }
+  };
+}
+
+function notifyListeners(run: PipelineRun) {
+  const set = runListeners.get(run.runId);
+  if (!set) return;
+  for (const listener of set) {
+    try {
+      listener(run);
+    } catch {
+      // Ignore closed client listener errors
+    }
+  }
+}
+
+export function isValidRunId(runId: string): boolean {
+  return /^[a-zA-Z0-9_-]{4,64}$/.test(runId);
+}
+
+export function getRunDir(runId: string): string {
+  if (!isValidRunId(runId)) {
+    throw new Error('Invalid run ID');
+  }
+  const resolved = path.resolve(RUNS_BASE_DIR, runId);
+  if (!resolved.startsWith(RUNS_BASE_DIR + path.sep)) {
+    throw new Error('Invalid run path');
+  }
+  return resolved;
+}
+
+export async function saveRunSnapshot(run: PipelineRun): Promise<void> {
+  run.updatedAt = new Date().toISOString();
+  activeRuns.set(run.runId, run);
+  const dir = getRunDir(run.runId);
+  await fs.mkdir(dir, { recursive: true });
+  const target = path.join(dir, 'run.json');
+  const tmp = path.join(dir, `run.${Date.now()}.tmp`);
+  await fs.writeFile(tmp, JSON.stringify(run, null, 2), 'utf8');
+  await fs.rename(tmp, target);
+  notifyListeners(run);
+}
+
+export async function loadRun(runId: string): Promise<PipelineRun | null> {
+  if (!isValidRunId(runId)) return null;
+  if (activeRuns.has(runId)) {
+    return activeRuns.get(runId)!;
+  }
+  try {
+    const filePath = path.join(getRunDir(runId), 'run.json');
+    const raw = await fs.readFile(filePath, 'utf8');
+    return JSON.parse(raw) as PipelineRun;
+  } catch {
+    return null;
+  }
+}
+
+export async function listRuns(): Promise<PipelineRun[]> {
+  try {
+    await fs.mkdir(RUNS_BASE_DIR, { recursive: true });
+    const entries = await fs.readdir(RUNS_BASE_DIR, { withFileTypes: true });
+    const runs: PipelineRun[] = [];
+    for (const entry of entries) {
+      if (entry.isDirectory() && isValidRunId(entry.name)) {
+        const r = await loadRun(entry.name);
+        if (r) runs.push(r);
+      }
+    }
+    return runs.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  } catch {
+    return [];
+  }
+}
+
+export function sanitizeExternalUrls(rawUrls: string[]): string[] {
+  const valid: string[] = [];
+  for (const raw of rawUrls) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      throw new Error(`Invalid URL format: "${trimmed}"`);
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error(`Only HTTP/HTTPS URLs are supported: "${trimmed}"`);
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '::1' ||
+      host === '0.0.0.0' ||
+      host.startsWith('169.254.') ||
+      host.startsWith('10.') ||
+      host.startsWith('192.168.') ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal')
+    ) {
+      throw new Error(`Private or local network URLs are not allowed: "${trimmed}"`);
+    }
+    valid.push(parsed.toString());
+  }
+  return valid.slice(0, 8);
+}
+
+function createInitialStages(): Record<AgentStageId, AgentStageState> {
+  return {
+    input: { id: 'input', label: 'User Input', subtitle: 'Topic / PDF / URL', status: 'completed' },
+    orchestrator: {
+      id: 'orchestrator',
+      label: 'Gemini Master Orchestrator',
+      subtitle: 'Brief & DAG Dispatch',
+      status: 'idle',
+    },
+    research: { id: 'research', label: 'Research Agent', subtitle: 'Fact DB', status: 'idle' },
+    script: { id: 'script', label: 'Script Agent', subtitle: 'Storyboard', status: 'idle' },
+    asset: { id: 'asset', label: 'Asset Agent', subtitle: 'Prompt Builder', status: 'idle' },
+    voiceover: { id: 'voiceover', label: 'Voiceover Agent', subtitle: 'Gemini + TTS', status: 'idle' },
+    video: {
+      id: 'video',
+      label: 'Video Agent',
+      subtitle: 'Haiper · PixVerse · LTX · Pika · Hailuo · Kling',
+      status: 'idle',
+    },
+    editing: { id: 'editing', label: 'Editing Agent', subtitle: 'FFmpeg', status: 'idle' },
+    final: { id: 'final', label: 'Final MP4 Video', subtitle: 'Output Assembly', status: 'idle' },
+  };
+}
+
+async function setStageStatus(
+  run: PipelineRun,
+  stageId: AgentStageId,
+  status: AgentStatus,
+  summary?: string,
+  error?: string
+) {
+  const stage = run.stages[stageId];
+  const now = new Date().toISOString();
+  stage.status = status;
+  if (status === 'running') {
+    stage.startedAt = now;
+    stage.error = undefined;
+  } else if (status === 'completed' || status === 'error') {
+    stage.completedAt = now;
+    if (stage.startedAt) {
+      stage.durationMs = Math.max(0, new Date(now).getTime() - new Date(stage.startedAt).getTime());
+    }
+  }
+  if (summary !== undefined) stage.summary = summary;
+  if (error !== undefined) stage.error = error;
+  await saveRunSnapshot(run);
+}
+
+function safeJsonParse<T>(rawText: string | undefined, fallback: T): T {
+  if (!rawText) return fallback;
+  const cleaned = rawText
+    .trim()
+    .replace(/^```json\s*/i, '')
+    .replace(/```$/i, '')
+    .trim();
+  try {
+    return JSON.parse(cleaned) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export interface StartPipelineParams {
+  input: PipelineInputConfig;
+  pdfBuffer?: Buffer;
+}
+
+export async function createAndStartRun(params: StartPipelineParams): Promise<PipelineRun> {
+  const runId = `run_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`;
+  const now = new Date().toISOString();
+  const runDir = getRunDir(runId);
+  await fs.mkdir(runDir, { recursive: true });
+
+  if (params.pdfBuffer) {
+    await fs.writeFile(path.join(runDir, 'source.pdf'), params.pdfBuffer);
+  }
+
+  const run: PipelineRun = {
+    runId,
+    createdAt: now,
+    updatedAt: now,
+    status: 'running',
+    input: params.input,
+    stages: createInitialStages(),
+    factDb: [],
+    groundingSources: [],
+    storyboard: [],
+    assets: [],
+    voiceovers: [],
+    videoClips: [],
+  };
+
+  run.stages.input.startedAt = now;
+  run.stages.input.completedAt = now;
+  run.stages.input.durationMs = 1;
+  run.stages.input.summary = [
+    params.input.topic ? `Topic: ${params.input.topic.slice(0, 60)}` : null,
+    params.input.hasPdf ? `PDF: ${params.input.pdfName}` : null,
+    params.input.urls.length > 0 ? `${params.input.urls.length} URL(s)` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  await saveRunSnapshot(run);
+
+  // Fire and forget background execution; live updates stream over SSE
+  void executeFullPipeline(run, params.pdfBuffer);
+
+  return run;
+}
+
+async function executeFullPipeline(run: PipelineRun, pdfBuffer?: Buffer): Promise<void> {
+  const runDir = getRunDir(run.runId);
+  const { input } = run;
+
+  const pdfPart = pdfBuffer
+    ? {
+        inlineData: {
+          mimeType: 'application/pdf',
+          data: pdfBuffer.toString('base64'),
+        },
+      }
+    : null;
+
+  const baseSourceSummary = [
+    input.topic ? `Topic Brief:\n${input.topic}` : '',
+    input.urls.length > 0 ? `Reference URLs:\n${input.urls.join('\n')}` : '',
+    input.hasPdf ? `Attached PDF Document: ${input.pdfName || 'document.pdf'}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  try {
+    // ------------------------------------------------------------------
+    // 1. GEMINI MASTER ORCHESTRATOR
+    // ------------------------------------------------------------------
+    await setStageStatus(run, 'orchestrator', 'running', 'Analyzing brief and dispatching parallel agents...');
+
+    const masterParts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
+    if (pdfPart) masterParts.push(pdfPart);
+    masterParts.push({
+      text: `You are the Gemini Master Orchestrator for a multi-agent video production pipeline.
+Analyze the user's input sources and produce a cohesive production plan for ${input.sceneCount} scenes in ${input.aspectRatio} format.
+
+${baseSourceSummary}
+
+Return JSON strictly matching the schema with clear, concrete directives for:
+- Research Agent (what facts, metrics, and verifiable claims to extract)
+- Script Agent (narrative arc, pacing, voice tone for ${input.voiceStyle})
+- Asset Agent (visual art direction, color system, and motion prompt cues).`,
+    });
+
+    const masterResp = await withRetry(() =>
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: { parts: masterParts },
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              projectTitle: { type: Type.STRING },
+              thesis: { type: Type.STRING },
+              targetAudience: { type: Type.STRING },
+              visualTone: { type: Type.STRING },
+              narrativeArc: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              agentDirectives: {
+                type: Type.OBJECT,
+                properties: {
+                  researchFocus: { type: Type.STRING },
+                  scriptTone: { type: Type.STRING },
+                  assetStyle: { type: Type.STRING },
+                },
+                required: ['researchFocus', 'scriptTone', 'assetStyle'],
+              },
+            },
+            required: ['projectTitle', 'thesis', 'targetAudience', 'visualTone', 'narrativeArc', 'agentDirectives'],
+          },
+        },
+      })
+    );
+
+    const masterPlan = safeJsonParse<MasterPlan>(masterResp.text, {
+      projectTitle: input.topic || input.pdfName || 'Untitled Production',
+      thesis: input.topic || 'Visual documentary synthesis.',
+      targetAudience: 'General curious audience',
+      visualTone: 'Clean editorial documentary',
+      narrativeArc: Array.from({ length: input.sceneCount }, (_, i) => `Beat ${i + 1}`),
+      agentDirectives: {
+        researchFocus: 'Extract key verified facts and statistics.',
+        scriptTone: input.voiceStyle,
+        assetStyle: 'Crisp high-contrast architectural motion graphics.',
+      },
+    });
+
+    run.masterPlan = masterPlan;
+    await setStageStatus(
+      run,
+      'orchestrator',
+      'completed',
+      `Dispatched "${masterPlan.projectTitle}" across Research, Script, and Asset agents.`
+    );
+
+    // ------------------------------------------------------------------
+    // 2. PARALLEL FAN-OUT: RESEARCH AGENT + SCRIPT AGENT + ASSET AGENT
+    // ------------------------------------------------------------------
+    await Promise.all([
+      setStageStatus(run, 'research', 'running', 'Querying search grounding, URLs, and documents...'),
+      setStageStatus(run, 'script', 'running', `Drafting ${input.sceneCount}-scene storyboard...`),
+      setStageStatus(run, 'asset', 'running', 'Building multi-engine visual prompts & keyframes...'),
+    ]);
+
+    const runResearchAgent = async (): Promise<void> => {
+      try {
+        const researchParts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
+        if (pdfPart) researchParts.push(pdfPart);
+        researchParts.push({
+          text: `You are the Research Agent building a verified Fact DB.
+Project: ${masterPlan.projectTitle}
+Research Focus: ${masterPlan.agentDirectives.researchFocus}
+
+${baseSourceSummary}
+
+Gather 6 to 10 concrete, factual, verifiable points with exact figures, dates, or technical details from the attached document, reference URLs, and web search.`,
+        });
+
+        const tools: Array<{ googleSearch?: Record<string, never>; urlContext?: Record<string, never> }> = [
+          { googleSearch: {} },
+        ];
+        if (input.urls.length > 0) {
+          tools.push({ urlContext: {} });
+        }
+
+        const groundedResp = await withRetry(() =>
+          ai.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents: { parts: researchParts },
+            config: { tools },
+          })
+        );
+
+        const chunks = groundedResp.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+        const sources: { title: string; uri: string }[] = [];
+        for (const chunk of chunks) {
+          if (chunk.web?.uri) {
+            sources.push({
+              title: chunk.web.title || chunk.web.uri,
+              uri: chunk.web.uri,
+            });
+          }
+        }
+        run.groundingSources = sources;
+
+        const structureResp = await withRetry(() =>
+          ai.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents: `Convert the following grounded research notes into a structured Fact DB array of 6-8 entries.
+Include sourceTitle and sourceUrl from the provided grounding sources when available (otherwise reference the PDF/Topic).
+
+Research Notes:
+${groundedResp.text || baseSourceSummary}
+
+Grounding Sources:
+${JSON.stringify(sources)}`,
+            config: {
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    id: { type: Type.STRING },
+                    category: { type: Type.STRING },
+                    claim: { type: Type.STRING },
+                    metricOrDetail: { type: Type.STRING },
+                    confidence: { type: Type.STRING },
+                    sourceTitle: { type: Type.STRING },
+                    sourceUrl: { type: Type.STRING },
+                  },
+                  required: ['id', 'category', 'claim', 'metricOrDetail', 'confidence', 'sourceTitle', 'sourceUrl'],
+                },
+              },
+            },
+          })
+        );
+
+        const rawFacts = safeJsonParse<FactEntry[]>(structureResp.text, []);
+        run.factDb = rawFacts.map((f, idx) => ({
+          ...f,
+          id: f.id || `FACT-${String(idx + 1).padStart(2, '0')}`,
+          confidence:
+            f.confidence === 'Verified' || f.confidence === 'Source-Backed' ? f.confidence : 'Contextual',
+        }));
+
+        await setStageStatus(
+          run,
+          'research',
+          'completed',
+          `Compiled ${run.factDb.length} facts into Fact DB (${sources.length} web citations).`
+        );
+      } catch (err) {
+        const msg = formatGeminiError(err);
+        await setStageStatus(run, 'research', 'error', undefined, msg);
+        throw new Error(`Research Agent failed: ${msg}`);
+      }
+    };
+
+    const runScriptAgent = async (): Promise<StoryboardScene[]> => {
+      try {
+        const scriptParts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
+        if (pdfPart) scriptParts.push(pdfPart);
+        scriptParts.push({
+          text: `You are the Script Agent producing a tight ${input.sceneCount}-scene video Storyboard.
+Project Title: ${masterPlan.projectTitle}
+Thesis: ${masterPlan.thesis}
+Audience: ${masterPlan.targetAudience}
+Script Tone: ${masterPlan.agentDirectives.scriptTone}
+Narrative Arc Beats: ${masterPlan.narrativeArc.join(' -> ')}
+
+Source Context:
+${baseSourceSummary}
+
+Rules for each scene:
+- Keep narration crisp, natural for spoken voiceover (~18 to 32 words per scene, 6-11 seconds spoken).
+- Provide a vivid visualDescription, cameraDirection, concise onScreenCaption (<= 65 chars), and a crisp keyStatLabel + keyStatValue highlight.`,
+        });
+
+        const scriptResp = await withRetry(() =>
+          ai.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents: { parts: scriptParts },
+            config: {
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    sceneNumber: { type: Type.INTEGER },
+                    title: { type: Type.STRING },
+                    targetDurationSec: { type: Type.NUMBER },
+                    narration: { type: Type.STRING },
+                    visualDescription: { type: Type.STRING },
+                    cameraDirection: { type: Type.STRING },
+                    onScreenCaption: { type: Type.STRING },
+                    keyStatLabel: { type: Type.STRING },
+                    keyStatValue: { type: Type.STRING },
+                  },
+                  required: [
+                    'sceneNumber',
+                    'title',
+                    'targetDurationSec',
+                    'narration',
+                    'visualDescription',
+                    'cameraDirection',
+                    'onScreenCaption',
+                    'keyStatLabel',
+                    'keyStatValue',
+                  ],
+                },
+              },
+            },
+          })
+        );
+
+        const scenes = safeJsonParse<StoryboardScene[]>(scriptResp.text, [])
+          .slice(0, input.sceneCount)
+          .map((s, idx) => ({
+            ...s,
+            sceneNumber: idx + 1,
+            targetDurationSec: Math.max(4, Math.min(14, Number(s.targetDurationSec) || 7)),
+          }));
+
+        if (scenes.length === 0) {
+          throw new Error('Script Agent returned an empty storyboard.');
+        }
+
+        run.storyboard = scenes;
+        await setStageStatus(
+          run,
+          'script',
+          'completed',
+          `Generated ${scenes.length}-scene Storyboard ready for voiceover and visual prompting.`
+        );
+        return scenes;
+      } catch (err) {
+        const msg = formatGeminiError(err);
+        await setStageStatus(run, 'script', 'error', undefined, msg);
+        throw new Error(`Script Agent failed: ${msg}`);
+      }
+    };
+
+    const runAssetPromptAgent = async (): Promise<Omit<ScenePromptAsset, 'keyframeUrl' | 'keyframeFile'>[]> => {
+      try {
+        const assetResp = await withRetry(() =>
+          ai.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents: `You are the Asset Agent & Prompt Builder.
+Design ${input.sceneCount} cohesive visual asset specifications and video-generation prompts matching this Master Plan:
+Project: ${masterPlan.projectTitle}
+Visual Tone: ${masterPlan.visualTone}
+Asset Style Directive: ${masterPlan.agentDirectives.assetStyle}
+Aspect Ratio: ${input.aspectRatio}
+Narrative Arc Beats: ${masterPlan.narrativeArc.map((b, i) => `Scene ${i + 1}: ${b}`).join('\n')}
+
+For each scene (1..${input.sceneCount}), output:
+- cameraMotion: one of "zoom-in", "zoom-out", "pan-left", "pan-right", "drift"
+- layoutVariant: one of "editorial-split", "metric-spotlight", "timeline-frame", "quote-card", "diagram-grid"
+- colorPalette: array of exactly 3 6-digit hex colors [deepBackgroundHex, secondarySurfaceHex, vibrantAccentHex]
+- masterPrompt: cinematic visual prompt
+- negativePrompt: things to avoid
+- lightingMood: lighting note
+- providerPrompts: tailored prompts specifically formatted for "haiper", "pixverse", "ltx", "pika", "hailuo", and "kling".`,
+            config: {
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    sceneNumber: { type: Type.INTEGER },
+                    masterPrompt: { type: Type.STRING },
+                    negativePrompt: { type: Type.STRING },
+                    cameraMotion: { type: Type.STRING },
+                    lightingMood: { type: Type.STRING },
+                    colorPalette: {
+                      type: Type.ARRAY,
+                      items: { type: Type.STRING },
+                    },
+                    layoutVariant: { type: Type.STRING },
+                    providerPrompts: {
+                      type: Type.OBJECT,
+                      properties: {
+                        haiper: { type: Type.STRING },
+                        pixverse: { type: Type.STRING },
+                        ltx: { type: Type.STRING },
+                        pika: { type: Type.STRING },
+                        hailuo: { type: Type.STRING },
+                        kling: { type: Type.STRING },
+                      },
+                      required: ['haiper', 'pixverse', 'ltx', 'pika', 'hailuo', 'kling'],
+                    },
+                  },
+                  required: [
+                    'sceneNumber',
+                    'masterPrompt',
+                    'negativePrompt',
+                    'cameraMotion',
+                    'lightingMood',
+                    'colorPalette',
+                    'layoutVariant',
+                    'providerPrompts',
+                  ],
+                },
+              },
+            },
+          })
+        );
+
+        const specs = safeJsonParse<Omit<ScenePromptAsset, 'keyframeUrl' | 'keyframeFile'>[]>(
+          assetResp.text,
+          []
+        );
+        return specs;
+      } catch (err) {
+        const msg = formatGeminiError(err);
+        await setStageStatus(run, 'asset', 'error', undefined, msg);
+        throw new Error(`Asset Agent failed: ${msg}`);
+      }
+    };
+
+    const [, scenes, promptSpecs] = await Promise.all([
+      runResearchAgent(),
+      runScriptAgent(),
+      runAssetPromptAgent(),
+    ]);
+
+    // Render high-res PNG plates for every scene using the aligned Storyboard + Prompt specs
+    const validMotions = new Set(['zoom-in', 'zoom-out', 'pan-left', 'pan-right', 'drift']);
+    const validVariants = new Set([
+      'editorial-split',
+      'metric-spotlight',
+      'timeline-frame',
+      'quote-card',
+      'diagram-grid',
+    ]);
+
+    const assets: ScenePromptAsset[] = [];
+    for (let i = 0; i < scenes.length; i++) {
+      const scene = scenes[i];
+      const spec = promptSpecs[i] || promptSpecs[0];
+      const keyframeFile = `keyframe_${String(scene.sceneNumber).padStart(2, '0')}.png`;
+      const palette: [string, string, string] = [
+        spec?.colorPalette?.[0] || '#0D111A',
+        spec?.colorPalette?.[1] || '#172033',
+        spec?.colorPalette?.[2] || '#3B82F6',
+      ];
+      const cameraMotion =
+        spec && validMotions.has(spec.cameraMotion)
+          ? spec.cameraMotion
+          : (['zoom-in', 'pan-right', 'zoom-out', 'pan-left', 'drift'][i % 5] as ScenePromptAsset['cameraMotion']);
+      const layoutVariant =
+        spec && validVariants.has(spec.layoutVariant)
+          ? spec.layoutVariant
+          : (['editorial-split', 'metric-spotlight', 'timeline-frame', 'diagram-grid'][
+              i % 4
+            ] as ScenePromptAsset['layoutVariant']);
+
+      await renderSceneKeyframePng({
+        scene,
+        projectTitle: masterPlan.projectTitle,
+        aspectRatio: input.aspectRatio,
+        colorPalette: palette,
+        layoutVariant,
+        outputPath: path.join(runDir, keyframeFile),
+      });
+
+      assets.push({
+        sceneNumber: scene.sceneNumber,
+        masterPrompt: spec?.masterPrompt || scene.visualDescription,
+        negativePrompt: spec?.negativePrompt || 'blurry, low contrast, distorted text, watermark',
+        cameraMotion,
+        lightingMood: spec?.lightingMood || 'Soft studio rim lighting',
+        colorPalette: palette,
+        providerPrompts: spec?.providerPrompts || {
+          haiper: `${scene.visualDescription}, editorial lighting`,
+          pixverse: `${scene.visualDescription}, cinematic realism, ${scene.cameraDirection}`,
+          ltx: `${scene.visualDescription}, high detail, smooth camera movement`,
+          pika: `${scene.visualDescription} -camera ${cameraMotion}`,
+          hailuo: `${scene.visualDescription}, fluid cinematic motion, ${spec?.lightingMood || 'dramatic lighting'}`,
+          kling: `${scene.visualDescription}, cinematic camera, ${scene.cameraDirection}`,
+        },
+        layoutVariant,
+        keyframeFile,
+        keyframeUrl: `/api/runs/${encodeURIComponent(run.runId)}/files/${keyframeFile}`,
+      });
+    }
+
+    run.assets = assets;
+    await setStageStatus(
+      run,
+      'asset',
+      'completed',
+      `Built Prompt Pack (Haiper/PixVerse/LTX/Pika/Hailuo/Kling) and rendered ${assets.length} keyframe plates.`
+    );
+
+    // ------------------------------------------------------------------
+    // 3. VOICEOVER AGENT (GEMINI + TTS) -> VIDEO AGENT -> EDITING AGENT
+    // ------------------------------------------------------------------
+    await runDownstreamProductionStages(run);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    run.status = 'error';
+    run.error = message;
+    await saveRunSnapshot(run);
+  }
+}
+
+export async function runDownstreamProductionStages(run: PipelineRun): Promise<void> {
+  const runDir = getRunDir(run.runId);
+  const { input, storyboard, assets } = run;
+
+  try {
+    // ------------------------------------------------------------------
+    // VOICEOVER AGENT (Gemini + TTS v1beta)
+    // ------------------------------------------------------------------
+    await setStageStatus(
+      run,
+      'voiceover',
+      'running',
+      `Synthesizing ${storyboard.length} narration tracks via Gemini TTS (${input.voiceName})...`
+    );
+
+    const voiceovers: VoiceoverClip[] = [];
+    for (const scene of storyboard) {
+      const audioFile = `voice_${String(scene.sceneNumber).padStart(2, '0')}.wav`;
+      const audioPath = path.join(runDir, audioFile);
+
+      const ttsResponse = await withRetry(() =>
+        ttsAi.models.generateContent({
+          model: 'gemini-3.8-flash-lite-tts',
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: scene.narration,
+                  speechMetadata: {
+                    style: input.voiceStyle || 'Clear, authoritative documentary narrator',
+                  },
+                },
+              ],
+            },
+          ],
+          config: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName: input.voiceName || 'Kore' },
+              },
+            },
+          },
+        })
+      );
+
+      const base64Audio = ttsResponse.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+      if (!base64Audio) {
+        throw new Error(`Gemini TTS returned no audio for scene ${scene.sceneNumber}.`);
+      }
+
+      const wavBuffer = Buffer.from(base64Audio, 'base64');
+      await fs.writeFile(audioPath, wavBuffer);
+      const actualDur = await probeMediaDuration(audioPath);
+
+      voiceovers.push({
+        sceneNumber: scene.sceneNumber,
+        voiceName: input.voiceName,
+        styleUsed: input.voiceStyle,
+        durationSec: Number(actualDur.toFixed(2)),
+        fileSizeBytes: wavBuffer.length,
+        audioFile,
+        audioUrl: `/api/runs/${encodeURIComponent(run.runId)}/files/${audioFile}`,
+        status: 'completed',
+      });
+
+      run.voiceovers = [...voiceovers];
+      await saveRunSnapshot(run);
+    }
+
+    const totalVoSec = voiceovers.reduce((acc, v) => acc + v.durationSec, 0);
+    await setStageStatus(
+      run,
+      'voiceover',
+      'completed',
+      `Generated ${voiceovers.length} WAV tracks (${totalVoSec.toFixed(1)}s total) using ${input.voiceName}.`
+    );
+
+    // ------------------------------------------------------------------
+    // VIDEO AGENT (Motion Synthesis / Kling / Pika / LTX / Haiper)
+    // ------------------------------------------------------------------
+    await setStageStatus(
+      run,
+      'video',
+      'running',
+      `Rendering ${assets.length} scene clips via ${input.videoProvider}...`
+    );
+
+    const videoClips: VideoClipAsset[] = [];
+    for (let i = 0; i < assets.length; i++) {
+      const asset = assets[i];
+      const vo = voiceovers.find((v) => v.sceneNumber === asset.sceneNumber);
+      const sceneDur = vo ? Math.max(2.5, vo.durationSec + 0.35) : storyboard[i]?.targetDurationSec || 5;
+
+      const generated = await generateSceneVideoClip({
+        provider: input.videoProvider,
+        asset,
+        runDir,
+        durationSec: sceneDur,
+        aspectRatio: input.aspectRatio,
+      });
+
+      videoClips.push({
+        sceneNumber: asset.sceneNumber,
+        provider: input.videoProvider,
+        sourceType: generated.sourceType,
+        sourceTool: input.videoProvider,
+        durationSec: generated.durationSec,
+        width: generated.width,
+        height: generated.height,
+        fps: generated.fps,
+        videoFile: generated.videoFile,
+        videoUrl: `/api/runs/${encodeURIComponent(run.runId)}/files/${generated.videoFile}?t=${Date.now()}`,
+        status: 'completed',
+      });
+
+      run.videoClips = [...videoClips];
+      await saveRunSnapshot(run);
+    }
+
+    await setStageStatus(
+      run,
+      'video',
+      'completed',
+      `Rendered ${videoClips.length} scene MP4 clips (${videoClips[0]?.width}x${videoClips[0]?.height}).`
+    );
+
+    // ------------------------------------------------------------------
+    // EDITING AGENT (FFMPEG ASSEMBLY)
+    // ------------------------------------------------------------------
+    await setStageStatus(
+      run,
+      'editing',
+      'running',
+      'Running FFmpeg audio-video sync, caption burn-in, and MP4 concatenation...'
+    );
+
+    const width = input.aspectRatio === '16:9' ? 1280 : 720;
+    const height = input.aspectRatio === '16:9' ? 720 : 1280;
+
+    const finalOutput = await assembleFinalVideo({
+      runDir,
+      runId: run.runId,
+      width,
+      height,
+      burnSubtitles: input.burnSubtitles,
+      scenes: storyboard.map((scene) => {
+        const clip = videoClips.find((c) => c.sceneNumber === scene.sceneNumber);
+        const vo = voiceovers.find((v) => v.sceneNumber === scene.sceneNumber);
+        return {
+          sceneNumber: scene.sceneNumber,
+          title: scene.title,
+          caption: scene.onScreenCaption || scene.title,
+          videoFile: clip?.videoFile || `scene_${String(scene.sceneNumber).padStart(2, '0')}.mp4`,
+          audioFile: vo?.audioFile,
+        };
+      }),
+    });
+
+    run.finalVideo = finalOutput;
+    await setStageStatus(
+      run,
+      'editing',
+      'completed',
+      `FFmpeg assembled ${finalOutput.chapters.length} synced scenes into MP4.`
+    );
+
+    // ------------------------------------------------------------------
+    // FINAL MP4 VIDEO
+    // ------------------------------------------------------------------
+    await setStageStatus(
+      run,
+      'final',
+      'completed',
+      `Final MP4 ready (${finalOutput.durationSec}s · ${(finalOutput.fileSizeBytes / (1024 * 1024)).toFixed(2)} MB).`
+    );
+
+    run.status = 'completed';
+    run.error = undefined;
+    await saveRunSnapshot(run);
+  } catch (err) {
+    const message = formatGeminiError(err);
+    const runningStage = (Object.keys(run.stages) as AgentStageId[]).find(
+      (id) => run.stages[id].status === 'running'
+    );
+    if (runningStage) {
+      await setStageStatus(run, runningStage, 'error', undefined, message);
+    }
+    run.status = 'error';
+    run.error = message;
+    await saveRunSnapshot(run);
+  }
+}
+
+export async function updateSceneAndRerender(
+  runId: string,
+  sceneNumber: number,
+  updates: { narration?: string; onScreenCaption?: string; cameraMotion?: ScenePromptAsset['cameraMotion'] }
+): Promise<PipelineRun> {
+  const run = await loadRun(runId);
+  if (!run) throw new Error('Run not found');
+  if (run.status === 'running') throw new Error('Pipeline is currently running');
+
+  const scene = run.storyboard.find((s) => s.sceneNumber === sceneNumber);
+  const asset = run.assets.find((a) => a.sceneNumber === sceneNumber);
+  if (!scene || !asset) throw new Error(`Scene ${sceneNumber} not found`);
+
+  if (typeof updates.narration === 'string' && updates.narration.trim()) {
+    scene.narration = updates.narration.trim();
+  }
+  if (typeof updates.onScreenCaption === 'string' && updates.onScreenCaption.trim()) {
+    scene.onScreenCaption = updates.onScreenCaption.trim();
+  }
+  if (updates.cameraMotion) {
+    asset.cameraMotion = updates.cameraMotion;
+  }
+
+  const runDir = getRunDir(runId);
+  await renderSceneKeyframePng({
+    scene,
+    projectTitle: run.masterPlan?.projectTitle || run.input.topic || 'Studio Production',
+    aspectRatio: run.input.aspectRatio,
+    colorPalette: asset.colorPalette,
+    layoutVariant: asset.layoutVariant,
+    outputPath: path.join(runDir, asset.keyframeFile),
+  });
+
+  run.status = 'running';
+  run.error = undefined;
+  run.stages.voiceover.status = 'idle';
+  run.stages.video.status = 'idle';
+  run.stages.editing.status = 'idle';
+  run.stages.final.status = 'idle';
+  await saveRunSnapshot(run);
+
+  void runDownstreamProductionStages(run);
+  return run;
+}
+
+export async function replaceSceneClipAndReassemble(params: {
+  runId: string;
+  sceneNumber: number;
+  clipBuffer: Buffer;
+  sourceTool: VideoProvider;
+}): Promise<PipelineRun> {
+  const { runId, sceneNumber, clipBuffer, sourceTool } = params;
+  const run = await loadRun(runId);
+  if (!run) throw new Error('Run not found');
+  if (run.status === 'running') throw new Error('Pipeline is currently running');
+
+  const scene = run.storyboard.find((s) => s.sceneNumber === sceneNumber);
+  if (!scene) throw new Error(`Scene ${sceneNumber} not found`);
+
+  const runDir = getRunDir(runId);
+  const width = run.input.aspectRatio === '16:9' ? 1280 : 720;
+  const height = run.input.aspectRatio === '16:9' ? 720 : 1280;
+
+  const tempUploadPath = path.join(runDir, `upload_tmp_${String(sceneNumber).padStart(2, '0')}.bin`);
+  const videoFile = `scene_${String(sceneNumber).padStart(2, '0')}.mp4`;
+  const targetPath = path.join(runDir, videoFile);
+
+  run.status = 'running';
+  run.error = undefined;
+  await setStageStatus(run, 'video', 'running', `Normalizing uploaded ${sourceTool} clip for scene ${sceneNumber}...`);
+
+  try {
+    await fs.writeFile(tempUploadPath, clipBuffer);
+    const clipDuration = await normalizeUploadedClip({
+      inputPath: tempUploadPath,
+      outputPath: targetPath,
+      width,
+      height,
+    });
+    await fs.unlink(tempUploadPath).catch(() => {});
+
+    const updatedClip: VideoClipAsset = {
+      sceneNumber,
+      provider: sourceTool,
+      sourceType: 'uploaded-clip',
+      sourceTool,
+      durationSec: Number(clipDuration.toFixed(2)),
+      width,
+      height,
+      fps: 30,
+      videoFile,
+      videoUrl: `/api/runs/${encodeURIComponent(run.runId)}/files/${videoFile}?t=${Date.now()}`,
+      status: 'completed',
+    };
+
+    const existingIdx = run.videoClips.findIndex((c) => c.sceneNumber === sceneNumber);
+    if (existingIdx >= 0) {
+      run.videoClips[existingIdx] = updatedClip;
+    } else {
+      run.videoClips.push(updatedClip);
+      run.videoClips.sort((a, b) => a.sceneNumber - b.sceneNumber);
+    }
+
+    await setStageStatus(
+      run,
+      'video',
+      'completed',
+      `Imported ${sourceTool} clip for scene ${sceneNumber} (${clipDuration.toFixed(1)}s).`
+    );
+
+    await setStageStatus(run, 'editing', 'running', 'Re-assembling final MP4 with imported clip...');
+    const finalOutput = await assembleFinalVideo({
+      runDir,
+      runId: run.runId,
+      width,
+      height,
+      burnSubtitles: run.input.burnSubtitles,
+      scenes: run.storyboard.map((sc) => {
+        const clip = run.videoClips.find((c) => c.sceneNumber === sc.sceneNumber);
+        const vo = run.voiceovers.find((v) => v.sceneNumber === sc.sceneNumber);
+        return {
+          sceneNumber: sc.sceneNumber,
+          title: sc.title,
+          caption: sc.onScreenCaption || sc.title,
+          videoFile: clip?.videoFile || `scene_${String(sc.sceneNumber).padStart(2, '0')}.mp4`,
+          audioFile: vo?.audioFile,
+        };
+      }),
+    });
+
+    finalOutput.videoUrl = `${finalOutput.videoUrl}?t=${Date.now()}`;
+    run.finalVideo = finalOutput;
+
+    await setStageStatus(
+      run,
+      'editing',
+      'completed',
+      `FFmpeg re-assembled ${finalOutput.chapters.length} synced scenes.`
+    );
+    await setStageStatus(
+      run,
+      'final',
+      'completed',
+      `Final MP4 updated (${finalOutput.durationSec}s · ${(finalOutput.fileSizeBytes / (1024 * 1024)).toFixed(2)} MB).`
+    );
+    run.status = 'completed';
+    await saveRunSnapshot(run);
+  } catch (err) {
+    await fs.unlink(tempUploadPath).catch(() => {});
+    const message = formatGeminiError(err);
+    await setStageStatus(run, 'editing', 'error', undefined, message);
+    run.status = 'error';
+    run.error = message;
+    await saveRunSnapshot(run);
+    throw err;
+  }
+
+  return run;
+}
