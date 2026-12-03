@@ -501,10 +501,26 @@ export function AgentOutputsView({ run, initialTab = 'research', onUpdateScene }
                           </div>
                         </div>
                         <div>
-                          <div className="text-slate-400 font-medium mb-1">Lighting & Layout</div>
+                          <div className="text-slate-400 font-medium mb-1">Art Style & Source</div>
                           <div className="text-slate-300 text-[11px] leading-relaxed">
-                            {asset.lightingMood} · {asset.layoutVariant}
+                            {asset.lightingMood} · {asset.artStyle || asset.layoutVariant}
                           </div>
+                          {asset.stockCredit && (
+                            <div className="text-[11px] text-slate-400 mt-1 flex items-center gap-1.5 flex-wrap">
+                              <span>Visual: {asset.stockCredit}</span>
+                              {asset.stockSourceUrl && asset.stockSourceUrl.startsWith('http') && (
+                                <a
+                                  href={asset.stockSourceUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-0.5 text-blue-400 hover:text-blue-300"
+                                >
+                                  <span className="max-w-[180px] truncate">{asset.stockSourceTitle || 'View Source'}</span>
+                                  <ExternalLink className="w-3 h-3 shrink-0" />
+                                </a>
+                              )}
+                            </div>
+                          )}
                         </div>
                       </div>
                     </div>

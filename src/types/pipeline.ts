@@ -120,6 +120,14 @@ export interface StoryboardScene {
   keyStatValue: string;
 }
 
+export type ArtStyle =
+  | 'cinematic-film'
+  | 'oil-painting'
+  | 'watercolor-wash'
+  | 'mythic-glow'
+  | 'editorial-duo'
+  | 'noir-etching';
+
 export interface ScenePromptAsset {
   sceneNumber: number;
   masterPrompt: string;
@@ -136,6 +144,11 @@ export interface ScenePromptAsset {
     kling: string;
   };
   layoutVariant: LayoutVariant;
+  artStyle?: ArtStyle;
+  stockQuery?: string;
+  stockCredit?: string;
+  stockSourceTitle?: string;
+  stockSourceUrl?: string;
   keyframeUrl: string;
   keyframeFile: string;
 }

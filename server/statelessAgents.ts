@@ -1,6 +1,7 @@
 import { Type } from '@google/genai';
 import {
   VIDEO_LANGUAGES,
+  type ArtStyle,
   type AspectRatio,
   type FactEntry,
   type MasterPlan,
@@ -15,6 +16,7 @@ import {
   generateLiteContentWithFreeFallback,
   generateSpeechWithFreeFallback,
 } from './geminiClient.js';
+import { findArtisticStockImage } from './stockImages.js';
 import { buildSceneKeyframeSvg } from './svgBuilder.js';
 import { sanitizeExternalUrls } from './urlUtils.js';
 
@@ -341,6 +343,12 @@ Rules for each scene:
   return { storyboard };
 }
 
+interface GeneratedArtSpec extends Omit<ScenePromptAsset, 'keyframeUrl' | 'keyframeFile'> {
+  artStyle?: ArtStyle;
+  stockQueries?: string[];
+  artisticSvgOverlay?: string;
+}
+
 export async function statelessAssets(params: {
   masterPlan: MasterPlan;
   storyboard: StoryboardScene[];
@@ -350,8 +358,8 @@ export async function statelessAssets(params: {
   let resp;
   try {
     resp = await generateLiteContentWithFreeFallback({
-      contents: `You are the Asset Agent & Prompt Builder.
-Design ${storyboard.length} cohesive visual asset specifications and video-generation prompts matching this Storyboard:
+      contents: `You are an Artistic Visual Director, AI Illustrator & Prompt Builder.
+Design ${storyboard.length} evocative, artistic visual asset specifications, stock photo search queries, custom SVG art silhouettes, and AI video prompts matching this Storyboard:
 Project: ${masterPlan.projectTitle}
 Visual Tone: ${masterPlan.visualTone}
 Asset Style Directive: ${masterPlan.agentDirectives.assetStyle}
@@ -362,7 +370,10 @@ ${storyboard.map((s) => `Scene ${s.sceneNumber}: ${s.title} — ${s.visualDescri
 For each scene (1..${storyboard.length}), output:
 - cameraMotion: one of "zoom-in", "zoom-out", "pan-left", "pan-right", "drift"
 - layoutVariant: one of "editorial-split", "metric-spotlight", "timeline-frame", "quote-card", "diagram-grid"
+- artStyle: choose the best artistic visual look from "cinematic-film", "oil-painting", "watercolor-wash", "mythic-glow", "editorial-duo", "noir-etching"
 - colorPalette: array of exactly 3 6-digit hex colors [deepBackgroundHex, secondarySurfaceHex, vibrantAccentHex]
+- stockQueries: array of 2 concise English search queries (3-5 words each) to find real open-licensed photographs or fine-art paintings matching the scene's subject (avoid abstract buzzwords; use concrete places, nature, architecture, historical art, or objects)
+- artisticSvgOverlay: string of 4-7 self-closing SVG shapes (<path .../>, <circle .../>, <ellipse .../>) designed on a 1280x720 coordinate space depicting artistic silhouettes, mist, light halos, foliage, architecture, or symbolic forms matching the scene
 - masterPrompt, negativePrompt, lightingMood
 - providerPrompts: tailored prompts specifically formatted for "haiper", "pixverse", "ltx", "pika", "hailuo", and "kling".`,
       config: {
@@ -379,6 +390,9 @@ For each scene (1..${storyboard.length}), output:
               lightingMood: { type: Type.STRING },
               colorPalette: { type: Type.ARRAY, items: { type: Type.STRING } },
               layoutVariant: { type: Type.STRING },
+              artStyle: { type: Type.STRING },
+              stockQueries: { type: Type.ARRAY, items: { type: Type.STRING } },
+              artisticSvgOverlay: { type: Type.STRING },
               providerPrompts: {
                 type: Type.OBJECT,
                 properties: {
@@ -400,6 +414,9 @@ For each scene (1..${storyboard.length}), output:
               'lightingMood',
               'colorPalette',
               'layoutVariant',
+              'artStyle',
+              'stockQueries',
+              'artisticSvgOverlay',
               'providerPrompts',
             ],
           },
@@ -410,7 +427,7 @@ For each scene (1..${storyboard.length}), output:
     throw new Error(formatGeminiError(err));
   }
 
-  const specs = safeJsonParse<Omit<ScenePromptAsset, 'keyframeUrl' | 'keyframeFile'>[]>(resp.text, []);
+  const specs = safeJsonParse<GeneratedArtSpec[]>(resp.text, []);
   const validMotions = new Set(['zoom-in', 'zoom-out', 'pan-left', 'pan-right', 'drift']);
   const validVariants = new Set([
     'editorial-split',
@@ -419,54 +436,95 @@ For each scene (1..${storyboard.length}), output:
     'quote-card',
     'diagram-grid',
   ]);
+  const validArtStyles = new Set<ArtStyle>([
+    'cinematic-film',
+    'oil-painting',
+    'watercolor-wash',
+    'mythic-glow',
+    'editorial-duo',
+    'noir-etching',
+  ]);
 
-  const assets: ScenePromptAsset[] = storyboard.map((scene, i) => {
-    const spec = specs[i] || specs[0];
-    const palette: [string, string, string] = [
-      spec?.colorPalette?.[0] || '#0D111A',
-      spec?.colorPalette?.[1] || '#172033',
-      spec?.colorPalette?.[2] || '#3B82F6',
-    ];
-    const cameraMotion =
-      spec && validMotions.has(spec.cameraMotion)
-        ? spec.cameraMotion
-        : (['zoom-in', 'pan-right', 'zoom-out', 'pan-left', 'drift'][i % 5] as ScenePromptAsset['cameraMotion']);
-    const layoutVariant =
-      spec && validVariants.has(spec.layoutVariant)
-        ? spec.layoutVariant
-        : (['editorial-split', 'metric-spotlight', 'timeline-frame', 'diagram-grid'][
-            i % 4
-          ] as ScenePromptAsset['layoutVariant']);
+  const usedUrls = new Set<string>();
+  const assets: ScenePromptAsset[] = await Promise.all(
+    storyboard.map(async (scene, i) => {
+      const spec = specs[i] || specs[0];
+      const palette: [string, string, string] = [
+        spec?.colorPalette?.[0] || '#0D111A',
+        spec?.colorPalette?.[1] || '#172033',
+        spec?.colorPalette?.[2] || '#F59E0B',
+      ];
+      const cameraMotion =
+        spec && validMotions.has(spec.cameraMotion)
+          ? spec.cameraMotion
+          : (['zoom-in', 'pan-right', 'zoom-out', 'pan-left', 'drift'][i % 5] as ScenePromptAsset['cameraMotion']);
+      const layoutVariant =
+        spec && validVariants.has(spec.layoutVariant)
+          ? spec.layoutVariant
+          : (['editorial-split', 'metric-spotlight', 'timeline-frame', 'diagram-grid'][
+              i % 4
+            ] as ScenePromptAsset['layoutVariant']);
+      const artStyle: ArtStyle =
+        spec?.artStyle && validArtStyles.has(spec.artStyle)
+          ? spec.artStyle
+          : (['cinematic-film', 'oil-painting', 'mythic-glow', 'watercolor-wash'][i % 4] as ArtStyle);
 
-    const svg = buildSceneKeyframeSvg({
-      scene,
-      projectTitle: masterPlan.projectTitle,
-      aspectRatio,
-      colorPalette: palette,
-      layoutVariant,
-    });
-    const svgDataUrl = `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`;
+      const preferFineArt =
+        artStyle === 'oil-painting' || artStyle === 'watercolor-wash' || artStyle === 'noir-etching';
+      const fallbackQuery =
+        scene.visualDescription
+          .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+          .split(/\s+/)
+          .filter((w) => w.length > 3)
+          .slice(0, 4)
+          .join(' ') || masterPlan.projectTitle;
 
-    return {
-      sceneNumber: scene.sceneNumber,
-      masterPrompt: spec?.masterPrompt || scene.visualDescription,
-      negativePrompt: spec?.negativePrompt || 'blurry, low contrast, distorted text, watermark',
-      cameraMotion,
-      lightingMood: spec?.lightingMood || 'Soft studio rim lighting',
-      colorPalette: palette,
-      providerPrompts: spec?.providerPrompts || {
-        haiper: `${scene.visualDescription}, editorial lighting`,
-        pixverse: `${scene.visualDescription}, cinematic realism`,
-        ltx: `${scene.visualDescription}, smooth camera movement`,
-        pika: `${scene.visualDescription} -camera ${cameraMotion}`,
-        hailuo: `${scene.visualDescription}, fluid cinematic motion`,
-        kling: `${scene.visualDescription}, cinematic camera`,
-      },
-      layoutVariant,
-      keyframeFile: `keyframe_${String(scene.sceneNumber).padStart(2, '0')}.svg`,
-      keyframeUrl: svgDataUrl,
-    };
-  });
+      const stockMatch = await findArtisticStockImage({
+        queries: Array.isArray(spec?.stockQueries) ? spec.stockQueries : [],
+        fallbackQuery,
+        preferFineArt,
+        usedUrls,
+      });
+
+      const svg = buildSceneKeyframeSvg({
+        scene,
+        projectTitle: masterPlan.projectTitle,
+        aspectRatio,
+        colorPalette: palette,
+        layoutVariant,
+        artStyle,
+        stockImageDataUrl: stockMatch?.dataUrl,
+        stockCredit: stockMatch?.credit || 'AI Vector Illustration',
+        artisticSvgElements: spec?.artisticSvgOverlay,
+      });
+      const svgDataUrl = `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`;
+
+      return {
+        sceneNumber: scene.sceneNumber,
+        masterPrompt: spec?.masterPrompt || scene.visualDescription,
+        negativePrompt: spec?.negativePrompt || 'blurry, low contrast, distorted text, watermark',
+        cameraMotion,
+        lightingMood: spec?.lightingMood || 'Soft studio rim lighting',
+        colorPalette: palette,
+        providerPrompts: spec?.providerPrompts || {
+          haiper: `${scene.visualDescription}, editorial lighting`,
+          pixverse: `${scene.visualDescription}, cinematic realism`,
+          ltx: `${scene.visualDescription}, smooth camera movement`,
+          pika: `${scene.visualDescription} -camera ${cameraMotion}`,
+          hailuo: `${scene.visualDescription}, fluid cinematic motion`,
+          kling: `${scene.visualDescription}, cinematic camera`,
+        },
+        layoutVariant,
+        artStyle,
+        stockQuery: stockMatch?.queryUsed || spec?.stockQueries?.[0],
+        stockCredit: stockMatch?.credit || 'AI Vector Illustration',
+        stockSourceTitle: stockMatch?.title,
+        stockSourceUrl: stockMatch?.sourceUrl,
+        keyframeFile: `keyframe_${String(scene.sceneNumber).padStart(2, '0')}.svg`,
+        keyframeUrl: svgDataUrl,
+      };
+    })
+  );
 
   return { assets };
 }

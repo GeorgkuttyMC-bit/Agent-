@@ -74,7 +74,7 @@ export async function renderMotionClip(params: MotionClipParams): Promise<void> 
   }
 
   const fadeOutStart = Math.max(0.5, clampedDur - 0.35).toFixed(2);
-  const vf = `scale=${upscaleW}:-1,${zoomExpr},fade=t=in:st=0:d=0.35,fade=t=out:st=${fadeOutStart}:d=0.35,format=yuv420p`;
+  const vf = `scale=${upscaleW}:-1,${zoomExpr},vignette=PI/6,fade=t=in:st=0:d=0.35,fade=t=out:st=${fadeOutStart}:d=0.35,format=yuv420p`;
 
   await fs.mkdir(path.dirname(outputPath), { recursive: true });
   await execFileAsync(

@@ -8,6 +8,7 @@ import {
   type AgentStageId,
   type AgentStageState,
   type AgentStatus,
+  type ArtStyle,
   type FactEntry,
   type MasterPlan,
   type PipelineInputConfig,
@@ -25,6 +26,7 @@ import {
   generateLiteContentWithFreeFallback,
   generateSpeechWithFreeFallback,
 } from './geminiClient.js';
+import { findArtisticStockImage } from './stockImages.js';
 import { renderSceneKeyframePng } from './svgRenderer.ts';
 import { sanitizeExternalUrls } from './urlUtils.ts';
 import { generateSceneVideoClip } from './videoProviders.ts';
@@ -534,11 +536,17 @@ Rules for each scene:
       }
     };
 
-    const runAssetPromptAgent = async (): Promise<Omit<ScenePromptAsset, 'keyframeUrl' | 'keyframeFile'>[]> => {
+    interface GeneratedOrchestratorArtSpec extends Omit<ScenePromptAsset, 'keyframeUrl' | 'keyframeFile'> {
+      artStyle?: ArtStyle;
+      stockQueries?: string[];
+      artisticSvgOverlay?: string;
+    }
+
+    const runAssetPromptAgent = async (): Promise<GeneratedOrchestratorArtSpec[]> => {
       try {
         const assetResp = await generateLiteContentWithFreeFallback({
-          contents: `You are the Asset Agent & Prompt Builder.
-Design ${input.sceneCount} cohesive visual asset specifications and video-generation prompts matching this Master Plan:
+          contents: `You are an Artistic Visual Director, AI Illustrator & Prompt Builder.
+Design ${input.sceneCount} evocative, artistic visual asset specifications, stock photo search queries, custom SVG art silhouettes, and AI video prompts matching this Master Plan:
 Project: ${masterPlan.projectTitle}
 Visual Tone: ${masterPlan.visualTone}
 Asset Style Directive: ${masterPlan.agentDirectives.assetStyle}
@@ -548,7 +556,10 @@ Narrative Arc Beats: ${masterPlan.narrativeArc.map((b, i) => `Scene ${i + 1}: ${
 For each scene (1..${input.sceneCount}), output:
 - cameraMotion: one of "zoom-in", "zoom-out", "pan-left", "pan-right", "drift"
 - layoutVariant: one of "editorial-split", "metric-spotlight", "timeline-frame", "quote-card", "diagram-grid"
+- artStyle: choose the best artistic visual look from "cinematic-film", "oil-painting", "watercolor-wash", "mythic-glow", "editorial-duo", "noir-etching"
 - colorPalette: array of exactly 3 6-digit hex colors [deepBackgroundHex, secondarySurfaceHex, vibrantAccentHex]
+- stockQueries: array of 2 concise English search queries (3-5 words each) to find real open-licensed photographs or fine-art paintings matching the scene's beat (use concrete subjects: places, nature, landmarks, architecture, historical art, or objects)
+- artisticSvgOverlay: string of 4-7 self-closing SVG shapes (<path .../>, <circle .../>, <ellipse .../>) on a 1280x720 coordinate space depicting artistic silhouettes, mist, halos, foliage, architecture, or symbolic motifs matching the beat
 - masterPrompt: cinematic visual prompt
 - negativePrompt: things to avoid
 - lightingMood: lighting note
@@ -570,6 +581,12 @@ For each scene (1..${input.sceneCount}), output:
                       items: { type: Type.STRING },
                     },
                     layoutVariant: { type: Type.STRING },
+                    artStyle: { type: Type.STRING },
+                    stockQueries: {
+                      type: Type.ARRAY,
+                      items: { type: Type.STRING },
+                    },
+                    artisticSvgOverlay: { type: Type.STRING },
                     providerPrompts: {
                       type: Type.OBJECT,
                       properties: {
@@ -591,6 +608,9 @@ For each scene (1..${input.sceneCount}), output:
                     'lightingMood',
                     'colorPalette',
                     'layoutVariant',
+                    'artStyle',
+                    'stockQueries',
+                    'artisticSvgOverlay',
                     'providerPrompts',
                   ],
                 },
@@ -598,7 +618,7 @@ For each scene (1..${input.sceneCount}), output:
             },
         });
 
-        const specs = safeJsonParse<Omit<ScenePromptAsset, 'keyframeUrl' | 'keyframeFile'>[]>(
+        const specs = safeJsonParse<GeneratedOrchestratorArtSpec[]>(
           assetResp.text,
           []
         );
@@ -616,7 +636,7 @@ For each scene (1..${input.sceneCount}), output:
       runAssetPromptAgent(),
     ]);
 
-    // Render high-res PNG plates for every scene using the aligned Storyboard + Prompt specs
+    // Render high-res artistic PNG plates for every scene using aligned Storyboard + Stock Art + AI SVG layers
     const validMotions = new Set(['zoom-in', 'zoom-out', 'pan-left', 'pan-right', 'drift']);
     const validVariants = new Set([
       'editorial-split',
@@ -625,57 +645,96 @@ For each scene (1..${input.sceneCount}), output:
       'quote-card',
       'diagram-grid',
     ]);
+    const validArtStyles = new Set<ArtStyle>([
+      'cinematic-film',
+      'oil-painting',
+      'watercolor-wash',
+      'mythic-glow',
+      'editorial-duo',
+      'noir-etching',
+    ]);
 
-    const assets: ScenePromptAsset[] = [];
-    for (let i = 0; i < scenes.length; i++) {
-      const scene = scenes[i];
-      const spec = promptSpecs[i] || promptSpecs[0];
-      const keyframeFile = `keyframe_${String(scene.sceneNumber).padStart(2, '0')}.png`;
-      const palette: [string, string, string] = [
-        spec?.colorPalette?.[0] || '#0D111A',
-        spec?.colorPalette?.[1] || '#172033',
-        spec?.colorPalette?.[2] || '#3B82F6',
-      ];
-      const cameraMotion =
-        spec && validMotions.has(spec.cameraMotion)
-          ? spec.cameraMotion
-          : (['zoom-in', 'pan-right', 'zoom-out', 'pan-left', 'drift'][i % 5] as ScenePromptAsset['cameraMotion']);
-      const layoutVariant =
-        spec && validVariants.has(spec.layoutVariant)
-          ? spec.layoutVariant
-          : (['editorial-split', 'metric-spotlight', 'timeline-frame', 'diagram-grid'][
-              i % 4
-            ] as ScenePromptAsset['layoutVariant']);
+    const usedUrls = new Set<string>();
+    const assets: ScenePromptAsset[] = await Promise.all(
+      scenes.map(async (scene, i) => {
+        const spec = promptSpecs[i] || promptSpecs[0];
+        const keyframeFile = `keyframe_${String(scene.sceneNumber).padStart(2, '0')}.png`;
+        const palette: [string, string, string] = [
+          spec?.colorPalette?.[0] || '#0D111A',
+          spec?.colorPalette?.[1] || '#172033',
+          spec?.colorPalette?.[2] || '#F59E0B',
+        ];
+        const cameraMotion =
+          spec && validMotions.has(spec.cameraMotion)
+            ? spec.cameraMotion
+            : (['zoom-in', 'pan-right', 'zoom-out', 'pan-left', 'drift'][i % 5] as ScenePromptAsset['cameraMotion']);
+        const layoutVariant =
+          spec && validVariants.has(spec.layoutVariant)
+            ? spec.layoutVariant
+            : (['editorial-split', 'metric-spotlight', 'timeline-frame', 'diagram-grid'][
+                i % 4
+              ] as ScenePromptAsset['layoutVariant']);
+        const artStyle: ArtStyle =
+          spec?.artStyle && validArtStyles.has(spec.artStyle)
+            ? spec.artStyle
+            : (['cinematic-film', 'oil-painting', 'mythic-glow', 'watercolor-wash'][i % 4] as ArtStyle);
 
-      await renderSceneKeyframePng({
-        scene,
-        projectTitle: masterPlan.projectTitle,
-        aspectRatio: input.aspectRatio,
-        colorPalette: palette,
-        layoutVariant,
-        outputPath: path.join(runDir, keyframeFile),
-      });
+        const preferFineArt =
+          artStyle === 'oil-painting' || artStyle === 'watercolor-wash' || artStyle === 'noir-etching';
+        const sceneDescKeywords =
+          scene.visualDescription
+            .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+            .split(/\s+/)
+            .filter((w) => w.length > 3)
+            .slice(0, 4)
+            .join(' ') || masterPlan.projectTitle;
 
-      assets.push({
-        sceneNumber: scene.sceneNumber,
-        masterPrompt: spec?.masterPrompt || scene.visualDescription,
-        negativePrompt: spec?.negativePrompt || 'blurry, low contrast, distorted text, watermark',
-        cameraMotion,
-        lightingMood: spec?.lightingMood || 'Soft studio rim lighting',
-        colorPalette: palette,
-        providerPrompts: spec?.providerPrompts || {
-          haiper: `${scene.visualDescription}, editorial lighting`,
-          pixverse: `${scene.visualDescription}, cinematic realism, ${scene.cameraDirection}`,
-          ltx: `${scene.visualDescription}, high detail, smooth camera movement`,
-          pika: `${scene.visualDescription} -camera ${cameraMotion}`,
-          hailuo: `${scene.visualDescription}, fluid cinematic motion, ${spec?.lightingMood || 'dramatic lighting'}`,
-          kling: `${scene.visualDescription}, cinematic camera, ${scene.cameraDirection}`,
-        },
-        layoutVariant,
-        keyframeFile,
-        keyframeUrl: `/api/runs/${encodeURIComponent(run.runId)}/files/${keyframeFile}`,
-      });
-    }
+        const stockMatch = await findArtisticStockImage({
+          queries: [...(Array.isArray(spec?.stockQueries) ? spec.stockQueries : []), sceneDescKeywords],
+          fallbackQuery: masterPlan.projectTitle,
+          preferFineArt,
+          usedUrls,
+        });
+
+        await renderSceneKeyframePng({
+          scene,
+          projectTitle: masterPlan.projectTitle,
+          aspectRatio: input.aspectRatio,
+          colorPalette: palette,
+          layoutVariant,
+          artStyle,
+          stockImageDataUrl: stockMatch?.dataUrl,
+          stockCredit: stockMatch?.credit || 'AI Vector Illustration',
+          artisticSvgElements: spec?.artisticSvgOverlay,
+          outputPath: path.join(runDir, keyframeFile),
+        });
+
+        return {
+          sceneNumber: scene.sceneNumber,
+          masterPrompt: spec?.masterPrompt || scene.visualDescription,
+          negativePrompt: spec?.negativePrompt || 'blurry, low contrast, distorted text, watermark',
+          cameraMotion,
+          lightingMood: spec?.lightingMood || 'Soft studio rim lighting',
+          colorPalette: palette,
+          providerPrompts: spec?.providerPrompts || {
+            haiper: `${scene.visualDescription}, editorial lighting`,
+            pixverse: `${scene.visualDescription}, cinematic realism, ${scene.cameraDirection}`,
+            ltx: `${scene.visualDescription}, high detail, smooth camera movement`,
+            pika: `${scene.visualDescription} -camera ${cameraMotion}`,
+            hailuo: `${scene.visualDescription}, fluid cinematic motion, ${spec?.lightingMood || 'dramatic lighting'}`,
+            kling: `${scene.visualDescription}, cinematic camera, ${scene.cameraDirection}`,
+          },
+          layoutVariant,
+          artStyle,
+          stockQuery: stockMatch?.queryUsed || spec?.stockQueries?.[0],
+          stockCredit: stockMatch?.credit || 'AI Vector Illustration',
+          stockSourceTitle: stockMatch?.title,
+          stockSourceUrl: stockMatch?.sourceUrl,
+          keyframeFile,
+          keyframeUrl: `/api/runs/${encodeURIComponent(run.runId)}/files/${keyframeFile}`,
+        };
+      })
+    );
 
     run.assets = assets;
     await setStageStatus(
@@ -930,14 +989,26 @@ export async function updateSceneAndRerender(
   }
 
   const runDir = getRunDir(runId);
-  await renderSceneKeyframePng({
-    scene,
-    projectTitle: run.masterPlan?.projectTitle || run.input.topic || 'Studio Production',
-    aspectRatio: run.input.aspectRatio,
-    colorPalette: asset.colorPalette,
-    layoutVariant: asset.layoutVariant,
-    outputPath: path.join(runDir, asset.keyframeFile),
-  });
+  const keyframePath = path.join(runDir, asset.keyframeFile);
+  let hasExistingPlate = false;
+  try {
+    await fs.access(keyframePath);
+    hasExistingPlate = true;
+  } catch {
+    hasExistingPlate = false;
+  }
+  if (!hasExistingPlate) {
+    await renderSceneKeyframePng({
+      scene,
+      projectTitle: run.masterPlan?.projectTitle || run.input.topic || 'Studio Production',
+      aspectRatio: run.input.aspectRatio,
+      colorPalette: asset.colorPalette,
+      layoutVariant: asset.layoutVariant,
+      artStyle: asset.artStyle,
+      stockCredit: asset.stockCredit,
+      outputPath: keyframePath,
+    });
+  }
 
   run.status = 'running';
   run.error = undefined;

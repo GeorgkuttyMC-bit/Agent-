@@ -35,6 +35,10 @@ function getSupportedRecorderMime(): { mimeType: string; ext: string } {
   return { mimeType: '', ext: 'webm' };
 }
 
+function easeInOutSine(t: number): number {
+  return -(Math.cos(Math.PI * t) - 1) / 2;
+}
+
 function drawMotionFrame(
   ctx: CanvasRenderingContext2D,
   img: HTMLImageElement,
@@ -42,35 +46,38 @@ function drawMotionFrame(
   height: number,
   progress: number,
   motion: CameraMotion,
+  accentColor = '#F59E0B',
+  sceneSeed = 1,
   caption?: string
 ) {
   ctx.fillStyle = '#0B0D11';
   ctx.fillRect(0, 0, width, height);
 
+  const eased = easeInOutSine(Math.max(0, Math.min(1, progress)));
   let scale = 1.0;
   let offsetX = 0;
   let offsetY = 0;
 
   switch (motion) {
     case 'zoom-out':
-      scale = 1.12 - 0.12 * progress;
+      scale = 1.14 - 0.13 * eased;
       break;
     case 'pan-right':
-      scale = 1.1;
-      offsetX = (0.5 - progress) * width * 0.08;
+      scale = 1.12;
+      offsetX = (0.5 - eased) * width * 0.085;
       break;
     case 'pan-left':
-      scale = 1.1;
-      offsetX = (progress - 0.5) * width * 0.08;
+      scale = 1.12;
+      offsetX = (eased - 0.5) * width * 0.085;
       break;
     case 'drift':
-      scale = 1.08;
+      scale = 1.1 + 0.03 * Math.sin(progress * Math.PI);
       offsetX = Math.sin(progress * Math.PI * 2) * width * 0.025;
-      offsetY = Math.cos(progress * Math.PI * 2) * height * 0.015;
+      offsetY = Math.cos(progress * Math.PI * 2) * height * 0.018;
       break;
     case 'zoom-in':
     default:
-      scale = 1.0 + 0.12 * progress;
+      scale = 1.0 + 0.14 * eased;
       break;
   }
 
@@ -81,23 +88,66 @@ function drawMotionFrame(
 
   ctx.drawImage(img, dx, dy, drawW, drawH);
 
-  // Fade in/out at clip edges
+  // Subtle moving atmospheric light glow & bokeh motes for painterly depth
+  ctx.save();
+  const glowX = width * (0.2 + 0.6 * eased);
+  const glowY = height * (0.28 + 0.12 * Math.sin(progress * Math.PI));
+  const lightGrad = ctx.createRadialGradient(glowX, glowY, 10, glowX, glowY, Math.max(width, height) * 0.45);
+  lightGrad.addColorStop(0, `${accentColor}24`);
+  lightGrad.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.globalCompositeOperation = 'screen';
+  ctx.fillStyle = lightGrad;
+  ctx.fillRect(0, 0, width, height);
+
+  // Floating luminous embers / dust motes
+  for (let m = 0; m < 10; m++) {
+    const phase = (m * 1.7 + sceneSeed * 2.3) % 6.28;
+    const mx = ((Math.sin(phase + progress * 1.4) * 0.42 + 0.5) * width) % width;
+    const my = (((1 - progress * 0.35 + m * 0.13) % 1) * height * 0.85);
+    const radius = 1.5 + (m % 3) * 1.4;
+    ctx.beginPath();
+    ctx.arc(mx, my, radius, 0, Math.PI * 2);
+    ctx.fillStyle = m % 2 === 0 ? `${accentColor}45` : 'rgba(255,255,255,0.22)';
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Filmic vignette
+  const vig = ctx.createRadialGradient(
+    width / 2,
+    height / 2,
+    Math.min(width, height) * 0.32,
+    width / 2,
+    height / 2,
+    Math.max(width, height) * 0.72
+  );
+  vig.addColorStop(0, 'rgba(0,0,0,0)');
+  vig.addColorStop(1, 'rgba(5,7,12,0.48)');
+  ctx.fillStyle = vig;
+  ctx.fillRect(0, 0, width, height);
+
+  // Smooth dissolve at clip edges
   let fadeAlpha = 0;
   if (progress < 0.08) fadeAlpha = 1 - progress / 0.08;
   else if (progress > 0.92) fadeAlpha = (progress - 0.92) / 0.08;
   if (fadeAlpha > 0) {
-    ctx.fillStyle = `rgba(11, 13, 17, ${Math.min(0.85, fadeAlpha).toFixed(2)})`;
+    ctx.fillStyle = `rgba(9, 11, 16, ${Math.min(0.88, fadeAlpha).toFixed(2)})`;
     ctx.fillRect(0, 0, width, height);
   }
 
   if (caption) {
     ctx.save();
-    ctx.font = '600 22px "Plus Jakarta Sans", "Noto Sans Malayalam", sans-serif';
-    const textW = Math.min(width - 120, ctx.measureText(caption).width + 40);
+    ctx.font = '600 21px "Plus Jakarta Sans", "Noto Sans Malayalam", sans-serif';
+    const textW = Math.min(width - 110, ctx.measureText(caption).width + 44);
     const boxX = (width - textW) / 2;
-    const boxY = height - 68;
-    ctx.fillStyle = 'rgba(11, 13, 17, 0.78)';
-    ctx.fillRect(boxX, boxY, textW, 42);
+    const boxY = height - 66;
+    ctx.fillStyle = 'rgba(10, 13, 20, 0.82)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(boxX, boxY, textW, 42, 10);
+    ctx.fill();
+    ctx.stroke();
     ctx.fillStyle = '#F8FAFC';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -158,7 +208,16 @@ export async function synthesizeSceneClipInBrowser(params: {
     const tick = () => {
       const elapsed = performance.now() - startMs;
       const progress = Math.min(1, elapsed / totalMs);
-      drawMotionFrame(ctx, img, width, height, progress, asset.cameraMotion);
+      drawMotionFrame(
+        ctx,
+        img,
+        width,
+        height,
+        progress,
+        asset.cameraMotion,
+        asset.colorPalette?.[2] || '#F59E0B',
+        scene.sceneNumber
+      );
       if (elapsed < totalMs) {
         setTimeout(tick, 33);
       } else {
@@ -280,6 +339,8 @@ export async function assembleFinalVideoInBrowser(params: {
           height,
           progress,
           item.asset.cameraMotion,
+          item.asset.colorPalette?.[2] || '#F59E0B',
+          item.scene.sceneNumber,
           burnSubtitles ? item.scene.onScreenCaption || item.scene.title : undefined
         );
         if (elapsed < totalMs) {
