@@ -290,7 +290,7 @@ Return JSON strictly matching the schema with clear, concrete directives for:
 - Asset Agent (visual art direction, color system, and motion prompt cues).`,
     });
 
-    const masterResp = await generateContentWithFreeFallback({
+    const masterResp = await generateLiteContentWithFreeFallback({
       contents: { parts: masterParts },
       config: {
           responseMimeType: 'application/json',
@@ -391,7 +391,7 @@ Gather 6 to 10 concrete, factual, verifiable points with exact figures, dates, o
           }
         } catch {
           // If Search/URL grounding hits free-tier quota, fall back cleanly to direct document/topic fact extraction
-          const directResp = await generateContentWithFreeFallback({
+          const directResp = await generateLiteContentWithFreeFallback({
             contents: { parts: researchParts },
           });
           groundedText = directResp.text || baseSourceSummary;
@@ -472,7 +472,7 @@ Rules for each scene:
 - Write visualDescription and cameraDirection clearly in English so external AI video prompt builders work accurately.`,
         });
 
-        const scriptResp = await generateContentWithFreeFallback({
+        const scriptResp = await generateLiteContentWithFreeFallback({
           contents: { parts: scriptParts },
           config: {
               responseMimeType: 'application/json',

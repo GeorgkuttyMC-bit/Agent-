@@ -37,8 +37,71 @@ async function parseApiJson<T>(res: Response): Promise<T> {
         'API endpoint returned 404. Ensure the serverless /api routes or Node Express server is deployed.'
       );
     }
+    if (res.status === 504 || raw.includes('FUNCTION_INVOCATION_TIMEOUT')) {
+      throw new Error('Serverless step timed out (504).');
+    }
     throw new Error(raw.slice(0, 180) || `Server returned HTTP ${res.status}`);
   }
+}
+
+function isRetryableAgentFailure(status: number, msg: string): boolean {
+  const lower = msg.toLowerCase();
+  return (
+    status === 429 ||
+    status === 502 ||
+    status === 503 ||
+    status === 504 ||
+    msg.includes('429') ||
+    msg.includes('503') ||
+    msg.includes('504') ||
+    lower.includes('rate limit') ||
+    lower.includes('high demand') ||
+    lower.includes('timed out') ||
+    msg.includes('FUNCTION_INVOCATION_TIMEOUT')
+  );
+}
+
+async function fetchAgentWithRetry<T extends { error?: string }>(
+  url: string,
+  init: RequestInit,
+  onRetryStatus: (msg: string) => void
+): Promise<T> {
+  let lastMsg = 'Agent request failed';
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await fetch(url, init);
+      const data = await parseApiJson<T>(res);
+      if (res.ok && !data.error) {
+        return data;
+      }
+      lastMsg = data.error || `Request failed (HTTP ${res.status})`;
+      if (!isRetryableAgentFailure(res.status, lastMsg) || attempt === 2) {
+        throw new Error(lastMsg);
+      }
+      const isRateLimit = res.status === 429 || lastMsg.includes('429') || lastMsg.toLowerCase().includes('rate limit');
+      const waitSec = isRateLimit ? 14 : 4;
+      onRetryStatus(
+        isRateLimit
+          ? `Free-tier rate limit pause — retrying in ${waitSec}s (attempt ${attempt + 2}/3)...`
+          : `Model busy/timed out — switching fallback & retrying in ${waitSec}s...`
+      );
+      await new Promise((resolve) => setTimeout(resolve, waitSec * 1000));
+    } catch (err) {
+      lastMsg = err instanceof Error ? err.message : String(err);
+      if (!isRetryableAgentFailure(0, lastMsg) || attempt === 2) {
+        throw new Error(lastMsg);
+      }
+      const isRateLimit = lastMsg.includes('429') || lastMsg.toLowerCase().includes('rate limit');
+      const waitSec = isRateLimit ? 14 : 4;
+      onRetryStatus(
+        isRateLimit
+          ? `Free-tier rate limit pause — retrying in ${waitSec}s (attempt ${attempt + 2}/3)...`
+          : `Step timed out — retrying with fast free model in ${waitSec}s...`
+      );
+      await new Promise((resolve) => setTimeout(resolve, waitSec * 1000));
+    }
+  }
+  throw new Error(lastMsg);
 }
 
 function buildInitialStages(): Record<AgentStageId, AgentStageState> {
@@ -241,14 +304,19 @@ export default function App() {
       orchForm.append('voiceStyle', payload.voiceStyle);
       if (payload.pdfFile) orchForm.append('pdf', payload.pdfFile);
 
-      const orchRes = await fetch('/api/agents/orchestrate', { method: 'POST', body: orchForm });
-      const orchData = await parseApiJson<{
+      const orchData = await fetchAgentWithRetry<{
         masterPlan?: MasterPlan;
         urls?: string[];
         pdfBase64?: string;
         error?: string;
-      }>(orchRes);
-      if (!orchRes.ok || !orchData.masterPlan) {
+      }>('/api/agents/orchestrate', { method: 'POST', body: orchForm }, (msg) => {
+        markStage('orchestrator', 'running', msg);
+      }).catch((err) => {
+        markStage('orchestrator', 'error', undefined, err instanceof Error ? err.message : String(err));
+        throw err;
+      });
+      if (!orchData.masterPlan) {
+        markStage('orchestrator', 'error', undefined, orchData.error || 'Master Orchestrator failed');
         throw new Error(orchData.error || 'Master Orchestrator failed');
       }
       const { masterPlan, urls = [], pdfBase64 } = orchData;
@@ -261,23 +329,26 @@ export default function App() {
 
       const [researchResult, scriptResult] = await Promise.all([
         (async () => {
-          const res = await fetch('/api/agents/research', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              masterPlan,
-              topic: payload.topic,
-              urls,
-              pdfBase64,
-              language: payload.language,
-            }),
-          });
-          const data = await parseApiJson<{
+          const data = await fetchAgentWithRetry<{
             factDb?: FactEntry[];
             groundingSources?: { title: string; uri: string }[];
             error?: string;
-          }>(res);
-          if (!res.ok || !data.factDb) throw new Error(data.error || 'Research Agent failed');
+          }>(
+            '/api/agents/research',
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                masterPlan,
+                topic: payload.topic,
+                urls,
+                pdfBase64,
+                language: payload.language,
+              }),
+            },
+            (msg) => markStage('research', 'running', msg)
+          );
+          if (!data.factDb) throw new Error(data.error || 'Research Agent failed');
           updateLocalRun((r) => ({
             ...r,
             factDb: data.factDb!,
@@ -290,20 +361,23 @@ export default function App() {
           throw err;
         }),
         (async () => {
-          const res = await fetch('/api/agents/script', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              masterPlan,
-              topic: payload.topic,
-              urls,
-              pdfBase64,
-              sceneCount: payload.sceneCount,
-              language: payload.language,
-            }),
-          });
-          const data = await parseApiJson<{ storyboard?: StoryboardScene[]; error?: string }>(res);
-          if (!res.ok || !data.storyboard) throw new Error(data.error || 'Script Agent failed');
+          const data = await fetchAgentWithRetry<{ storyboard?: StoryboardScene[]; error?: string }>(
+            '/api/agents/script',
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                masterPlan,
+                topic: payload.topic,
+                urls,
+                pdfBase64,
+                sceneCount: payload.sceneCount,
+                language: payload.language,
+              }),
+            },
+            (msg) => markStage('script', 'running', msg)
+          );
+          if (!data.storyboard) throw new Error(data.error || 'Script Agent failed');
           updateLocalRun((r) => ({ ...r, storyboard: data.storyboard! }));
           markStage('script', 'completed', `Generated ${data.storyboard.length}-scene Storyboard.`);
           return data.storyboard;
@@ -318,13 +392,19 @@ export default function App() {
 
       // 3. Asset Agent -> Prompt Builder + SVG Plates
       markStage('asset', 'running', 'Building prompts and keyframe plates...');
-      const assetRes = await fetch('/api/agents/assets', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ masterPlan, storyboard, aspectRatio: payload.aspectRatio }),
+      const assetData = await fetchAgentWithRetry<{ assets?: ScenePromptAsset[]; error?: string }>(
+        '/api/agents/assets',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ masterPlan, storyboard, aspectRatio: payload.aspectRatio }),
+        },
+        (msg) => markStage('asset', 'running', msg)
+      ).catch((err) => {
+        markStage('asset', 'error', undefined, err instanceof Error ? err.message : String(err));
+        throw err;
       });
-      const assetData = await parseApiJson<{ assets?: ScenePromptAsset[]; error?: string }>(assetRes);
-      if (!assetRes.ok || !assetData.assets) {
+      if (!assetData.assets) {
         markStage('asset', 'error', undefined, assetData.error || 'Asset Agent failed');
         throw new Error(assetData.error || 'Asset Agent failed');
       }
@@ -341,15 +421,14 @@ export default function App() {
           await new Promise((resolve) => setTimeout(resolve, 1200));
         }
 
-        let voData: (VoiceoverClip & { error?: string }) | null = null;
-        let lastErrMsg = 'Voiceover Agent failed';
-        for (let attempt = 0; attempt < 3; attempt++) {
-          markStage(
-            'voiceover',
-            'running',
-            `Synthesizing scene ${scene.sceneNumber} of ${storyboard.length} (${payload.voiceName})...`
-          );
-          const voRes = await fetch('/api/agents/voiceover', {
+        markStage(
+          'voiceover',
+          'running',
+          `Synthesizing scene ${scene.sceneNumber} of ${storyboard.length} (${payload.voiceName})...`
+        );
+        const voData = await fetchAgentWithRetry<VoiceoverClip & { error?: string }>(
+          '/api/agents/voiceover',
+          {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -359,32 +438,21 @@ export default function App() {
               voiceStyle: payload.voiceStyle,
               language: payload.language,
             }),
-          });
-          const parsed = await parseApiJson<VoiceoverClip & { error?: string }>(voRes);
-          if (voRes.ok && parsed.audioUrl) {
-            voData = parsed;
-            break;
-          }
-          lastErrMsg = parsed.error || `Voiceover Agent failed (HTTP ${voRes.status})`;
-          const isRateLimit =
-            voRes.status === 429 ||
-            lastErrMsg.includes('429') ||
-            lastErrMsg.toLowerCase().includes('rate limit');
-          if (!isRateLimit || attempt === 2) {
-            markStage('voiceover', 'error', undefined, lastErrMsg);
-            throw new Error(lastErrMsg);
-          }
-          markStage(
-            'voiceover',
-            'running',
-            `Free-tier rate limit pause on scene ${scene.sceneNumber} — retrying in 15s...`
-          );
-          await new Promise((resolve) => setTimeout(resolve, 15000));
-        }
+          },
+          (msg) =>
+            markStage(
+              'voiceover',
+              'running',
+              `Scene ${scene.sceneNumber}/${storyboard.length}: ${msg}`
+            )
+        ).catch((err) => {
+          markStage('voiceover', 'error', undefined, err instanceof Error ? err.message : String(err));
+          throw err;
+        });
 
-        if (!voData) {
-          markStage('voiceover', 'error', undefined, lastErrMsg);
-          throw new Error(lastErrMsg);
+        if (!voData.audioUrl) {
+          markStage('voiceover', 'error', undefined, voData.error || 'Voiceover Agent failed');
+          throw new Error(voData.error || 'Voiceover Agent failed');
         }
         voiceovers.push({ ...voData, status: 'completed' });
         updateLocalRun((r) => ({ ...r, voiceovers: [...voiceovers] }));

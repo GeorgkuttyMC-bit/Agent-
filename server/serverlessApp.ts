@@ -82,6 +82,13 @@ export function getServerlessCapabilities(): ServerCapabilities {
   };
 }
 
+function getAgentErrorStatus(msg: string): number {
+  const lower = msg.toLowerCase();
+  if (msg.includes('429') || lower.includes('rate limit')) return 429;
+  if (msg.includes('503') || lower.includes('high demand') || lower.includes('timed out')) return 503;
+  return 400;
+}
+
 export function mountStatelessAgentRoutes(app: Express): void {
   app.post('/api/agents/orchestrate', upload.single('pdf'), async (req, res) => {
     try {
@@ -121,7 +128,8 @@ export function mountStatelessAgentRoutes(app: Express): void {
       });
       res.json(result);
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Orchestrator failed' });
+      const msg = err instanceof Error ? err.message : 'Orchestrator failed';
+      res.status(getAgentErrorStatus(msg)).json({ error: msg });
     }
   });
 
@@ -147,7 +155,8 @@ export function mountStatelessAgentRoutes(app: Express): void {
       });
       res.json(result);
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Research Agent failed' });
+      const msg = err instanceof Error ? err.message : 'Research Agent failed';
+      res.status(getAgentErrorStatus(msg)).json({ error: msg });
     }
   });
 
@@ -175,7 +184,8 @@ export function mountStatelessAgentRoutes(app: Express): void {
       });
       res.json(result);
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Script Agent failed' });
+      const msg = err instanceof Error ? err.message : 'Script Agent failed';
+      res.status(getAgentErrorStatus(msg)).json({ error: msg });
     }
   });
 
@@ -197,7 +207,8 @@ export function mountStatelessAgentRoutes(app: Express): void {
       });
       res.json(result);
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Asset Agent failed' });
+      const msg = err instanceof Error ? err.message : 'Asset Agent failed';
+      res.status(getAgentErrorStatus(msg)).json({ error: msg });
     }
   });
 
@@ -226,8 +237,7 @@ export function mountStatelessAgentRoutes(app: Express): void {
       res.json(result);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Voiceover Agent failed';
-      const status = msg.includes('429') || msg.toLowerCase().includes('rate limit') ? 429 : 400;
-      res.status(status).json({ error: msg });
+      res.status(getAgentErrorStatus(msg)).json({ error: msg });
     }
   });
 }

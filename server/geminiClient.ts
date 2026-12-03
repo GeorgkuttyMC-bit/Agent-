@@ -71,6 +71,8 @@ export function formatGeminiError(err: unknown): string {
   return raw;
 }
 
+const isServerlessRuntime = Boolean(process.env.VERCEL || process.env.VERCEL_ENV);
+
 function extractRetryDelayMs(err: unknown): number | null {
   const raw = err instanceof Error ? err.message : String(err);
   const secMatch =
@@ -100,19 +102,21 @@ function isTransientCapacityError(err: unknown): boolean {
 }
 
 export async function withRetry<T>(fn: () => Promise<T>, maxRetries = 2): Promise<T> {
+  const effectiveRetries = isServerlessRuntime ? Math.min(maxRetries, 1) : maxRetries;
   let lastError: unknown;
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+  for (let attempt = 0; attempt <= effectiveRetries; attempt++) {
     try {
       return await fn();
     } catch (err) {
       lastError = err;
-      if (!isTransientCapacityError(err) || attempt === maxRetries) {
+      if (!isTransientCapacityError(err) || attempt === effectiveRetries) {
         throw err;
       }
       const msg = err instanceof Error ? err.message : String(err);
       const isRateLimit = msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED');
       const hintedDelay = isRateLimit ? extractRetryDelayMs(err) : null;
-      const delay = hintedDelay ?? (isRateLimit ? 8000 * (attempt + 1) : 1200 * Math.pow(2, attempt));
+      const rawDelay = hintedDelay ?? (isRateLimit ? 8000 * (attempt + 1) : 1200 * Math.pow(2, attempt));
+      const delay = isServerlessRuntime ? Math.min(2500, rawDelay) : rawDelay;
       await new Promise((resolve) => setTimeout(resolve, delay));
     }
   }
@@ -136,8 +140,12 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
 }
 
 export async function generateContentWithFreeFallback(
-  params: Omit<GenerateContentParameters, 'model'>
+  params: Omit<GenerateContentParameters, 'model'>,
+  options?: { maxFallbackRetries?: number }
 ): Promise<GenerateContentResponse> {
+  const primaryTimeoutMs = isServerlessRuntime ? 12000 : 20000;
+  const fallbackTimeoutMs = isServerlessRuntime ? 12000 : 20000;
+  const fallbackRetries = options?.maxFallbackRetries ?? (isServerlessRuntime ? 1 : 2);
   try {
     return await withTimeout(
       getAi().models.generateContent({
@@ -150,7 +158,7 @@ export async function generateContentWithFreeFallback(
           },
         },
       }),
-      22000,
+      primaryTimeoutMs,
       'gemini-4-hydrogen'
     );
   } catch (primaryErr) {
@@ -159,27 +167,33 @@ export async function generateContentWithFreeFallback(
     }
     return await withRetry(
       () =>
-        getAi().models.generateContent({
-          ...params,
-          model: 'gemini-3.1-flash-lite',
-        }),
-      2
+        withTimeout(
+          getAi().models.generateContent({
+            ...params,
+            model: 'gemini-3.1-flash-lite',
+          }),
+          fallbackTimeoutMs,
+          'gemini-3.1-flash-lite'
+        ),
+      fallbackRetries
     );
   }
 }
 
-// Routes lightweight JSON structuring & prompt formatting to gemini-3.1-flash-lite first
-// to preserve gemini-4-hydrogen free-tier RPM for reasoning & search grounding.
+// Routes lightweight JSON structuring & scripting to gemini-3.1-flash-lite first
+// for low latency (<4s) and to preserve gemini-4-hydrogen quota for reasoning/search.
 export async function generateLiteContentWithFreeFallback(
   params: Omit<GenerateContentParameters, 'model'>
 ): Promise<GenerateContentResponse> {
+  const primaryTimeoutMs = isServerlessRuntime ? 12000 : 18000;
+  const fallbackTimeoutMs = isServerlessRuntime ? 12000 : 18000;
   try {
     return await withTimeout(
       getAi().models.generateContent({
         ...params,
         model: 'gemini-3.1-flash-lite',
       }),
-      20000,
+      primaryTimeoutMs,
       'gemini-3.1-flash-lite'
     );
   } catch (primaryErr) {
@@ -188,17 +202,21 @@ export async function generateLiteContentWithFreeFallback(
     }
     return await withRetry(
       () =>
-        getAi().models.generateContent({
-          ...params,
-          model: 'gemini-4-hydrogen',
-          config: {
-            ...params.config,
-            thinkingConfig: params.config?.thinkingConfig ?? {
-              thinkingLevel: ThinkingLevel.LOW,
+        withTimeout(
+          getAi().models.generateContent({
+            ...params,
+            model: 'gemini-4-hydrogen',
+            config: {
+              ...params.config,
+              thinkingConfig: params.config?.thinkingConfig ?? {
+                thinkingLevel: ThinkingLevel.LOW,
+              },
             },
-          },
-        }),
-      2
+          }),
+          fallbackTimeoutMs,
+          'gemini-4-hydrogen'
+        ),
+      isServerlessRuntime ? 1 : 2
     );
   }
 }
@@ -214,8 +232,11 @@ export async function generateSpeechWithFreeFallback(
       ? ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts']
       : ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'];
 
+  const maxRounds = isServerlessRuntime ? 1 : 2;
+  const perCallTimeoutMs = isServerlessRuntime ? 18000 : 25000;
+
   let lastErr: unknown;
-  for (let round = 0; round < 2; round++) {
+  for (let round = 0; round < maxRounds; round++) {
     for (const model of models) {
       try {
         return await withTimeout(
@@ -223,7 +244,7 @@ export async function generateSpeechWithFreeFallback(
             ...params,
             model,
           }),
-          25000,
+          perCallTimeoutMs,
           model
         );
       } catch (err) {
@@ -233,7 +254,7 @@ export async function generateSpeechWithFreeFallback(
         }
       }
     }
-    if (round === 0) {
+    if (round + 1 < maxRounds) {
       const waitMs = extractRetryDelayMs(lastErr) ?? 12000;
       await new Promise((resolve) => setTimeout(resolve, waitMs));
     }

@@ -86,32 +86,37 @@ Return JSON strictly matching the schema with clear, concrete directives for:
 - Asset Agent (visual art direction, color system, and motion prompt cues).`,
   });
 
-  const resp = await generateContentWithFreeFallback({
-    contents: { parts },
-    config: {
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          projectTitle: { type: Type.STRING },
-          thesis: { type: Type.STRING },
-          targetAudience: { type: Type.STRING },
-          visualTone: { type: Type.STRING },
-          narrativeArc: { type: Type.ARRAY, items: { type: Type.STRING } },
-          agentDirectives: {
-            type: Type.OBJECT,
-            properties: {
-              researchFocus: { type: Type.STRING },
-              scriptTone: { type: Type.STRING },
-              assetStyle: { type: Type.STRING },
+  let resp;
+  try {
+    resp = await generateLiteContentWithFreeFallback({
+      contents: { parts },
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            projectTitle: { type: Type.STRING },
+            thesis: { type: Type.STRING },
+            targetAudience: { type: Type.STRING },
+            visualTone: { type: Type.STRING },
+            narrativeArc: { type: Type.ARRAY, items: { type: Type.STRING } },
+            agentDirectives: {
+              type: Type.OBJECT,
+              properties: {
+                researchFocus: { type: Type.STRING },
+                scriptTone: { type: Type.STRING },
+                assetStyle: { type: Type.STRING },
+              },
+              required: ['researchFocus', 'scriptTone', 'assetStyle'],
             },
-            required: ['researchFocus', 'scriptTone', 'assetStyle'],
           },
+          required: ['projectTitle', 'thesis', 'targetAudience', 'visualTone', 'narrativeArc', 'agentDirectives'],
         },
-        required: ['projectTitle', 'thesis', 'targetAudience', 'visualTone', 'narrativeArc', 'agentDirectives'],
       },
-    },
-  });
+    });
+  } catch (err) {
+    throw new Error(formatGeminiError(err));
+  }
 
   const masterPlan = safeJsonParse<MasterPlan>(resp.text, {
     projectTitle: params.topic || params.pdfName || 'Untitled Production',
@@ -169,10 +174,13 @@ Gather 6 to 8 concrete, factual, verifiable points with exact figures, dates, or
   let groundedText = baseSourceSummary;
   const groundingSources: { title: string; uri: string }[] = [];
   try {
-    const groundedResp = await generateContentWithFreeFallback({
-      contents: { parts },
-      config: { tools },
-    });
+    const groundedResp = await generateContentWithFreeFallback(
+      {
+        contents: { parts },
+        config: { tools },
+      },
+      { maxFallbackRetries: 0 }
+    );
     groundedText = groundedResp.text || baseSourceSummary;
     const chunks = groundedResp.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
     for (const chunk of chunks) {
@@ -184,12 +192,18 @@ Gather 6 to 8 concrete, factual, verifiable points with exact figures, dates, or
       }
     }
   } catch {
-    const directResp = await generateContentWithFreeFallback({ contents: { parts } });
-    groundedText = directResp.text || baseSourceSummary;
+    try {
+      const directResp = await generateLiteContentWithFreeFallback({ contents: { parts } });
+      groundedText = directResp.text || baseSourceSummary;
+    } catch (directErr) {
+      throw new Error(formatGeminiError(directErr));
+    }
   }
 
-  const structureResp = await generateLiteContentWithFreeFallback({
-    contents: `Convert the following research notes into a structured Fact DB array of 6-8 entries.
+  let structureResp;
+  try {
+    structureResp = await generateLiteContentWithFreeFallback({
+      contents: `Convert the following research notes into a structured Fact DB array of 6-8 entries.
 Write category, claim, and metricOrDetail in ${langInfo.promptName}.
 Include sourceTitle and sourceUrl from the provided grounding sources when available.
 
@@ -198,26 +212,29 @@ ${groundedText}
 
 Grounding Sources:
 ${JSON.stringify(groundingSources)}`,
-    config: {
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.ARRAY,
-        items: {
-          type: Type.OBJECT,
-          properties: {
-            id: { type: Type.STRING },
-            category: { type: Type.STRING },
-            claim: { type: Type.STRING },
-            metricOrDetail: { type: Type.STRING },
-            confidence: { type: Type.STRING },
-            sourceTitle: { type: Type.STRING },
-            sourceUrl: { type: Type.STRING },
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              id: { type: Type.STRING },
+              category: { type: Type.STRING },
+              claim: { type: Type.STRING },
+              metricOrDetail: { type: Type.STRING },
+              confidence: { type: Type.STRING },
+              sourceTitle: { type: Type.STRING },
+              sourceUrl: { type: Type.STRING },
+            },
+            required: ['id', 'category', 'claim', 'metricOrDetail', 'confidence', 'sourceTitle', 'sourceUrl'],
           },
-          required: ['id', 'category', 'claim', 'metricOrDetail', 'confidence', 'sourceTitle', 'sourceUrl'],
         },
       },
-    },
-  });
+    });
+  } catch (err) {
+    throw new Error(formatGeminiError(err));
+  }
 
   const rawFacts = safeJsonParse<FactEntry[]>(structureResp.text, []);
   const factDb = rawFacts.map((f, idx) => ({
@@ -270,40 +287,45 @@ Rules for each scene:
 - Write visualDescription and cameraDirection clearly in English so external AI video prompt builders work accurately.`,
   });
 
-  const resp = await generateContentWithFreeFallback({
-    contents: { parts },
-    config: {
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.ARRAY,
-        items: {
-          type: Type.OBJECT,
-          properties: {
-            sceneNumber: { type: Type.INTEGER },
-            title: { type: Type.STRING },
-            targetDurationSec: { type: Type.NUMBER },
-            narration: { type: Type.STRING },
-            visualDescription: { type: Type.STRING },
-            cameraDirection: { type: Type.STRING },
-            onScreenCaption: { type: Type.STRING },
-            keyStatLabel: { type: Type.STRING },
-            keyStatValue: { type: Type.STRING },
+  let resp;
+  try {
+    resp = await generateLiteContentWithFreeFallback({
+      contents: { parts },
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              sceneNumber: { type: Type.INTEGER },
+              title: { type: Type.STRING },
+              targetDurationSec: { type: Type.NUMBER },
+              narration: { type: Type.STRING },
+              visualDescription: { type: Type.STRING },
+              cameraDirection: { type: Type.STRING },
+              onScreenCaption: { type: Type.STRING },
+              keyStatLabel: { type: Type.STRING },
+              keyStatValue: { type: Type.STRING },
+            },
+            required: [
+              'sceneNumber',
+              'title',
+              'targetDurationSec',
+              'narration',
+              'visualDescription',
+              'cameraDirection',
+              'onScreenCaption',
+              'keyStatLabel',
+              'keyStatValue',
+            ],
           },
-          required: [
-            'sceneNumber',
-            'title',
-            'targetDurationSec',
-            'narration',
-            'visualDescription',
-            'cameraDirection',
-            'onScreenCaption',
-            'keyStatLabel',
-            'keyStatValue',
-          ],
         },
       },
-    },
-  });
+    });
+  } catch (err) {
+    throw new Error(formatGeminiError(err));
+  }
 
   const storyboard = safeJsonParse<StoryboardScene[]>(resp.text, [])
     .slice(0, params.sceneCount)
@@ -325,8 +347,10 @@ export async function statelessAssets(params: {
   aspectRatio: AspectRatio;
 }): Promise<{ assets: ScenePromptAsset[] }> {
   const { masterPlan, storyboard, aspectRatio } = params;
-  const resp = await generateLiteContentWithFreeFallback({
-    contents: `You are the Asset Agent & Prompt Builder.
+  let resp;
+  try {
+    resp = await generateLiteContentWithFreeFallback({
+      contents: `You are the Asset Agent & Prompt Builder.
 Design ${storyboard.length} cohesive visual asset specifications and video-generation prompts matching this Storyboard:
 Project: ${masterPlan.projectTitle}
 Visual Tone: ${masterPlan.visualTone}
@@ -341,47 +365,50 @@ For each scene (1..${storyboard.length}), output:
 - colorPalette: array of exactly 3 6-digit hex colors [deepBackgroundHex, secondarySurfaceHex, vibrantAccentHex]
 - masterPrompt, negativePrompt, lightingMood
 - providerPrompts: tailored prompts specifically formatted for "haiper", "pixverse", "ltx", "pika", "hailuo", and "kling".`,
-    config: {
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.ARRAY,
-        items: {
-          type: Type.OBJECT,
-          properties: {
-            sceneNumber: { type: Type.INTEGER },
-            masterPrompt: { type: Type.STRING },
-            negativePrompt: { type: Type.STRING },
-            cameraMotion: { type: Type.STRING },
-            lightingMood: { type: Type.STRING },
-            colorPalette: { type: Type.ARRAY, items: { type: Type.STRING } },
-            layoutVariant: { type: Type.STRING },
-            providerPrompts: {
-              type: Type.OBJECT,
-              properties: {
-                haiper: { type: Type.STRING },
-                pixverse: { type: Type.STRING },
-                ltx: { type: Type.STRING },
-                pika: { type: Type.STRING },
-                hailuo: { type: Type.STRING },
-                kling: { type: Type.STRING },
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              sceneNumber: { type: Type.INTEGER },
+              masterPrompt: { type: Type.STRING },
+              negativePrompt: { type: Type.STRING },
+              cameraMotion: { type: Type.STRING },
+              lightingMood: { type: Type.STRING },
+              colorPalette: { type: Type.ARRAY, items: { type: Type.STRING } },
+              layoutVariant: { type: Type.STRING },
+              providerPrompts: {
+                type: Type.OBJECT,
+                properties: {
+                  haiper: { type: Type.STRING },
+                  pixverse: { type: Type.STRING },
+                  ltx: { type: Type.STRING },
+                  pika: { type: Type.STRING },
+                  hailuo: { type: Type.STRING },
+                  kling: { type: Type.STRING },
+                },
+                required: ['haiper', 'pixverse', 'ltx', 'pika', 'hailuo', 'kling'],
               },
-              required: ['haiper', 'pixverse', 'ltx', 'pika', 'hailuo', 'kling'],
             },
+            required: [
+              'sceneNumber',
+              'masterPrompt',
+              'negativePrompt',
+              'cameraMotion',
+              'lightingMood',
+              'colorPalette',
+              'layoutVariant',
+              'providerPrompts',
+            ],
           },
-          required: [
-            'sceneNumber',
-            'masterPrompt',
-            'negativePrompt',
-            'cameraMotion',
-            'lightingMood',
-            'colorPalette',
-            'layoutVariant',
-            'providerPrompts',
-          ],
         },
       },
-    },
-  });
+    });
+  } catch (err) {
+    throw new Error(formatGeminiError(err));
+  }
 
   const specs = safeJsonParse<Omit<ScenePromptAsset, 'keyframeUrl' | 'keyframeFile'>[]>(resp.text, []);
   const validMotions = new Set(['zoom-in', 'zoom-out', 'pan-left', 'pan-right', 'drift']);
