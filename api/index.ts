@@ -1,5 +1,5 @@
-import { createApiApp } from '../server/app.ts';
+import { createServerlessApiApp } from '../server/serverlessApp.js';
 
-const app = createApiApp();
+const app = createServerlessApiApp();
 
 export default app;

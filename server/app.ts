@@ -10,26 +10,18 @@ import {
   listRuns,
   loadRun,
   replaceSceneClipAndReassemble,
-  sanitizeExternalUrls,
   subscribeToRun,
   updateSceneAndRerender,
-} from './orchestrator.ts';
-import {
-  statelessAssets,
-  statelessOrchestrate,
-  statelessResearch,
-  statelessScript,
-  statelessVoiceover,
-} from './statelessAgents.ts';
-import { getServerCapabilities } from './videoProviders.ts';
+} from './orchestrator.js';
+import { mountStatelessAgentRoutes } from './serverlessApp.js';
+import { parseUrlsField, sanitizeExternalUrls, validatePdfUpload } from './urlUtils.js';
+import { getServerCapabilities } from './videoProviders.js';
 import type {
   AspectRatio,
-  MasterPlan,
   PipelineInputConfig,
-  StoryboardScene,
   VideoProvider,
   VoicePersona,
-} from '../src/types/pipeline.ts';
+} from '../src/types/pipeline.js';
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -45,36 +37,6 @@ const clipUpload = multer({
   },
 });
 
-function parseUrlsField(raw: unknown): string[] {
-  if (Array.isArray(raw)) return raw.map(String);
-  if (typeof raw === 'string' && raw.trim()) {
-    try {
-      const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed.map(String) : raw.split(/[\n,]+/);
-    } catch {
-      return raw.split(/[\n,]+/);
-    }
-  }
-  return [];
-}
-
-function validatePdfUpload(file: Express.Multer.File | undefined): {
-  pdfBuffer?: Buffer;
-  pdfName?: string;
-} {
-  if (!file) return {};
-  if (file.mimetype !== 'application/pdf' && !file.originalname.toLowerCase().endsWith('.pdf')) {
-    throw new Error('Only PDF documents are supported for file upload.');
-  }
-  if (file.buffer.subarray(0, 5).toString('ascii') !== '%PDF-') {
-    throw new Error('Uploaded file is not a valid PDF document.');
-  }
-  return {
-    pdfBuffer: file.buffer,
-    pdfName: path.basename(file.originalname).slice(0, 120),
-  };
-}
-
 export function createApiApp(): Express {
   const app = express();
   app.use(express.json({ limit: '16mb' }));
@@ -88,141 +50,7 @@ export function createApiApp(): Express {
     }
   });
 
-  // ------------------------------------------------------------------
-  // STATELESS SERVERLESS AGENT ENDPOINTS (used automatically on Vercel)
-  // ------------------------------------------------------------------
-  app.post('/api/agents/orchestrate', upload.single('pdf'), async (req, res) => {
-    try {
-      if (!process.env.GEMINI_API_KEY?.trim()) {
-        res.status(400).json({
-          error: 'GEMINI_API_KEY is not configured in server environment secrets.',
-        });
-        return;
-      }
-      const topic = typeof req.body.topic === 'string' ? req.body.topic.trim() : '';
-      const rawUrls = parseUrlsField(req.body.urls);
-      const { pdfBuffer, pdfName } = validatePdfUpload(req.file);
-
-      if (!topic && !pdfBuffer && rawUrls.length === 0) {
-        res.status(400).json({ error: 'Provide a topic brief, a PDF document, or at least one URL.' });
-        return;
-      }
-
-      const aspectRatio: AspectRatio = req.body.aspectRatio === '9:16' ? '9:16' : '16:9';
-      const parsedScenes = parseInt(String(req.body.sceneCount || '4'), 10);
-      const sceneCount = Math.max(2, Math.min(6, Number.isFinite(parsedScenes) ? parsedScenes : 4));
-      const voiceStyle =
-        typeof req.body.voiceStyle === 'string' && req.body.voiceStyle.trim()
-          ? req.body.voiceStyle.trim().slice(0, 120)
-          : 'Clear, authoritative documentary narrator';
-
-      const result = await statelessOrchestrate({
-        topic,
-        urls: rawUrls,
-        pdfBuffer,
-        pdfName,
-        aspectRatio,
-        sceneCount,
-        voiceStyle,
-      });
-      res.json(result);
-    } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Orchestrator failed' });
-    }
-  });
-
-  app.post('/api/agents/research', async (req, res) => {
-    try {
-      const { masterPlan, topic, urls, pdfBase64 } = req.body as {
-        masterPlan: MasterPlan;
-        topic: string;
-        urls: string[];
-        pdfBase64?: string;
-      };
-      if (!masterPlan) {
-        res.status(400).json({ error: 'masterPlan is required' });
-        return;
-      }
-      const result = await statelessResearch({ masterPlan, topic: topic || '', urls: urls || [], pdfBase64 });
-      res.json(result);
-    } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Research Agent failed' });
-    }
-  });
-
-  app.post('/api/agents/script', async (req, res) => {
-    try {
-      const { masterPlan, topic, urls, pdfBase64, sceneCount } = req.body as {
-        masterPlan: MasterPlan;
-        topic: string;
-        urls: string[];
-        pdfBase64?: string;
-        sceneCount: number;
-      };
-      if (!masterPlan) {
-        res.status(400).json({ error: 'masterPlan is required' });
-        return;
-      }
-      const result = await statelessScript({
-        masterPlan,
-        topic: topic || '',
-        urls: urls || [],
-        pdfBase64,
-        sceneCount: Math.max(2, Math.min(6, Number(sceneCount) || 4)),
-      });
-      res.json(result);
-    } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Script Agent failed' });
-    }
-  });
-
-  app.post('/api/agents/assets', async (req, res) => {
-    try {
-      const { masterPlan, storyboard, aspectRatio } = req.body as {
-        masterPlan: MasterPlan;
-        storyboard: StoryboardScene[];
-        aspectRatio: AspectRatio;
-      };
-      if (!masterPlan || !Array.isArray(storyboard) || storyboard.length === 0) {
-        res.status(400).json({ error: 'masterPlan and storyboard are required' });
-        return;
-      }
-      const result = await statelessAssets({
-        masterPlan,
-        storyboard,
-        aspectRatio: aspectRatio === '9:16' ? '9:16' : '16:9',
-      });
-      res.json(result);
-    } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Asset Agent failed' });
-    }
-  });
-
-  app.post('/api/agents/voiceover', async (req, res) => {
-    try {
-      const { sceneNumber, narration, voiceName, voiceStyle } = req.body as {
-        sceneNumber: number;
-        narration: string;
-        voiceName: VoicePersona;
-        voiceStyle: string;
-      };
-      if (!narration?.trim()) {
-        res.status(400).json({ error: 'narration is required' });
-        return;
-      }
-      const allowedVoices: VoicePersona[] = ['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr'];
-      const safeVoice: VoicePersona = allowedVoices.includes(voiceName) ? voiceName : 'Kore';
-      const result = await statelessVoiceover({
-        sceneNumber: Number(sceneNumber) || 1,
-        narration: narration.trim(),
-        voiceName: safeVoice,
-        voiceStyle: voiceStyle || 'Clear, authoritative documentary narrator',
-      });
-      res.json(result);
-    } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Voiceover Agent failed' });
-    }
-  });
+  mountStatelessAgentRoutes(app);
 
   // ------------------------------------------------------------------
   // STATEFUL FFMPEG PIPELINE ENDPOINTS (AI Studio / Full Node Server)

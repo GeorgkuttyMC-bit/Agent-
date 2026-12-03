@@ -5,25 +5,48 @@ import {
   type GenerateContentResponse,
 } from '@google/genai';
 
-export const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  httpOptions: {
-    headers: {
-      'User-Agent': 'aistudio-build',
-    },
-  },
-});
+let cachedAi: GoogleGenAI | null = null;
+let cachedTtsAi: GoogleGenAI | null = null;
+
+function requireGeminiKey(): string {
+  const key = process.env.GEMINI_API_KEY?.trim();
+  if (!key) {
+    throw new Error('GEMINI_API_KEY is not configured in server environment variables.');
+  }
+  return key;
+}
+
+export function getAi(): GoogleGenAI {
+  const apiKey = requireGeminiKey();
+  if (!cachedAi) {
+    cachedAi = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return cachedAi;
+}
 
 // Dedicated client for Gemini 3.8 TTS calls (requires v1beta for speechMetadata / speechConfig)
-export const ttsAi = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  apiVersion: 'v1beta',
-  httpOptions: {
-    headers: {
-      'User-Agent': 'aistudio-build',
-    },
-  },
-});
+export function getTtsAi(): GoogleGenAI {
+  const apiKey = requireGeminiKey();
+  if (!cachedTtsAi) {
+    cachedTtsAi = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return cachedTtsAi;
+}
 
 export function formatGeminiError(err: unknown): string {
   if (!err) return 'Unknown Gemini API error';
@@ -95,7 +118,7 @@ export async function generateContentWithFreeFallback(
 ): Promise<GenerateContentResponse> {
   try {
     return await withTimeout(
-      ai.models.generateContent({
+      getAi().models.generateContent({
         ...params,
         model: 'gemini-4-hydrogen',
         config: {
@@ -121,7 +144,7 @@ export async function generateContentWithFreeFallback(
     }
     return await withRetry(
       () =>
-        ai.models.generateContent({
+        getAi().models.generateContent({
           ...params,
           model: 'gemini-3.1-flash-lite',
         }),

@@ -6,10 +6,10 @@ import type {
   ScenePromptAsset,
   StoryboardScene,
   VoicePersona,
-} from '../src/types/pipeline.ts';
-import { formatGeminiError, generateContentWithFreeFallback, ttsAi, withRetry } from './geminiClient.ts';
-import { sanitizeExternalUrls } from './orchestrator.ts';
-import { buildSceneKeyframeSvg } from './svgRenderer.ts';
+} from '../src/types/pipeline.js';
+import { formatGeminiError, generateContentWithFreeFallback, getTtsAi, withRetry } from './geminiClient.js';
+import { buildSceneKeyframeSvg } from './svgBuilder.js';
+import { sanitizeExternalUrls } from './urlUtils.js';
 
 function safeJsonParse<T>(rawText: string | undefined, fallback: T): T {
   if (!rawText) return fallback;
@@ -438,7 +438,7 @@ export async function statelessVoiceover(params: {
 }> {
   try {
     const ttsResponse = await withRetry(() =>
-      ttsAi.models.generateContent({
+      getTtsAi().models.generateContent({
         model: 'gemini-3.8-flash-lite-tts',
         contents: [
           {

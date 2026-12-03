@@ -21,11 +21,14 @@ import { assembleFinalVideo, normalizeUploadedClip, probeMediaDuration } from '.
 import {
   formatGeminiError,
   generateContentWithFreeFallback,
-  ttsAi,
+  getTtsAi,
   withRetry,
 } from './geminiClient.ts';
 import { renderSceneKeyframePng } from './svgRenderer.ts';
+import { sanitizeExternalUrls } from './urlUtils.ts';
 import { generateSceneVideoClip } from './videoProviders.ts';
+
+export { sanitizeExternalUrls };
 
 export const RUNS_BASE_DIR = process.env.VERCEL
   ? path.join(os.tmpdir(), 'sceneflow-runs')
@@ -127,40 +130,6 @@ export async function listRuns(): Promise<PipelineRun[]> {
   } catch {
     return [];
   }
-}
-
-export function sanitizeExternalUrls(rawUrls: string[]): string[] {
-  const valid: string[] = [];
-  for (const raw of rawUrls) {
-    const trimmed = raw.trim();
-    if (!trimmed) continue;
-    let parsed: URL;
-    try {
-      parsed = new URL(trimmed);
-    } catch {
-      throw new Error(`Invalid URL format: "${trimmed}"`);
-    }
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      throw new Error(`Only HTTP/HTTPS URLs are supported: "${trimmed}"`);
-    }
-    const host = parsed.hostname.toLowerCase();
-    if (
-      host === 'localhost' ||
-      host === '127.0.0.1' ||
-      host === '::1' ||
-      host === '0.0.0.0' ||
-      host.startsWith('169.254.') ||
-      host.startsWith('10.') ||
-      host.startsWith('192.168.') ||
-      /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
-      host.endsWith('.local') ||
-      host.endsWith('.internal')
-    ) {
-      throw new Error(`Private or local network URLs are not allowed: "${trimmed}"`);
-    }
-    valid.push(parsed.toString());
-  }
-  return valid.slice(0, 8);
 }
 
 function createInitialStages(): Record<AgentStageId, AgentStageState> {
@@ -745,7 +714,7 @@ export async function runDownstreamProductionStages(run: PipelineRun): Promise<v
       const audioPath = path.join(runDir, audioFile);
 
       const ttsResponse = await withRetry(() =>
-        ttsAi.models.generateContent({
+        getTtsAi().models.generateContent({
           model: 'gemini-3.8-flash-lite-tts',
           contents: [
             {
