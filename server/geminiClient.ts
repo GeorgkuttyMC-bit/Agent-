@@ -8,11 +8,18 @@ import {
 let cachedAi: GoogleGenAI | null = null;
 let cachedTtsAi: GoogleGenAI | null = null;
 
-// Tracks per-model 429 cooldown windows across requests so agents automatically
-// skip a saturated free model and route directly to the healthy alternate free model.
+// Tracks per-model cooldown windows across requests so agents automatically
+// skip a saturated or daily-capped free model and route to the healthy free model.
 const modelCooldownUntil = new Map<string, number>();
+const dailyExhaustedModels = new Set<string>();
+
+function isDailyQuotaError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return msg.includes('GenerateRequestsPerDay') || /requests per day/i.test(msg);
+}
 
 function isModelCoolingDown(model: string): boolean {
+  if (dailyExhaustedModels.has(model)) return true;
   const until = modelCooldownUntil.get(model);
   if (!until) return false;
   if (Date.now() >= until) {
@@ -23,11 +30,12 @@ function isModelCoolingDown(model: string): boolean {
 }
 
 function markModelCooldown(model: string, err: unknown): void {
-  const msg = err instanceof Error ? err.message : String(err);
-  if (msg.includes('GenerateRequestsPerDay') || msg.includes('per day')) {
+  if (isDailyQuotaError(err)) {
+    dailyExhaustedModels.add(model);
     modelCooldownUntil.set(model, Date.now() + 3600_000);
     return;
   }
+  const msg = err instanceof Error ? err.message : String(err);
   if (
     msg.includes('429') ||
     msg.includes('RESOURCE_EXHAUSTED') ||
@@ -35,7 +43,7 @@ function markModelCooldown(model: string, err: unknown): void {
     msg.includes('UNAVAILABLE') ||
     msg.includes('timed out')
   ) {
-    const delayMs = extractRetryDelayMs(err) ?? 20000;
+    const delayMs = extractRetryDelayMs(err) ?? 15000;
     modelCooldownUntil.set(model, Date.now() + delayMs);
   }
 }
@@ -87,8 +95,8 @@ export function formatGeminiError(err: unknown): string {
   if (raw.includes('API_KEY_INVALID') || raw.includes('PERMISSION_DENIED') || raw.includes('403')) {
     return 'Gemini API key is missing or unauthorized. Check GEMINI_API_KEY in Settings > Secrets.';
   }
-  if (raw.includes('GenerateRequestsPerDay') || raw.includes('per day')) {
-    return 'Free-tier daily request limit reached (429) for this Gemini model on the current API key. Try again after quota reset or switch API keys.';
+  if (isDailyQuotaError(err)) {
+    return 'Free-tier daily request limit reached (429) across free Gemini models on this API key. Try again after quota reset or switch API keys.';
   }
   if (raw.includes('RESOURCE_EXHAUSTED') || raw.includes('429')) {
     return 'Gemini API rate limit reached (429). Please wait a few seconds and try again.';
@@ -116,7 +124,7 @@ function extractRetryDelayMs(err: unknown): number | null {
   if (secMatch) {
     const secs = parseFloat(secMatch[1]);
     if (Number.isFinite(secs) && secs > 0) {
-      return Math.min(24000, Math.max(4000, Math.ceil((secs + 1) * 1000)));
+      return Math.min(20000, Math.max(3000, Math.ceil((secs + 1) * 1000)));
     }
   }
   return null;
@@ -150,7 +158,7 @@ export async function withRetry<T>(fn: () => Promise<T>, maxRetries = 2): Promis
       const msg = err instanceof Error ? err.message : String(err);
       const isRateLimit = msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED');
       const hintedDelay = isRateLimit ? extractRetryDelayMs(err) : null;
-      const rawDelay = hintedDelay ?? (isRateLimit ? 8000 * (attempt + 1) : 1200 * Math.pow(2, attempt));
+      const rawDelay = hintedDelay ?? (isRateLimit ? 6000 * (attempt + 1) : 1200 * Math.pow(2, attempt));
       const delay = isServerlessRuntime ? Math.min(2500, rawDelay) : rawDelay;
       await new Promise((resolve) => setTimeout(resolve, delay));
     }
@@ -179,17 +187,21 @@ async function callFreeModelPair(
   preferredOrder: ['gemini-4-hydrogen' | 'gemini-3.1-flash-lite', 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite'],
   options?: { maxRounds?: number; timeoutMs?: number; thinkingLevel?: ThinkingLevel }
 ): Promise<GenerateContentResponse> {
-  const timeoutMs = options?.timeoutMs ?? (isServerlessRuntime ? 24000 : 28000);
-  const maxRounds = options?.maxRounds ?? (isServerlessRuntime ? 1 : 2);
+  const timeoutMs = options?.timeoutMs ?? (isServerlessRuntime ? 22000 : 26000);
+  const maxRounds = options?.maxRounds ?? 2;
   const defaultThinking = options?.thinkingLevel ?? ThinkingLevel.LOW;
 
-  let lastErr: unknown;
+  let transientErr: unknown = null;
+  let dailyErr: unknown = null;
+
   for (let round = 0; round < maxRounds; round++) {
     const roundStartMs = Date.now();
-    // Try non-cooling models first so we don't hit an already rate-limited/daily-capped model
+    // Skip daily-exhausted models completely if a non-daily-exhausted model exists
+    const nonDaily = preferredOrder.filter((m) => !dailyExhaustedModels.has(m));
+    const candidateBase = nonDaily.length > 0 ? nonDaily : preferredOrder;
     const orderedModels = [
-      ...preferredOrder.filter((m) => !isModelCoolingDown(m)),
-      ...preferredOrder.filter((m) => isModelCoolingDown(m)),
+      ...candidateBase.filter((m) => !isModelCoolingDown(m)),
+      ...candidateBase.filter((m) => isModelCoolingDown(m)),
     ];
     const uniqueModels = Array.from(new Set(orderedModels));
 
@@ -215,9 +227,13 @@ async function callFreeModelPair(
           model
         );
       } catch (err) {
-        lastErr = err;
+        if (isDailyQuotaError(err)) {
+          dailyErr = err;
+        } else {
+          transientErr = err;
+        }
         const errMsg = err instanceof Error ? err.message : String(err);
-        console.warn(`[geminiClient] ${model} (round ${round + 1}) failed:`, errMsg.slice(0, 220));
+        console.warn(`[geminiClient] ${model} (round ${round + 1}) failed:`, errMsg.slice(0, 200));
         markModelCooldown(model, err);
         if (!isTransientCapacityError(err)) {
           throw err;
@@ -225,22 +241,29 @@ async function callFreeModelPair(
       }
     }
 
-    if (round + 1 < maxRounds && Date.now() - roundStartMs < 15000) {
-      const waitMs = extractRetryDelayMs(lastErr) ?? 9000;
+    // If all candidates hit daily quota, fail fast instead of sleeping
+    if (!transientErr && dailyErr) {
+      throw dailyErr;
+    }
+
+    if (round + 1 < maxRounds && Date.now() - roundStartMs < (isServerlessRuntime ? 18000 : 22000)) {
+      const waitMs = isServerlessRuntime ? 2800 : (extractRetryDelayMs(transientErr) ?? 4500);
       await new Promise((resolve) => setTimeout(resolve, waitMs));
     } else {
       break;
     }
   }
-  throw lastErr;
+
+  // Prefer reporting transient 503/429-RPM so the client retries healthy models,
+  // rather than letting a capped fallback's daily error abort the pipeline.
+  throw transientErr ?? dailyErr;
 }
 
 export async function generateContentWithFreeFallback(
   params: Omit<GenerateContentParameters, 'model'>,
   options?: { maxFallbackRetries?: number }
 ): Promise<GenerateContentResponse> {
-  const maxRounds =
-    options?.maxFallbackRetries === 0 ? 1 : isServerlessRuntime ? 1 : 2;
+  const maxRounds = options?.maxFallbackRetries === 0 ? 1 : 2;
   return callFreeModelPair(params, ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'], {
     maxRounds,
     timeoutMs: isServerlessRuntime ? 14000 : 18000,
@@ -254,8 +277,8 @@ export async function generateLiteContentWithFreeFallback(
   params: Omit<GenerateContentParameters, 'model'>
 ): Promise<GenerateContentResponse> {
   return callFreeModelPair(params, ['gemini-3.1-flash-lite', 'gemini-4-hydrogen'], {
-    maxRounds: isServerlessRuntime ? 1 : 2,
-    timeoutMs: isServerlessRuntime ? 25000 : 28000,
+    maxRounds: 2,
+    timeoutMs: isServerlessRuntime ? 22000 : 26000,
     thinkingLevel: ThinkingLevel.LOW,
   });
 }
@@ -274,11 +297,15 @@ export async function generateSpeechWithFreeFallback(
   const maxRounds = isServerlessRuntime ? 1 : 2;
   const perCallTimeoutMs = isServerlessRuntime ? 18000 : 25000;
 
-  let lastErr: unknown;
+  let transientErr: unknown = null;
+  let dailyErr: unknown = null;
+
   for (let round = 0; round < maxRounds; round++) {
+    const nonDaily = models.filter((m) => !dailyExhaustedModels.has(m));
+    const candidateBase = nonDaily.length > 0 ? nonDaily : models;
     const orderedModels = [
-      ...models.filter((m) => !isModelCoolingDown(m)),
-      ...models.filter((m) => isModelCoolingDown(m)),
+      ...candidateBase.filter((m) => !isModelCoolingDown(m)),
+      ...candidateBase.filter((m) => isModelCoolingDown(m)),
     ];
     for (const model of orderedModels) {
       try {
@@ -291,17 +318,24 @@ export async function generateSpeechWithFreeFallback(
           model
         );
       } catch (err) {
-        lastErr = err;
+        if (isDailyQuotaError(err)) {
+          dailyErr = err;
+        } else {
+          transientErr = err;
+        }
         markModelCooldown(model, err);
         if (!isTransientCapacityError(err)) {
           throw err;
         }
       }
     }
+    if (!transientErr && dailyErr) {
+      throw dailyErr;
+    }
     if (round + 1 < maxRounds) {
-      const waitMs = extractRetryDelayMs(lastErr) ?? 12000;
+      const waitMs = extractRetryDelayMs(transientErr) ?? 10000;
       await new Promise((resolve) => setTimeout(resolve, waitMs));
     }
   }
-  throw lastErr;
+  throw transientErr ?? dailyErr;
 }

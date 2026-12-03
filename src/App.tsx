@@ -70,7 +70,8 @@ async function fetchAgentWithRetry<T extends { error?: string }>(
   onRetryStatus: (msg: string) => void
 ): Promise<T> {
   let lastMsg = 'Agent request failed';
-  for (let attempt = 0; attempt < 3; attempt++) {
+  const maxAttempts = 4;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
     try {
       const res = await fetch(url, init);
       const data = await parseApiJson<T>(res);
@@ -78,28 +79,28 @@ async function fetchAgentWithRetry<T extends { error?: string }>(
         return data;
       }
       lastMsg = data.error || `Request failed (HTTP ${res.status})`;
-      if (!isRetryableAgentFailure(res.status, lastMsg) || attempt === 2) {
+      if (!isRetryableAgentFailure(res.status, lastMsg) || attempt === maxAttempts - 1) {
         throw new Error(lastMsg);
       }
       const isRateLimit = res.status === 429 || lastMsg.includes('429') || lastMsg.toLowerCase().includes('rate limit');
-      const waitSec = isRateLimit ? (attempt === 0 ? 10 : 15) : 4;
+      const waitSec = isRateLimit ? (attempt === 0 ? 8 : 12) : 4 + attempt * 2;
       onRetryStatus(
         isRateLimit
           ? `Pacing free-tier quota — continuing in ${waitSec}s...`
-          : `Switching free model — retrying in ${waitSec}s...`
+          : `Free model busy — retrying in ${waitSec}s...`
       );
       await new Promise((resolve) => setTimeout(resolve, waitSec * 1000));
     } catch (err) {
       lastMsg = err instanceof Error ? err.message : String(err);
-      if (!isRetryableAgentFailure(0, lastMsg) || attempt === 2) {
+      if (!isRetryableAgentFailure(0, lastMsg) || attempt === maxAttempts - 1) {
         throw new Error(lastMsg);
       }
       const isRateLimit = lastMsg.includes('429') || lastMsg.toLowerCase().includes('rate limit');
-      const waitSec = isRateLimit ? (attempt === 0 ? 10 : 15) : 4;
+      const waitSec = isRateLimit ? (attempt === 0 ? 8 : 12) : 4 + attempt * 2;
       onRetryStatus(
         isRateLimit
           ? `Pacing free-tier quota — continuing in ${waitSec}s...`
-          : `Switching free model — retrying in ${waitSec}s...`
+          : `Free model busy — retrying in ${waitSec}s...`
       );
       await new Promise((resolve) => setTimeout(resolve, waitSec * 1000));
     }
