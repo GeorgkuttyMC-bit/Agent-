@@ -9,9 +9,10 @@ let cachedAi: GoogleGenAI | null = null;
 let cachedTtsAi: GoogleGenAI | null = null;
 
 // Tracks per-model cooldown windows across requests so agents automatically
-// skip a saturated or daily-capped free model and route to the healthy free model.
+// skip a saturated or daily-capped free model and route to healthy free models.
 const modelCooldownUntil = new Map<string, number>();
 const dailyExhaustedModels = new Set<string>();
+let searchGroundingCooldownUntil = 0;
 
 function isDailyQuotaError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
@@ -43,7 +44,7 @@ function markModelCooldown(model: string, err: unknown): void {
     msg.includes('UNAVAILABLE') ||
     msg.includes('timed out')
   ) {
-    const delayMs = extractRetryDelayMs(err) ?? 15000;
+    const delayMs = extractRetryDelayMs(err) ?? 20000;
     modelCooldownUntil.set(model, Date.now() + delayMs);
   }
 }
@@ -71,7 +72,7 @@ export function getAi(): GoogleGenAI {
   return cachedAi;
 }
 
-// Dedicated client for Gemini 3.8 TTS calls (requires v1beta for speechMetadata / speechConfig)
+// Dedicated client for Gemini TTS calls (requires v1beta for speechMetadata / speechConfig)
 export function getTtsAi(): GoogleGenAI {
   const apiKey = requireGeminiKey();
   if (!cachedTtsAi) {
@@ -144,6 +145,17 @@ function isTransientCapacityError(err: unknown): boolean {
   );
 }
 
+function isModelUnavailableOrUnsupportedError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    msg.includes('404') ||
+    msg.includes('NOT_FOUND') ||
+    msg.includes('no longer available') ||
+    msg.includes('INVALID_ARGUMENT') ||
+    msg.includes('not supported')
+  );
+}
+
 export async function withRetry<T>(fn: () => Promise<T>, maxRetries = 2): Promise<T> {
   const effectiveRetries = isServerlessRuntime ? Math.min(maxRetries, 1) : maxRetries;
   let lastError: unknown;
@@ -182,14 +194,44 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
   });
 }
 
-async function callFreeModelPair(
+// Valid non-deprecated free-tier Gemini text/multimodal models available on standard API keys.
+// Ordered from highest free-tier availability & speed to additional fallback pools.
+const FREE_LITE_TEXT_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-2.5-flash',
+  'gemini-3.1-flash-lite',
+  'gemini-3.8-flash',
+  'gemini-3.5-flash',
+  'gemini-4-hydrogen',
+] as const;
+
+const FREE_GROUNDED_TEXT_MODELS = [
+  'gemini-2.5-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-4-hydrogen',
+  'gemini-3.1-flash-lite',
+] as const;
+
+const FREE_TTS_MODELS = [
+  'gemini-3.8-flash-lite-tts',
+  'gemini-3.8-flash-tts',
+  'gemini-3.1-flash-tts-preview',
+  'gemini-2.5-flash-preview-tts',
+] as const;
+
+async function callFreeModelPool(
   params: Omit<GenerateContentParameters, 'model'>,
-  preferredOrder: ['gemini-4-hydrogen' | 'gemini-3.1-flash-lite', 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite'],
-  options?: { maxRounds?: number; timeoutMs?: number; thinkingLevel?: ThinkingLevel }
+  preferredOrder: readonly string[],
+  options?: { maxRounds?: number; timeoutMs?: number; thinkingLevel?: ThinkingLevel; isToolCall?: boolean }
 ): Promise<GenerateContentResponse> {
-  const timeoutMs = options?.timeoutMs ?? (isServerlessRuntime ? 22000 : 26000);
-  const maxRounds = options?.maxRounds ?? 2;
+  const timeoutMs = options?.timeoutMs ?? (isServerlessRuntime ? 11000 : 16000);
+  const maxRounds = options?.maxRounds ?? (isServerlessRuntime ? 1 : 2);
   const defaultThinking = options?.thinkingLevel ?? ThinkingLevel.LOW;
+  const isToolCall = Boolean(options?.isToolCall || (params.config && 'tools' in params.config && params.config.tools));
+
+  if (isToolCall && Date.now() < searchGroundingCooldownUntil) {
+    throw new Error('Search grounding quota cooling down (429)');
+  }
 
   let transientErr: unknown = null;
   let dailyErr: unknown = null;
@@ -197,12 +239,16 @@ async function callFreeModelPair(
   for (let round = 0; round < maxRounds; round++) {
     const roundStartMs = Date.now();
     // Skip daily-exhausted models completely if a non-daily-exhausted model exists
-    const nonDaily = preferredOrder.filter((m) => !dailyExhaustedModels.has(m));
-    const candidateBase = nonDaily.length > 0 ? nonDaily : preferredOrder;
-    const orderedModels = [
-      ...candidateBase.filter((m) => !isModelCoolingDown(m)),
-      ...candidateBase.filter((m) => isModelCoolingDown(m)),
-    ];
+    const nonDaily = isToolCall
+      ? [...preferredOrder]
+      : preferredOrder.filter((m) => !dailyExhaustedModels.has(m));
+    const candidateBase = nonDaily.length > 0 ? nonDaily : [...preferredOrder];
+    const orderedModels = isToolCall
+      ? candidateBase
+      : [
+          ...candidateBase.filter((m) => !isModelCoolingDown(m)),
+          ...candidateBase.filter((m) => isModelCoolingDown(m)),
+        ];
     const uniqueModels = Array.from(new Set(orderedModels));
 
     for (const model of uniqueModels) {
@@ -227,6 +273,15 @@ async function callFreeModelPair(
           model
         );
       } catch (err) {
+        if (isToolCall) {
+          transientErr = err;
+          if (isDailyQuotaError(err) || String(err).includes('429')) {
+            searchGroundingCooldownUntil = Date.now() + 60_000;
+            throw err;
+          }
+          continue;
+        }
+
         if (isDailyQuotaError(err)) {
           dailyErr = err;
         } else {
@@ -235,7 +290,7 @@ async function callFreeModelPair(
         const errMsg = err instanceof Error ? err.message : String(err);
         console.warn(`[geminiClient] ${model} (round ${round + 1}) failed:`, errMsg.slice(0, 200));
         markModelCooldown(model, err);
-        if (!isTransientCapacityError(err)) {
+        if (!isTransientCapacityError(err) && !isModelUnavailableOrUnsupportedError(err)) {
           throw err;
         }
       }
@@ -246,8 +301,8 @@ async function callFreeModelPair(
       throw dailyErr;
     }
 
-    if (round + 1 < maxRounds && Date.now() - roundStartMs < (isServerlessRuntime ? 18000 : 22000)) {
-      const waitMs = isServerlessRuntime ? 2800 : (extractRetryDelayMs(transientErr) ?? 4500);
+    if (round + 1 < maxRounds && Date.now() - roundStartMs < (isServerlessRuntime ? 14000 : 20000)) {
+      const waitMs = isServerlessRuntime ? 1800 : (extractRetryDelayMs(transientErr) ?? 3500);
       await new Promise((resolve) => setTimeout(resolve, waitMs));
     } else {
       break;
@@ -264,38 +319,63 @@ export async function generateContentWithFreeFallback(
   options?: { maxFallbackRetries?: number }
 ): Promise<GenerateContentResponse> {
   const maxRounds = options?.maxFallbackRetries === 0 ? 1 : 2;
-  return callFreeModelPair(params, ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'], {
-    maxRounds,
-    timeoutMs: isServerlessRuntime ? 14000 : 18000,
+  const isToolCall = Boolean(params.config && 'tools' in params.config && params.config.tools);
+  return callFreeModelPool(params, FREE_GROUNDED_TEXT_MODELS, {
+    maxRounds: isToolCall ? 1 : maxRounds,
+    timeoutMs: isToolCall ? 7500 : (isServerlessRuntime ? 11000 : 15000),
     thinkingLevel: ThinkingLevel.LOW,
+    isToolCall,
   });
 }
 
-// Routes lightweight JSON structuring, scripting & assets to gemini-3.1-flash-lite primary
-// (preserving gemini-4-hydrogen's stricter 20 RPD free-tier quota for search grounding).
+// Routes structured JSON, orchestration, scripting & asset generation across
+// healthy free-tier Gemini models so 503 demand spikes or 20-RPD caps never block runs.
 export async function generateLiteContentWithFreeFallback(
   params: Omit<GenerateContentParameters, 'model'>
 ): Promise<GenerateContentResponse> {
-  return callFreeModelPair(params, ['gemini-3.1-flash-lite', 'gemini-4-hydrogen'], {
-    maxRounds: 2,
-    timeoutMs: isServerlessRuntime ? 22000 : 26000,
+  return callFreeModelPool(params, FREE_LITE_TEXT_MODELS, {
+    maxRounds: isServerlessRuntime ? 1 : 2,
+    timeoutMs: isServerlessRuntime ? 10500 : 16000,
     thinkingLevel: ThinkingLevel.LOW,
   });
 }
 
-// Alternates and falls back across both free Gemini 3.8 TTS models
-// (gemini-3.8-flash-lite-tts & gemini-3.8-flash-tts) to double free-tier RPM headroom.
+function stripSpeechMetadataForCompat(
+  params: Omit<GenerateContentParameters, 'model'>
+): Omit<GenerateContentParameters, 'model'> {
+  if (!Array.isArray(params.contents)) return params;
+  const contents = params.contents.map((item) => {
+    if (!item || typeof item !== 'object' || !('parts' in item) || !Array.isArray(item.parts)) {
+      return item;
+    }
+    return {
+      ...item,
+      parts: item.parts.map((part) => {
+        if (part && typeof part === 'object' && 'speechMetadata' in part) {
+          const { speechMetadata: _ignored, ...rest } = part as Record<string, unknown>;
+          return rest;
+        }
+        return part;
+      }),
+    };
+  });
+  return { ...params, contents } as Omit<GenerateContentParameters, 'model'>;
+}
+
+// Alternates and falls back across all free Gemini TTS models
+// (gemini-3.8-flash-lite-tts, gemini-3.8-flash-tts, gemini-3.1-flash-tts-preview, gemini-2.5-flash-preview-tts)
 export async function generateSpeechWithFreeFallback(
   params: Omit<GenerateContentParameters, 'model'>,
   sceneIndex = 1
 ): Promise<GenerateContentResponse> {
-  const models =
+  const primaryPair =
     sceneIndex % 2 === 0
-      ? ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts']
-      : ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'];
+      ? [FREE_TTS_MODELS[1], FREE_TTS_MODELS[0]]
+      : [FREE_TTS_MODELS[0], FREE_TTS_MODELS[1]];
+  const models = [...primaryPair, FREE_TTS_MODELS[2], FREE_TTS_MODELS[3]];
 
   const maxRounds = isServerlessRuntime ? 1 : 2;
-  const perCallTimeoutMs = isServerlessRuntime ? 18000 : 25000;
+  const perCallTimeoutMs = isServerlessRuntime ? 12000 : 20000;
 
   let transientErr: unknown = null;
   let dailyErr: unknown = null;
@@ -308,10 +388,13 @@ export async function generateSpeechWithFreeFallback(
       ...candidateBase.filter((m) => isModelCoolingDown(m)),
     ];
     for (const model of orderedModels) {
+      const requestParams = model.startsWith('gemini-3.8-')
+        ? params
+        : stripSpeechMetadataForCompat(params);
       try {
         return await withTimeout(
           getTtsAi().models.generateContent({
-            ...params,
+            ...requestParams,
             model,
           }),
           perCallTimeoutMs,
@@ -324,7 +407,7 @@ export async function generateSpeechWithFreeFallback(
           transientErr = err;
         }
         markModelCooldown(model, err);
-        if (!isTransientCapacityError(err)) {
+        if (!isTransientCapacityError(err) && !isModelUnavailableOrUnsupportedError(err)) {
           throw err;
         }
       }
@@ -333,7 +416,7 @@ export async function generateSpeechWithFreeFallback(
       throw dailyErr;
     }
     if (round + 1 < maxRounds) {
-      const waitMs = extractRetryDelayMs(transientErr) ?? 10000;
+      const waitMs = extractRetryDelayMs(transientErr) ?? 5000;
       await new Promise((resolve) => setTimeout(resolve, waitMs));
     }
   }
