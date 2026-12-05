@@ -314,7 +314,7 @@ export function sanitizeCharacterScene(
   accent: string,
   sceneIndex = 0
 ): import('../src/types/pipeline.js').CharacterScenePlan {
-  const validStyles = new Set(['storybook-ink', 'watercolor-2d', 'cel-cartoon', 'chalk-sketch']);
+  const validStyles = new Set(['stylized-pbr', 'clay-3d', 'cel-3d', 'cinematic-cgi']);
   const validSettings = new Set([
     'harbor',
     'forest',
@@ -412,9 +412,16 @@ export function sanitizeCharacterScene(
   const defaultTimes = ['golden-hour', 'day', 'dawn', 'night'] as const;
   const defaultOutfits = ['#2563EB', '#D97706', '#059669', '#DC2626', '#7C3AED'];
 
-  const drawingStyle = (raw?.drawingStyle && validStyles.has(raw.drawingStyle)
-    ? raw.drawingStyle
-    : 'storybook-ink') as import('../src/types/pipeline.js').DrawingStyle;
+  const legacyStyleMap: Record<string, string> = {
+    'storybook-ink': 'stylized-pbr',
+    'watercolor-2d': 'clay-3d',
+    'cel-cartoon': 'cel-3d',
+    'chalk-sketch': 'cinematic-cgi',
+  };
+  const mappedStyle = raw?.drawingStyle ? legacyStyleMap[raw.drawingStyle] || raw.drawingStyle : undefined;
+  const drawingStyle = (mappedStyle && validStyles.has(mappedStyle)
+    ? mappedStyle
+    : 'stylized-pbr') as import('../src/types/pipeline.js').DrawingStyle;
   const setting = (raw?.setting && validSettings.has(raw.setting)
     ? raw.setting
     : defaultSettings[sceneIndex % defaultSettings.length]) as import('../src/types/pipeline.js').CharacterSetting;
@@ -1259,7 +1266,7 @@ function renderEnvironmentEffectSvg(
   }
 }
 
-export function buildCharacter2dSceneSvg(params: KeyframeSvgParams): string {
+export function buildCharacter3dSceneSvg(params: KeyframeSvgParams): string {
   const {
     scene,
     aspectRatio,
@@ -1272,16 +1279,16 @@ export function buildCharacter2dSceneSvg(params: KeyframeSvgParams): string {
   const height = aspectRatio === '16:9' ? 720 : 1280;
   const plan = sanitizeCharacterScene(characterScene, colorPalette[2] || '#F59E0B', scene.sceneNumber);
 
-  const isChalk = plan.drawingStyle === 'chalk-sketch';
-  const isWatercolor = plan.drawingStyle === 'watercolor-2d';
+  const isCgiDramatic = plan.drawingStyle === 'cinematic-cgi';
+  const isClay = plan.drawingStyle === 'clay-3d';
   const isNight = plan.timeOfDay === 'night';
   const isDawn = plan.timeOfDay === 'dawn';
   const isGolden = plan.timeOfDay === 'golden-hour';
 
-  const skyTop = isChalk ? '#16202C' : isNight ? '#090F24' : isGolden ? '#F97316' : isDawn ? '#6366F1' : '#38BDF8';
-  const skyMid = isChalk ? '#212E3E' : isNight ? '#162241' : isGolden ? '#FDBA74' : isDawn ? '#F9A8D4' : '#BAE6FD';
-  const skyBottom = isChalk ? '#2A394D' : isNight ? '#253558' : isGolden ? '#FEF08A' : isDawn ? '#FDE68A' : '#FEF9C3';
-  const ink = isChalk ? '#E2E8F0' : '#1E1815';
+  const skyTop = isCgiDramatic ? '#121B29' : isNight ? '#090F24' : isGolden ? '#F97316' : isDawn ? '#6366F1' : '#38BDF8';
+  const skyMid = isCgiDramatic ? '#1D293B' : isNight ? '#162241' : isGolden ? '#FDBA74' : isDawn ? '#F9A8D4' : '#BAE6FD';
+  const skyBottom = isCgiDramatic ? '#27354A' : isNight ? '#253558' : isGolden ? '#FEF08A' : isDawn ? '#FDE68A' : '#FEF9C3';
+  const ink = isCgiDramatic ? '#CBD5E1' : '#1E1815';
   const accent = sanitizeHexColor(colorPalette[2], '#F59E0B');
 
   const theta = animPhase * Math.PI * 2;
@@ -1295,7 +1302,7 @@ export function buildCharacter2dSceneSvg(params: KeyframeSvgParams): string {
       ? isNight ? '#0C4A6E' : isGolden ? '#0369A1' : '#0284C7'
       : plan.setting === 'cosmos'
         ? '#1E293B'
-        : isChalk
+        : isCgiDramatic
           ? '#243247'
           : isNight
             ? '#1E293B'
@@ -1305,15 +1312,15 @@ export function buildCharacter2dSceneSvg(params: KeyframeSvgParams): string {
       ? isNight ? '#082F49' : '#0369A1'
       : plan.setting === 'cosmos'
         ? '#0B1020'
-        : isChalk
+        : isCgiDramatic
           ? '#161F2E'
           : isNight
             ? '#0F172A'
             : '#B8A67D';
 
-  const hillFar = isChalk ? '#283649' : isNight ? '#1E2B48' : isGolden ? '#B45309' : '#64748B';
-  const hillMidTop = isChalk ? '#33455C' : isNight ? '#1D2942' : '#4D7C0F';
-  const hillMidBot = isChalk ? '#1E293B' : isNight ? '#0F172A' : '#365314';
+  const hillFar = isCgiDramatic ? '#283649' : isNight ? '#1E2B48' : isGolden ? '#B45309' : '#64748B';
+  const hillMidTop = isCgiDramatic ? '#33455C' : isNight ? '#1D2942' : '#4D7C0F';
+  const hillMidBot = isCgiDramatic ? '#1E293B' : isNight ? '#0F172A' : '#365314';
 
   const groundY = height * (aspectRatio === '16:9' ? 0.84 : 0.78);
   const actorScale = aspectRatio === '16:9' ? 1.05 : 0.92;
@@ -1348,9 +1355,9 @@ export function buildCharacter2dSceneSvg(params: KeyframeSvgParams): string {
         : '';
     skyDetailsSvg = stars + planet;
   } else {
-    const cloudFill = isChalk ? '#E2E8F0' : isGolden ? '#FFF7ED' : '#FFFFFF';
-    const cloudOp = isChalk ? '0.2' : isGolden ? '0.78' : '0.88';
-    const cloudStroke = isWatercolor ? '' : `stroke="${ink}" stroke-opacity="0.42" stroke-width="1.8"`;
+    const cloudFill = isCgiDramatic ? '#E2E8F0' : isGolden ? '#FFF7ED' : '#FFFFFF';
+    const cloudOp = isCgiDramatic ? '0.2' : isGolden ? '0.78' : '0.88';
+    const cloudStroke = isClay ? '' : `stroke="${ink}" stroke-opacity="0.32" stroke-width="1.4"`;
     const cloudSpacing = (width + 260) / 4;
     const clouds = Array.from({ length: 4 }, (_, c) => {
       const cx = Math.round(((c + animPhase) * cloudSpacing) % (width + 260)) - 130;
@@ -1412,7 +1419,7 @@ export function buildCharacter2dSceneSvg(params: KeyframeSvgParams): string {
     const bx = Math.round(width * 0.61);
     const by = horizonY + 2;
     const bw = Math.round(width * 0.31);
-    const wallFill = isChalk ? '#334155' : '#EDE0C8';
+    const wallFill = isCgiDramatic ? '#334155' : '#EDE0C8';
     const roofFill = plan.setting === 'city' ? '#475569' : '#9A3412';
     const winFill = isNight || isGolden ? '#FDE047' : '#334155';
     const windows = [0, 1, 2]
@@ -1435,8 +1442,8 @@ export function buildCharacter2dSceneSvg(params: KeyframeSvgParams): string {
       ${windows}
     `;
   } else if (plan.setting === 'forest') {
-    const leafMain = isChalk ? '#059669' : isNight ? '#14532D' : '#16A34A';
-    const leafLight = isChalk ? '#34D399' : isNight ? '#166534' : '#4ADE80';
+    const leafMain = isCgiDramatic ? '#059669' : isNight ? '#14532D' : '#16A34A';
+    const leafLight = isCgiDramatic ? '#34D399' : isNight ? '#166534' : '#4ADE80';
     landmarkSvg = Array.from({ length: 5 }, (_, t) => {
       const tx = Math.round(width * (0.08 + t * 0.22));
       const sway = Math.sin(theta + t * 1.1) * 7;
@@ -1483,7 +1490,7 @@ export function buildCharacter2dSceneSvg(params: KeyframeSvgParams): string {
     const cw = Math.round(width * 0.28);
     const bellSway = (Math.sin(theta * 2) * 8).toFixed(1);
     landmarkSvg = `
-      <rect x="${cx}" y="${cy - 122}" width="${cw}" height="126" fill="${isChalk ? '#334155' : '#FAF5EB'}" stroke="${ink}" stroke-width="2.8" />
+      <rect x="${cx}" y="${cy - 122}" width="${cw}" height="126" fill="${isCgiDramatic ? '#334155' : '#FAF5EB'}" stroke="${ink}" stroke-width="2.8" />
       <polygon points="${cx - 12},${cy - 122} ${Math.round(cx + cw / 2)},${cy - 188} ${cx + cw + 12},${cy - 122}" fill="#7C2D12" stroke="${ink}" stroke-width="2.8" stroke-linejoin="round" />
       <line x1="${Math.round(cx + cw / 2)}" y1="${cy - 216}" x2="${Math.round(cx + cw / 2)}" y2="${cy - 184}" stroke="#FBBF24" stroke-width="5" stroke-linecap="round" />
       <line x1="${Math.round(cx + cw / 2) - 10}" y1="${cy - 204}" x2="${Math.round(cx + cw / 2) + 10}" y2="${cy - 204}" stroke="#FBBF24" stroke-width="5" stroke-linecap="round" />
@@ -1550,12 +1557,18 @@ export function buildCharacter2dSceneSvg(params: KeyframeSvgParams): string {
     }).join('');
     terrainDetailSvg = specs + waves;
   } else {
-    terrainDetailSvg = Array.from({ length: 12 }, (_, g) => {
+    const perspLines = Array.from({ length: 7 }, (_, pIdx) => {
+      const topX = Math.round(width * (0.2 + pIdx * 0.1));
+      const botX = Math.round(width * (-0.1 + pIdx * 0.2));
+      return `<line x1="${topX}" y1="${Math.round(height * 0.7)}" x2="${botX}" y2="${height}" stroke="${ink}" stroke-opacity="0.14" stroke-width="1.4" />`;
+    }).join('');
+    const tufts = Array.from({ length: 12 }, (_, g) => {
       const gx = Math.round(width * (0.05 + g * 0.085));
       const gy = Math.round(height * (0.78 + (g % 3) * 0.055));
       const gSway = Math.sin(theta * 2 + g) * 4;
       return `<path d="M ${gx} ${gy} Q ${(gx - 3 + gSway).toFixed(1)} ${gy - 8} ${(gx - 5 + gSway).toFixed(1)} ${gy - 16} M ${gx + 5} ${gy} Q ${(gx + 7 + gSway).toFixed(1)} ${gy - 7} ${(gx + 10 + gSway).toFixed(1)} ${gy - 14}" fill="none" stroke="${ink}" stroke-opacity="0.55" stroke-width="2" stroke-linecap="round" />`;
     }).join('');
+    terrainDetailSvg = perspLines + tufts;
   }
 
   const storyObjectsSvg = Array.isArray(plan.storyObjects)
@@ -1626,12 +1639,12 @@ export function buildCharacter2dSceneSvg(params: KeyframeSvgParams): string {
   <rect width="${width}" height="${height}" fill="url(#skyGrad)" />
   <circle cx="${orbX}" cy="${orbY}" r="${Math.round(orbR * 4)}" fill="url(#orbHalo)" />
   ${beamsSvg}
-  <circle cx="${orbX}" cy="${orbY}" r="${orbR}" fill="${isNight ? '#FEF9C3' : isGolden ? '#FDE047' : '#FFFBEB'}" ${isWatercolor ? '' : `stroke="${ink}" stroke-opacity="0.65" stroke-width="2.4"`} />
+  <circle cx="${orbX}" cy="${orbY}" r="${orbR}" fill="${isNight ? '#FEF9C3' : isGolden ? '#FDE047' : '#FFFBEB'}" ${isClay ? '' : `stroke="${ink}" stroke-opacity="0.45" stroke-width="2"`} />
   ${skyDetailsSvg}
   <path d="M 0 ${horizonY} Q ${Math.round(width * 0.18)} ${horizonY - 120} ${Math.round(width * 0.44)} ${horizonY - 40} Q ${Math.round(width * 0.72)} ${horizonY - 130} ${width} ${horizonY - 50} L ${width} ${height} L 0 ${height} Z" fill="${hillFar}" />
-  <path d="M 0 ${horizonY + 8} Q ${Math.round(width * 0.28)} ${horizonY - 68} ${Math.round(width * 0.54)} ${horizonY - 12} Q ${Math.round(width * 0.8)} ${horizonY + 26} ${width} ${horizonY - 46} L ${width} ${height} L 0 ${height} Z" fill="url(#midHillGrad)" ${isWatercolor ? '' : `stroke="${ink}" stroke-width="2.6"`} />
+  <path d="M 0 ${horizonY + 8} Q ${Math.round(width * 0.28)} ${horizonY - 68} ${Math.round(width * 0.54)} ${horizonY - 12} Q ${Math.round(width * 0.8)} ${horizonY + 26} ${width} ${horizonY - 46} L ${width} ${height} L 0 ${height} Z" fill="url(#midHillGrad)" ${isClay ? '' : `stroke="${ink}" stroke-opacity="0.5" stroke-width="2.2"`} />
   ${landmarkSvg}
-  <path d="M 0 ${Math.round(height * 0.71)} Q ${Math.round(width * 0.5)} ${Math.round(height * 0.68)} ${width} ${Math.round(height * 0.72)} L ${width} ${height} L 0 ${height} Z" fill="url(#groundGrad)" ${isWatercolor ? '' : `stroke="${ink}" stroke-width="3"`} />
+  <path d="M 0 ${Math.round(height * 0.71)} Q ${Math.round(width * 0.5)} ${Math.round(height * 0.68)} ${width} ${Math.round(height * 0.72)} L ${width} ${height} L 0 ${height} Z" fill="url(#groundGrad)" ${isClay ? '' : `stroke="${ink}" stroke-opacity="0.6" stroke-width="2.5"`} />
   ${terrainDetailSvg}
   ${storyObjectsSvg}
   ${motifsSvg}
@@ -1695,7 +1708,7 @@ export function buildCinematicPosterSvg(params: {
     .join('\n');
 
   const eyebrow = escapeXml(`SCENEFLOW STUDIO PRESENTS  ·  ${languageLabel.toUpperCase()}`);
-  const billing = escapeXml(`${sceneCount} SCENES  ·  ${visualTone.slice(0, 36).toUpperCase()}  ·  2D CHARACTER PRODUCTION`);
+  const billing = escapeXml(`${sceneCount} SCENES  ·  ${visualTone.slice(0, 36).toUpperCase()}  ·  3D CHARACTER PRODUCTION`);
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
@@ -1729,7 +1742,7 @@ export function buildCinematicPosterSvg(params: {
 
 export function buildSceneKeyframeSvg(params: KeyframeSvgParams): string {
   if (params.characterScene) {
-    return buildCharacter2dSceneSvg(params);
+    return buildCharacter3dSceneSvg(params);
   }
   const {
     scene,

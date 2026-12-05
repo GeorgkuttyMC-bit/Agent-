@@ -12,11 +12,11 @@ import type {
   VoiceoverClip,
 } from '../types/pipeline';
 import {
-  draw2dAnimatedCharacterScene,
   drawAnimatedMotifs,
   drawCinematicPosterCanvas,
   drawEnvironmentEffect,
-} from './character2dDrawer';
+} from './canvasEffects';
+import { createScene3dController, type Scene3dController } from './scene3dRenderer';
 
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -150,7 +150,7 @@ function drawFrameOverlays(
   caption?: string,
   disableEdgeFade = false
 ) {
-  // Subtle editorial scene badge for video & still segments so they unify with 2D animated plates
+  // Subtle editorial scene badge for video & still segments so they unify with 3D animated plates
   if (badgeTag && sceneTitle) {
     ctx.save();
     const label = `SCENE ${String(sceneNumber || 1).padStart(2, '0')} · ${badgeTag} · ${sceneTitle}`;
@@ -373,7 +373,7 @@ function drawAnimatedSceneFrame(params: {
   );
 }
 
-type CompositeSegmentKind = '2d' | 'video' | 'still';
+type CompositeSegmentKind = '3d' | 'video' | 'still';
 
 function drawCompositeSceneFrame(params: {
   ctx: CanvasRenderingContext2D;
@@ -381,9 +381,9 @@ function drawCompositeSceneFrame(params: {
   width: number;
   height: number;
   progress: number;
-  aspectRatio: AspectRatio;
   scene: StoryboardScene;
   asset: ScenePromptAsset;
+  scene3dController: Scene3dController | null;
   keyframeImg: HTMLImageElement;
   stillImg: HTMLImageElement | null;
   videoEl: HTMLVideoElement | null;
@@ -395,9 +395,9 @@ function drawCompositeSceneFrame(params: {
     width,
     height,
     progress,
-    aspectRatio,
     scene,
     asset,
+    scene3dController,
     keyframeImg,
     stillImg,
     videoEl,
@@ -405,37 +405,37 @@ function drawCompositeSceneFrame(params: {
   } = params;
 
   const p = Math.max(0, Math.min(1, progress));
-  const has2d = Boolean(asset.characterScene);
+  const has3d = Boolean(asset.characterScene && scene3dController);
   const hasVideo = Boolean(
     videoEl && videoEl.readyState >= 2 && videoEl.videoWidth > 0 && videoEl.videoHeight > 0
   );
-  const stillSource = stillImg && stillImg.naturalWidth > 0 ? stillImg : !has2d ? keyframeImg : null;
+  const stillSource = stillImg && stillImg.naturalWidth > 0 ? stillImg : !has3d ? keyframeImg : null;
   const hasStill = Boolean(stillSource && stillSource.naturalWidth > 0);
 
   const segments: Array<{ kind: CompositeSegmentKind; start: number; end: number }> = [];
-  if (has2d && hasVideo && hasStill) {
+  if (has3d && hasVideo && hasStill) {
     segments.push(
-      { kind: '2d', start: 0, end: 0.42 },
+      { kind: '3d', start: 0, end: 0.42 },
       { kind: 'video', start: 0.42, end: 0.74 },
       { kind: 'still', start: 0.74, end: 1.0 }
     );
-  } else if (has2d && hasVideo) {
+  } else if (has3d && hasVideo) {
     segments.push(
-      { kind: '2d', start: 0, end: 0.54 },
+      { kind: '3d', start: 0, end: 0.54 },
       { kind: 'video', start: 0.54, end: 1.0 }
     );
-  } else if (has2d && hasStill) {
+  } else if (has3d && hasStill) {
     segments.push(
-      { kind: '2d', start: 0, end: 0.56 },
+      { kind: '3d', start: 0, end: 0.56 },
       { kind: 'still', start: 0.56, end: 1.0 }
     );
-  } else if (!has2d && hasVideo && hasStill) {
+  } else if (!has3d && hasVideo && hasStill) {
     segments.push(
       { kind: 'video', start: 0, end: 0.56 },
       { kind: 'still', start: 0.56, end: 1.0 }
     );
-  } else if (has2d) {
-    segments.push({ kind: '2d', start: 0, end: 1.0 });
+  } else if (has3d) {
+    segments.push({ kind: '3d', start: 0, end: 1.0 });
   } else if (hasVideo) {
     segments.push({ kind: 'video', start: 0, end: 1.0 });
   } else {
@@ -448,18 +448,8 @@ function drawCompositeSceneFrame(params: {
   ) => {
     const segSpan = Math.max(0.05, seg.end - seg.start);
     const localP = Math.max(0, Math.min(1, (p - seg.start) / segSpan));
-    if (seg.kind === '2d') {
-      draw2dAnimatedCharacterScene({
-        ctx: targetCtx,
-        width,
-        height,
-        progress: p,
-        aspectRatio,
-        scene,
-        asset,
-        caption,
-        disableEdgeFade: true,
-      });
+    if (seg.kind === '3d' && scene3dController) {
+      scene3dController.renderToCanvas(targetCtx, p, caption, true);
     } else if (seg.kind === 'video') {
       drawAnimatedSceneFrame({
         ctx: targetCtx,
@@ -562,10 +552,10 @@ export async function synthesizeSceneClipInBrowser(params: {
     loadStockVideo(asset.stockVideoUrl, 6000),
   ]);
 
-  const has2d = Boolean(asset.characterScene);
+  const has3d = Boolean(asset.characterScene);
   const hasVideo = Boolean(videoEl);
-  const hasStill = Boolean(stillImg || (!has2d && asset.stockSourceTitle));
-  const mediaLayersCount = [has2d, hasVideo, hasStill].filter(Boolean).length;
+  const hasStill = Boolean(stillImg || (!has3d && asset.stockSourceTitle));
+  const mediaLayersCount = [has3d, hasVideo, hasStill].filter(Boolean).length;
 
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -575,6 +565,17 @@ export async function synthesizeSceneClipInBrowser(params: {
   const blendCanvas = document.createElement('canvas');
   blendCanvas.width = width;
   blendCanvas.height = height;
+
+  let scene3dController: Scene3dController | null = null;
+  if (has3d) {
+    scene3dController = createScene3dController({
+      scene,
+      asset,
+      width,
+      height,
+      aspectRatio,
+    });
+  }
 
   const { mimeType, ext } = getSupportedRecorderMime();
   const stream = canvas.captureStream(30);
@@ -608,9 +609,9 @@ export async function synthesizeSceneClipInBrowser(params: {
           width,
           height,
           progress,
-          aspectRatio,
           scene,
           asset,
+          scene3dController,
           keyframeImg,
           stillImg,
           videoEl,
@@ -630,16 +631,16 @@ export async function synthesizeSceneClipInBrowser(params: {
 
     return {
       sceneNumber: scene.sceneNumber,
-      provider: has2d ? 'character-2d' : 'motion-synthesis',
+      provider: has3d ? 'character-3d' : 'motion-synthesis',
       sourceType:
         mediaLayersCount >= 2
           ? 'mixed-media'
           : hasVideo
             ? 'stock-video'
-            : has2d
-              ? '2d-character'
+            : has3d
+              ? '3d-character'
               : 'ai-animation',
-      sourceTool: has2d ? 'character-2d' : 'motion-synthesis',
+      sourceTool: has3d ? 'character-3d' : 'motion-synthesis',
       durationSec: Number(clampedDur.toFixed(2)),
       width,
       height,
@@ -649,6 +650,7 @@ export async function synthesizeSceneClipInBrowser(params: {
       status: 'completed',
     };
   } finally {
+    scene3dController?.dispose();
     cleanupStockVideo(videoEl);
   }
 }
@@ -750,7 +752,7 @@ export async function assembleFinalVideoInBrowser(params: {
   let cursorSec = 0;
   let stockSceneCount = 0;
   let stillSceneCount = 0;
-  let character2dCount = 0;
+  let character3dCount = 0;
 
   // 0. 1-second Cinematic Title Poster Intro (00:00 - 00:01)
   await new Promise<void>((resolve) => {
@@ -783,9 +785,10 @@ export async function assembleFinalVideoInBrowser(params: {
   cursorSec = posterDurationSec;
 
   for (const item of prepared) {
-    // Sequentially load stock/uploaded video per scene to avoid saturating mobile decoder memory
+    // Sequentially load stock/uploaded video and build 3D scene rig per scene to minimize memory usage
     const videoEl = await loadStockVideo(item.asset.stockVideoUrl, 6000);
-    if (item.asset.characterScene) character2dCount++;
+    let scene3dController: Scene3dController | null = null;
+    if (item.asset.characterScene) character3dCount++;
     if (videoEl) stockSceneCount++;
     if (item.stillImg || !item.asset.characterScene) stillSceneCount++;
 
@@ -799,17 +802,27 @@ export async function assembleFinalVideoInBrowser(params: {
     });
 
     let srcNode: AudioBufferSourceNode | null = null;
-    if (item.audioBuf) {
-      srcNode = audioCtx.createBufferSource();
-      srcNode.buffer = item.audioBuf;
-      srcNode.connect(dest);
-      srcNode.start();
-    }
-
-    const sceneStartMs = performance.now();
     const totalMs = item.dur * 1000;
 
     try {
+      if (item.asset.characterScene) {
+        scene3dController = createScene3dController({
+          scene: item.scene,
+          asset: item.asset,
+          width,
+          height,
+          aspectRatio,
+        });
+      }
+
+      if (item.audioBuf) {
+        srcNode = audioCtx.createBufferSource();
+        srcNode.buffer = item.audioBuf;
+        srcNode.connect(dest);
+        srcNode.start();
+      }
+
+      const sceneStartMs = performance.now();
       await new Promise<void>((resolve) => {
         const tick = () => {
           const elapsed = performance.now() - sceneStartMs;
@@ -820,9 +833,9 @@ export async function assembleFinalVideoInBrowser(params: {
             width,
             height,
             progress,
-            aspectRatio,
             scene: item.scene,
             asset: item.asset,
+            scene3dController,
             keyframeImg: item.keyframeImg,
             stillImg: item.stillImg,
             videoEl,
@@ -837,6 +850,7 @@ export async function assembleFinalVideoInBrowser(params: {
         tick();
       });
     } finally {
+      scene3dController?.dispose();
       cleanupStockVideo(videoEl);
       if (srcNode) {
         try {
@@ -868,7 +882,7 @@ export async function assembleFinalVideoInBrowser(params: {
     codec: ext === 'mp4' ? 'H.264 / AAC' : 'VP9 / Opus (Browser Composite)',
     ffmpegSteps: [
       'Prepended 1.0s cinematic title poster intro (00:00–00:01) with fade transition.',
-      `Composited ${character2dCount} 2D animation(s), ${stockSceneCount} video clip(s), and ${stillSceneCount} still image(s) (${width}x${height} @ 30fps).`,
+      `Composited ${character3dCount} 3D animation(s), ${stockSceneCount} video clip(s), and ${stillSceneCount} still image(s) (${width}x${height} @ 30fps).`,
       'Mixed Gemini TTS WAV narration tracks with Web Audio API synchronization.',
       burnSubtitles
         ? 'Composited time-aligned scene captions and encoded final video stream.'

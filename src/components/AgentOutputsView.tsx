@@ -13,11 +13,11 @@ interface AgentOutputsViewProps {
 
 const PROMPT_ENGINES = [
   'master',
-  'wick',
-  'pencil2d',
-  'opentoonz',
-  'animaker',
-  'canva',
+  'blender',
+  'blockbench',
+  'spline',
+  'mixamo',
+  'threejs',
   'haiper',
   'pixverse',
   'ltx',
@@ -29,11 +29,11 @@ type PromptEngine = (typeof PROMPT_ENGINES)[number];
 
 const ENGINE_LABELS: Record<PromptEngine, string> = {
   master: 'Master',
-  wick: 'Wick Editor',
-  pencil2d: 'Pencil2D',
-  opentoonz: 'OpenToonz',
-  animaker: 'Animaker',
-  canva: 'Canva Video',
+  blender: 'Blender 3D',
+  blockbench: 'Blockbench 3D',
+  spline: 'Spline 3D',
+  mixamo: 'Mixamo Mocap',
+  threejs: 'Three.js',
   haiper: 'Haiper AI',
   pixverse: 'PixVerse',
   ltx: 'LTX Studio',
@@ -45,7 +45,7 @@ const ENGINE_LABELS: Record<PromptEngine, string> = {
 export function AgentOutputsView({ run, initialTab = 'research', onUpdateScene }: AgentOutputsViewProps) {
   const [subTab, setSubTab] = useState<'research' | 'script' | 'asset'>(initialTab);
   const [factFilter, setFactFilter] = useState('');
-  const [promptEngine, setPromptEngine] = useState<PromptEngine>('wick');
+  const [promptEngine, setPromptEngine] = useState<PromptEngine>('blender');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const [editingScene, setEditingScene] = useState<number | null>(null);
@@ -558,7 +558,7 @@ export function AgentOutputsView({ run, initialTab = 'research', onUpdateScene }
                           {asset.characterScene && (
                             <div className="text-[11px] text-slate-300 mt-1.5 space-y-1">
                               <div className="text-slate-400">
-                                2D Style: <span className="text-slate-200">{asset.characterScene.drawingStyle}</span> · Setting:{' '}
+                                3D Style: <span className="text-slate-200">{asset.characterScene.drawingStyle}</span> · Setting:{' '}
                                 <span className="text-slate-200">{asset.characterScene.setting}</span>
                               </div>
                               <div className="flex flex-wrap gap-1.5">

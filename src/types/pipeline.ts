@@ -29,13 +29,13 @@ export const VIDEO_LANGUAGES: Record<
 export type VoicePersona = 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr';
 
 export type VideoProvider =
-  | 'character-2d'
+  | 'character-3d'
   | 'motion-synthesis'
-  | 'wick'
-  | 'animaker'
-  | 'pencil2d'
-  | 'opentoonz'
-  | 'canva'
+  | 'blender'
+  | 'blockbench'
+  | 'spline'
+  | 'mixamo'
+  | 'threejs'
   | 'haiper'
   | 'pixverse'
   | 'ltx'
@@ -134,7 +134,7 @@ export type ArtStyle =
   | 'editorial-duo'
   | 'noir-etching';
 
-export type DrawingStyle = 'storybook-ink' | 'watercolor-2d' | 'cel-cartoon' | 'chalk-sketch';
+export type DrawingStyle = 'stylized-pbr' | 'clay-3d' | 'cel-3d' | 'cinematic-cgi';
 
 export type CharacterSetting =
   | 'harbor'
@@ -308,11 +308,11 @@ export interface ScenePromptAsset {
     pika: string;
     hailuo: string;
     kling: string;
-    wick?: string;
-    animaker?: string;
-    pencil2d?: string;
-    opentoonz?: string;
-    canva?: string;
+    blender?: string;
+    blockbench?: string;
+    spline?: string;
+    mixamo?: string;
+    threejs?: string;
   };
   layoutVariant: LayoutVariant;
   artStyle?: ArtStyle;
@@ -346,7 +346,7 @@ export interface VoiceoverClip {
 export interface VideoClipAsset {
   sceneNumber: number;
   provider: VideoProvider;
-  sourceType: 'ffmpeg-motion' | 'stock-video' | 'ai-animation' | '2d-character' | 'mixed-media' | 'uploaded-clip';
+  sourceType: 'ffmpeg-motion' | 'stock-video' | 'ai-animation' | '3d-character' | 'mixed-media' | 'uploaded-clip';
   sourceTool?: VideoProvider;
   durationSec: number;
   width: number;

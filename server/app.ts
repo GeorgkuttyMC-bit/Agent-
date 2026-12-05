@@ -148,13 +148,13 @@ export function createApiApp(): Express {
           : 'Clear, authoritative documentary narrator';
 
       const allowedProviders: VideoProvider[] = [
-        'character-2d',
+        'character-3d',
         'motion-synthesis',
-        'wick',
-        'animaker',
-        'pencil2d',
-        'opentoonz',
-        'canva',
+        'blender',
+        'blockbench',
+        'spline',
+        'mixamo',
+        'threejs',
         'haiper',
         'pixverse',
         'ltx',
@@ -162,9 +162,10 @@ export function createApiApp(): Express {
         'hailuo',
         'kling',
       ];
-      const videoProvider: VideoProvider = allowedProviders.includes(req.body.videoProvider)
-        ? req.body.videoProvider
-        : 'character-2d';
+      const requestedProvider = req.body.videoProvider === 'character-2d' ? 'character-3d' : req.body.videoProvider;
+      const videoProvider: VideoProvider = allowedProviders.includes(requestedProvider)
+        ? requestedProvider
+        : 'character-3d';
 
       const burnSubtitles = req.body.burnSubtitles !== 'false' && req.body.burnSubtitles !== false;
       const language = sanitizeVideoLanguage(req.body.language);
@@ -238,12 +239,12 @@ export function createApiApp(): Express {
       }
 
       const allowedTools: VideoProvider[] = [
-        'character-2d',
-        'wick',
-        'animaker',
-        'pencil2d',
-        'opentoonz',
-        'canva',
+        'character-3d',
+        'blender',
+        'blockbench',
+        'spline',
+        'mixamo',
+        'threejs',
         'haiper',
         'pixverse',
         'ltx',
@@ -252,9 +253,10 @@ export function createApiApp(): Express {
         'kling',
         'motion-synthesis',
       ];
-      const sourceTool: VideoProvider = allowedTools.includes(req.body?.sourceTool)
-        ? req.body.sourceTool
-        : 'wick';
+      const requestedTool = req.body?.sourceTool === 'character-2d' ? 'character-3d' : req.body?.sourceTool;
+      const sourceTool: VideoProvider = allowedTools.includes(requestedTool)
+        ? requestedTool
+        : 'blender';
 
       const run = await replaceSceneClipAndReassemble({
         runId,

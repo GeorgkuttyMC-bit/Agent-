@@ -30,11 +30,11 @@ export function getServerlessCapabilities(): ServerCapabilities {
     ffmpegAvailable: false,
     serverlessMode: true,
     providers: {
-      'character-2d': {
+      'character-3d': {
         available: true,
-        label: '2D Drawn Character Animation',
+        label: '3D Character & Scene Animation',
         freeTier: 'Free · Built-in',
-        note: 'Automatic hand-drawn 2D character animation + 1s cinematic poster intro',
+        note: 'Automatic Three.js PBR 3D character animation + 1s cinematic poster intro',
       },
       'motion-synthesis': {
         available: true,
@@ -42,82 +42,82 @@ export function getServerlessCapabilities(): ServerCapabilities {
         freeTier: 'Free · Built-in',
         note: 'Automatic free Wikimedia/NASA stock video + 30fps AI Canvas animation',
       },
-      wick: {
+      blender: {
         available: true,
-        label: 'Wick Editor',
-        freeTier: '100% Free · Browser',
-        webUrl: 'https://www.wickeditor.com/editor/',
-        note: 'Open-source browser 2D animation studio · SVG export + instant 2D Canvas fallback',
+        label: 'Blender 3D',
+        freeTier: '100% Free · App',
+        webUrl: 'https://www.blender.org',
+        note: 'Open-source 3D character rigging & EEVEE/Cycles studio · Prompts + Three.js 3D Canvas fallback',
       },
-      animaker: {
+      blockbench: {
         available: true,
-        label: 'Animaker',
+        label: 'Blockbench 3D',
+        freeTier: '100% Free · Browser/App',
+        webUrl: 'https://www.blockbench.net',
+        note: 'Free low-poly 3D character modeling & keyframe animator · Prompts + Three.js 3D Canvas',
+      },
+      spline: {
+        available: true,
+        label: 'Spline 3D',
         freeTier: 'Free Tier · Web',
-        webUrl: 'https://www.animaker.com',
-        note: 'Free online 2D character animation studio · Prompts + 2D Canvas fallback',
+        webUrl: 'https://spline.design',
+        note: 'Free browser 3D scene & character animation studio · Prompts + Three.js 3D Canvas',
       },
-      pencil2d: {
+      mixamo: {
         available: true,
-        label: 'Pencil2D',
-        freeTier: '100% Free · App',
-        webUrl: 'https://www.pencil2d.org',
-        note: 'Free open-source desktop 2D hand-drawn app · Prompts + 2D Canvas fallback',
+        label: 'Adobe Mixamo',
+        freeTier: '100% Free · Web',
+        webUrl: 'https://www.mixamo.com',
+        note: 'Free 3D character auto-rigging & motion-capture animations · Prompts + Three.js 3D Canvas',
       },
-      opentoonz: {
+      threejs: {
         available: true,
-        label: 'OpenToonz',
-        freeTier: '100% Free · App',
-        webUrl: 'https://opentoonz.github.io/e/',
-        note: 'Free open-source 2D cel animation studio · Prompts + 2D Canvas fallback',
-      },
-      canva: {
-        available: true,
-        label: 'Canva Video',
-        freeTier: 'Free Tier · Web/App',
-        webUrl: 'https://www.canva.com',
-        note: 'Free online 2D character & illustrated video studio · Prompts + 2D Canvas fallback',
+        label: 'Three.js Editor',
+        freeTier: '100% Free · Browser',
+        webUrl: 'https://threejs.org/editor/',
+        note: 'Open-source WebGL 3D scene editor · Prompts + Three.js 3D Canvas',
       },
       haiper: {
         available: true,
         label: 'Haiper AI',
         freeTier: 'Free',
         webUrl: 'https://haiper.ai',
-        note: 'Free web tool · Prompt Pack + instant 2D Canvas fallback or clip import',
+        note: 'Free web tool · Prompt Pack + instant Three.js 3D Canvas fallback or clip import',
       },
       pixverse: {
         available: true,
         label: 'PixVerse',
         freeTier: 'Free',
         webUrl: 'https://app.pixverse.ai',
-        note: 'Free web tool · Prompt Pack + instant 2D Canvas fallback or clip import',
+        note: 'Free web tool · Prompt Pack + instant Three.js 3D Canvas fallback or clip import',
       },
       ltx: {
         available: true,
         label: 'LTX Studio',
         freeTier: 'Free',
         webUrl: 'https://ltx.studio',
-        note: 'Free web tool · Prompt Pack + instant 2D Canvas fallback or clip import',
+        note: 'Free web tool · Prompt Pack + instant Three.js 3D Canvas fallback or clip import',
       },
       pika: {
         available: true,
         label: 'Pika',
         freeTier: 'Free · Limited',
         webUrl: 'https://pika.art',
-        note: 'Free web tier · Prompt Pack + instant 2D Canvas fallback or clip import',
+        note: 'Free web tier · Prompt Pack + instant Three.js 3D Canvas fallback or clip import',
       },
       hailuo: {
         available: true,
         label: 'Hailuo AI',
         freeTier: 'Free · Limited',
         webUrl: 'https://hailuoai.video',
-        note: 'Free web tier · Prompt Pack + instant 2D Canvas fallback or clip import',
+        note: 'Free web tier · Prompt Pack + instant Three.js 3D Canvas fallback or clip import',
       },
       kling: {
         available: true,
         label: 'Kling AI',
         freeTier: 'Free · Limited credits',
         webUrl: 'https://klingai.com',
-        note: 'Free credit tier · Prompt Pack + instant 2D Canvas fallback or clip import',
+        note: 'Free credit tier · Prompt Pack + instant Three.js 3D Canvas fallback or clip import',
       },
     },
   };
@@ -242,11 +242,17 @@ export function mountStatelessAgentRoutes(app: Express): void {
         res.status(400).json({ error: 'masterPlan and storyboard are required' });
         return;
       }
+      const normalizedProvider =
+        typeof videoProvider === 'string'
+          ? videoProvider === 'character-2d'
+            ? 'character-3d'
+            : videoProvider
+          : 'character-3d';
       const result = await statelessAssets({
         masterPlan,
         storyboard,
         aspectRatio: aspectRatio === '9:16' ? '9:16' : '16:9',
-        videoProvider: typeof videoProvider === 'string' ? videoProvider : 'character-2d',
+        videoProvider: normalizedProvider,
       });
       res.json(result);
     } catch (err) {

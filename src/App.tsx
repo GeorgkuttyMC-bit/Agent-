@@ -124,7 +124,7 @@ function buildInitialStages(): Record<AgentStageId, AgentStageState> {
     video: {
       id: 'video',
       label: 'Video Agent',
-      subtitle: '2D Animation · Wick · Pencil2D · AI Video',
+      subtitle: '3D Animation · Blender · Three.js · AI Video',
       status: 'idle',
     },
     editing: { id: 'editing', label: 'Editing Agent', subtitle: 'FFmpeg / Composer', status: 'idle' },
@@ -478,7 +478,7 @@ export default function App() {
         const asset = assets.find((a) => a.sceneNumber === scene.sceneNumber) || assets[0];
         const vo = voiceovers.find((v) => v.sceneNumber === scene.sceneNumber);
         const mediaParts = [
-          asset.characterScene ? '2D' : null,
+          asset.characterScene ? '3D' : null,
           asset.stockVideoUrl ? 'video' : null,
           asset.stockImageUrl ? 'still' : null,
         ].filter(Boolean);
@@ -498,12 +498,12 @@ export default function App() {
       }
       const mixedCount = videoClips.filter((c) => c.sourceType === 'mixed-media').length;
       const stockCount = videoClips.filter((c) => c.sourceType === 'stock-video').length;
-      const char2dCount = videoClips.filter((c) => c.sourceType === '2d-character').length;
-      const animCount = Math.max(0, videoClips.length - mixedCount - stockCount - char2dCount);
+      const char3dCount = videoClips.filter((c) => c.sourceType === '3d-character').length;
+      const animCount = Math.max(0, videoClips.length - mixedCount - stockCount - char3dCount);
       markStage(
         'video',
         'completed',
-        `Rendered ${videoClips.length} animated clips (${mixedCount} 2D+video+still mix, ${char2dCount} 2D character, ${stockCount} stock video, ${animCount} AI layered).`
+        `Rendered ${videoClips.length} animated clips (${mixedCount} 3D+video+still mix, ${char3dCount} 3D character, ${stockCount} stock video, ${animCount} AI layered).`
       );
 
       // 6. Editing Agent & Final Video Assembly

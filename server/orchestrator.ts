@@ -154,7 +154,7 @@ function createInitialStages(): Record<AgentStageId, AgentStageState> {
     video: {
       id: 'video',
       label: 'Video Agent',
-      subtitle: '2D Animation · Wick · Pencil2D · AI Video',
+      subtitle: '3D Animation · Blender · Three.js · AI Video',
       status: 'idle',
     },
     editing: { id: 'editing', label: 'Editing Agent', subtitle: 'FFmpeg', status: 'idle' },
@@ -601,7 +601,7 @@ Rules for each scene:
       characterScene?: Partial<CharacterScenePlan>;
     }
 
-    const is2dCharacterMode = input.videoProvider !== 'motion-synthesis';
+    const is3dCharacterMode = input.videoProvider !== 'motion-synthesis';
 
     const runAssetPromptAgent = async (
       scenes: StoryboardScene[]
@@ -611,12 +611,12 @@ Rules for each scene:
           run,
           'asset',
           'running',
-          'Matching 2D characters, costumes, story objects, and FX to each scene script...'
+          'Matching 3D characters, costumes, story objects, and PBR FX to each scene script...'
         );
         const assetResp = await generateLiteContentWithFreeFallback({
-          contents: `You are a 2D Animation Director & Character Designer.
-Design ${scenes.length} hand-drawn 2D animated scenes that match the EXACT story, setting, characters, clothing, props, weather, and action of each scene below.
-Do NOT repeat generic defaults — every scene must visually depict what happens in its Narration and Visual Description!
+          contents: `You are a 3D Animation Director & Character Rigger.
+Design ${scenes.length} stylized 3D animated scenes that match the EXACT story, setting, characters, clothing, props, weather, and action of each scene below.
+Do NOT repeat generic defaults — every scene must visually depict what happens in its Narration and Visual Description in 3D space!
 
 Project: ${masterPlan.projectTitle}
 Thesis: ${masterPlan.thesis}
@@ -643,7 +643,7 @@ For each scene (1..${scenes.length}), return JSON matching the schema:
 - animatedMotifs: 2 to 4 simple animated accent elements in 1280x720 coordinates matching the scene (shape: "circle"|"ellipse", cx: 0..1280, cy: 0..720, r, rx, ry, fill hex, opacity 0.15..0.65, motion: "float"|"sway"|"orbit"|"rise"|"glide-x"|"pulse", amplitude: 12..60)
 - colorPalette: exactly 3 hex colors [deepBackgroundHex, secondarySurfaceHex, vibrantAccentHex] fitting that scene's mood
 - characterScene:
-  - drawingStyle: "storybook-ink" | "watercolor-2d" | "cel-cartoon" | "chalk-sketch"
+  - drawingStyle: "stylized-pbr" | "clay-3d" | "cel-3d" | "cinematic-cgi"
   - setting: exact scene place ("harbor" | "forest" | "palace" | "workshop" | "cosmos" | "classroom" | "city" | "temple" | "church" | "village" | "mountain" | "laboratory")
   - timeOfDay: "dawn" | "day" | "golden-hour" | "night"
   - storyObjects: 2 to 3 key background/foreground props matching the exact scene content from ["oil-lamp","church-altar","temple-gopuram","magic-aura","spirit-wisp","coconut-palm","houseboat","campfire","mountain-peak","rocket","planet-ringed","dna-helix","microscope","gear-machine","bookshelf","royal-throne","bridge-arch","banyan-tree","lightning-storm","spice-vessel"] with xNorm (0.12..0.88), yNorm (0.25..0.78), scale (0.75..1.35)
@@ -784,7 +784,7 @@ For each scene (1..${scenes.length}), return JSON matching the schema:
       pause(800).then(() => runAssetPromptAgent(scenes)),
     ]);
 
-    // Render high-res artistic / 2D character PNG plates + resolve stock video clips only in stock mode
+    // Render high-res artistic / 3D character PNG plates + resolve stock video clips & still images
     const validMotions = new Set(['zoom-in', 'zoom-out', 'pan-left', 'pan-right', 'drift']);
     const validVariants = new Set([
       'editorial-split',
@@ -843,7 +843,7 @@ For each scene (1..${scenes.length}), return JSON matching the schema:
           palette[2],
           i
         );
-        const characterScene = is2dCharacterMode
+        const characterScene = is3dCharacterMode
           ? sanitizeCharacterScene(spec?.characterScene, palette[2], i)
           : undefined;
 
@@ -892,9 +892,9 @@ For each scene (1..${scenes.length}), return JSON matching the schema:
           colorPalette: palette,
           layoutVariant,
           artStyle,
-          stockImageDataUrl: is2dCharacterMode ? undefined : stockMatch?.dataUrl,
-          stockCredit: is2dCharacterMode
-            ? '2D Drawn Character Scene'
+          stockImageDataUrl: is3dCharacterMode ? undefined : stockMatch?.dataUrl,
+          stockCredit: is3dCharacterMode
+            ? '3D Animated Character Scene'
             : stockVideo
               ? stockVideo.credit
               : stockMatch?.credit || 'AI Animated Scene',
@@ -905,7 +905,7 @@ For each scene (1..${scenes.length}), return JSON matching the schema:
 
         let stillImageFile: string | undefined;
         let stockImageUrl: string | undefined;
-        if (is2dCharacterMode && stockMatch?.dataUrl) {
+        if (is3dCharacterMode && stockMatch?.dataUrl) {
           stillImageFile = `still_${String(scene.sceneNumber).padStart(2, '0')}.png`;
           await renderSceneKeyframePng({
             scene,
@@ -925,37 +925,37 @@ For each scene (1..${scenes.length}), return JSON matching the schema:
         const castNames =
           characterScene?.characters.map((c) => `${c.name} (${c.action})`).join(', ') || 'narrator character';
         const corePrompt = spec?.masterPrompt || scene.visualDescription;
-        const styleLabel = characterScene?.drawingStyle || 'storybook-ink';
+        const styleLabel = characterScene?.drawingStyle || 'stylized-pbr';
         const settingLabel = characterScene?.setting || 'storybook';
 
         return {
           sceneNumber: scene.sceneNumber,
           masterPrompt: corePrompt,
-          negativePrompt: spec?.negativePrompt || 'photorealistic, 3d cgi, blurry, distorted anatomy, watermark',
+          negativePrompt: spec?.negativePrompt || 'flat 2d, sketch, blurry, distorted anatomy, watermark',
           cameraMotion,
-          lightingMood: spec?.lightingMood || 'Warm storybook illustration lighting',
+          lightingMood: spec?.lightingMood || 'Warm volumetric 3D studio lighting',
           colorPalette: palette,
           providerPrompts: {
-            wick: `Wick Editor 2D vector animation: download & import the keyframe plate, separate ${castNames} onto character layers, tween arms/legs & blinking eyes over ${scene.targetDurationSec}s (${styleLabel}, ${settingLabel}).`,
-            animaker: `Animaker 2D character scene: ${corePrompt}. Cast: ${castNames} in ${settingLabel} backdrop. Apply talking/gesturing character action and ${cameraMotion} camera.`,
-            pencil2d: `Pencil2D hand-drawn cel animation (12fps): draw ${castNames} in ${styleLabel} ink linework over painted ${settingLabel} background. Motion cue: ${corePrompt}.`,
-            opentoonz: `OpenToonz 2D cel pipeline: keyframe ink & paint levels for ${castNames} (${styleLabel}), apply Plastic Tool bone rig for smooth ${scene.cameraDirection}.`,
-            canva: `Canva 2D illustrated video: layer 2D drawn character stickers (${castNames}) over ${settingLabel} backdrop for "${scene.title}".`,
-            haiper: `2D hand-drawn animation style, ${corePrompt}, expressive animated characters (${castNames}), ${spec?.lightingMood || 'warm lighting'}`,
-            pixverse: `2D storybook cartoon animation, ${corePrompt}, clean ink outlines, fluid character motion`,
-            ltx: `2D cel-shaded animated scene, ${corePrompt}, smooth camera movement`,
-            pika: `2D drawn character animation, ${corePrompt} -camera ${cameraMotion}`,
-            hailuo: `2D illustrated animation film, ${corePrompt}, expressive character movement`,
-            kling: `2D hand-drawn animated short film, ${corePrompt}, ${scene.cameraDirection}`,
+            blender: `Blender 3D animation (${scene.targetDurationSec}s): rig & animate ${castNames} inside a ${settingLabel} 3D environment (${styleLabel}, EEVEE/Cycles PBR lighting, ${cameraMotion} camera). Scene cue: ${corePrompt}`,
+            blockbench: `Blockbench 3D low-poly scene: model stylized ${castNames} with 3D props in ${settingLabel}, keyframe bone rigs for ${scene.cameraDirection} (${styleLabel}).`,
+            spline: `Spline 3D interactive scene: compose 3D characters (${castNames}) and glowing volumetric landmarks in ${settingLabel} backdrop with smooth ${cameraMotion} camera orbit.`,
+            mixamo: `Adobe Mixamo 3D auto-rig: apply stylized humanoid animations matching ${castNames} onto your 3D character mesh and import FBX into Blender/Three.js (${settingLabel}).`,
+            threejs: `Three.js WebGL 3D Editor: stage articulated 3D character meshes (${castNames}) with ACES Filmic lighting and procedural materials in ${settingLabel} for "${scene.title}".`,
+            haiper: `Stylized 3D CGI animation, Pixar-grade PBR materials, ${corePrompt}, expressive 3D animated characters (${castNames}), ${spec?.lightingMood || 'volumetric lighting'}`,
+            pixverse: `3D CGI animated film shot, ${corePrompt}, soft subsurface scattering, dynamic 3D character motion`,
+            ltx: `3D animated diorama scene, ${corePrompt}, smooth 3D camera dolly (${cameraMotion})`,
+            pika: `Stylized 3D clay/CGI character animation, ${corePrompt} -camera ${cameraMotion}`,
+            hailuo: `Cinematic 3D animated short film, ${corePrompt}, expressive 3D character performance`,
+            kling: `3D animated documentary film shot, ${corePrompt}, ${scene.cameraDirection}`,
           },
           layoutVariant,
           artStyle,
           characterScene,
           stockQuery: stockMatch?.queryUsed || spec?.stockQueries?.[0],
-          stockCredit: is2dCharacterMode
+          stockCredit: is3dCharacterMode
             ? stockMatch?.credit
-              ? `2D Characters + ${stockMatch.credit}`
-              : '2D Drawn Character Scene'
+              ? `3D Characters + ${stockMatch.credit}`
+              : '3D Animated Character Scene'
             : stockMatch?.credit || 'AI Animated Illustration',
           stockSourceTitle: stockMatch?.title,
           stockSourceUrl: stockMatch?.sourceUrl,
@@ -975,12 +975,12 @@ For each scene (1..${scenes.length}), return JSON matching the schema:
     run.assets = assets;
     const stockVideoCount = assets.filter((a) => Boolean(a.stockVideoUrl)).length;
     const stillCount = assets.filter((a) => Boolean(a.stockImageUrl || !a.characterScene)).length;
-    const char2dCount = assets.filter((a) => Boolean(a.characterScene)).length;
+    const char3dCount = assets.filter((a) => Boolean(a.characterScene)).length;
     await setStageStatus(
       run,
       'asset',
       'completed',
-      `Prepared ${assets.length} scenes (${char2dCount} 2D character · ${stockVideoCount} video · ${stillCount} still images) + Prompt Pack.`
+      `Prepared ${assets.length} scenes (${char3dCount} 3D character · ${stockVideoCount} video · ${stillCount} still images) + Prompt Pack.`
     );
 
     // ------------------------------------------------------------------
@@ -1133,12 +1133,12 @@ export async function runDownstreamProductionStages(run: PipelineRun): Promise<v
 
     const mixedClipCount = videoClips.filter((c) => c.sourceType === 'mixed-media').length;
     const stockClipCount = videoClips.filter((c) => c.sourceType === 'stock-video').length;
-    const char2dClipCount = videoClips.filter((c) => c.sourceType === '2d-character').length;
+    const char3dClipCount = videoClips.filter((c) => c.sourceType === '3d-character').length;
     await setStageStatus(
       run,
       'video',
       'completed',
-      `Rendered ${videoClips.length} scene MP4 clips (${mixedClipCount} 2D+video+still mix, ${char2dClipCount} 2D drawn character, ${stockClipCount} free stock video · ${videoClips[0]?.width}x${videoClips[0]?.height}).`
+      `Rendered ${videoClips.length} scene MP4 clips (${mixedClipCount} 3D+video+still mix, ${char3dClipCount} 3D animated character, ${stockClipCount} free stock video · ${videoClips[0]?.width}x${videoClips[0]?.height}).`
     );
 
     // ------------------------------------------------------------------
@@ -1159,7 +1159,7 @@ export async function runDownstreamProductionStages(run: PipelineRun): Promise<v
     await renderCinematicPosterPng({
       projectTitle: run.masterPlan?.projectTitle || input.topic || 'SceneFlow Production',
       thesis: run.masterPlan?.thesis || '',
-      visualTone: run.masterPlan?.visualTone || 'Storybook 2D Animation',
+      visualTone: run.masterPlan?.visualTone || 'Stylized 3D Animation',
       sceneCount: storyboard.length,
       languageLabel: langInfo.label,
       aspectRatio: input.aspectRatio,
@@ -1355,7 +1355,7 @@ export async function replaceSceneClipAndReassemble(params: {
     await renderCinematicPosterPng({
       projectTitle: run.masterPlan?.projectTitle || run.input.topic || 'SceneFlow Production',
       thesis: run.masterPlan?.thesis || '',
-      visualTone: run.masterPlan?.visualTone || 'Storybook 2D Animation',
+      visualTone: run.masterPlan?.visualTone || 'Stylized 3D Animation',
       sceneCount: run.storyboard.length,
       languageLabel: langInfo.label,
       aspectRatio: run.input.aspectRatio,

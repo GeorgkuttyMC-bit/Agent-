@@ -15,7 +15,7 @@ import {
   renderStockVideoClip,
   stitchSceneSubclipsWithXfade,
 } from './ffmpegEngine.ts';
-import { renderCharacter2dCelFrames } from './svgRenderer.ts';
+import { renderCharacter3dCelFrames } from './svgRenderer.ts';
 
 const ALLOWED_VIDEO_HOSTS = new Set(['upload.wikimedia.org', 'images-assets.nasa.gov']);
 
@@ -56,59 +56,59 @@ export async function getServerCapabilities(): Promise<ServerCapabilities> {
   const ffmpegAvailable = isVercel ? false : await checkFfmpegAvailable();
   const serverlessMode = isVercel || !ffmpegAvailable;
   const videoPipelineAvailable = ffmpegAvailable || serverlessMode;
-  const fallbackEngineLabel = ffmpegAvailable ? 'FFmpeg 2D' : 'Browser 2D Canvas';
+  const fallbackEngineLabel = ffmpegAvailable ? 'FFmpeg 3D' : 'Three.js 3D Canvas';
 
   return {
     geminiConfigured: Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim()),
     ffmpegAvailable,
     serverlessMode,
     providers: {
-      'character-2d': {
+      'character-3d': {
         available: videoPipelineAvailable,
-        label: '2D Drawn Character Animation',
+        label: '3D Character & Scene Animation',
         freeTier: 'Free · Built-in',
-        note: `Automatic hand-drawn 2D character animation + video + still images (${fallbackEngineLabel})`,
+        note: `Automatic procedural 3D PBR character animation + video + still images (${fallbackEngineLabel})`,
       },
       'motion-synthesis': {
         available: videoPipelineAvailable,
         label: ffmpegAvailable ? 'Free Stock Video + Stills + FFmpeg' : 'Free Stock Video + Stills + AI Canvas',
         freeTier: 'Free · Built-in',
-        note: 'Automatic free Wikimedia/NASA stock video + still photos + animation',
+        note: 'Automatic free Wikimedia/NASA stock video + still photos + 3D motion',
       },
-      wick: {
+      blender: {
         available: videoPipelineAvailable,
-        label: 'Wick Editor',
-        freeTier: '100% Free · Browser',
-        webUrl: 'https://www.wickeditor.com/editor/',
-        note: `Open-source web 2D animation studio · SVG export + ${fallbackEngineLabel} fallback`,
+        label: 'Blender 3D',
+        freeTier: '100% Free · App',
+        webUrl: 'https://www.blender.org',
+        note: `Open-source 3D character animation & Cycles/EEVEE studio · Prompts + ${fallbackEngineLabel} fallback`,
       },
-      animaker: {
+      blockbench: {
         available: videoPipelineAvailable,
-        label: 'Animaker',
+        label: 'Blockbench 3D',
+        freeTier: '100% Free · Browser/App',
+        webUrl: 'https://www.blockbench.net',
+        note: `Free low-poly 3D modeler & animator in browser · Prompts + ${fallbackEngineLabel} fallback`,
+      },
+      spline: {
+        available: videoPipelineAvailable,
+        label: 'Spline 3D',
         freeTier: 'Free Tier · Web',
-        webUrl: 'https://www.animaker.com',
-        note: `Free online 2D character video maker · Prompts + ${fallbackEngineLabel} fallback`,
+        webUrl: 'https://spline.design',
+        note: `Browser 3D scene design & interactive animation · Prompts + ${fallbackEngineLabel} fallback`,
       },
-      pencil2d: {
+      mixamo: {
         available: videoPipelineAvailable,
-        label: 'Pencil2D',
-        freeTier: '100% Free · App',
-        webUrl: 'https://www.pencil2d.org',
-        note: `Free open-source desktop 2D hand-drawn animation app · Prompts + ${fallbackEngineLabel}`,
+        label: 'Adobe Mixamo',
+        freeTier: '100% Free · Web',
+        webUrl: 'https://www.mixamo.com',
+        note: `Free 3D character auto-rigging & motion-capture animations · Prompts + ${fallbackEngineLabel}`,
       },
-      opentoonz: {
+      threejs: {
         available: videoPipelineAvailable,
-        label: 'OpenToonz',
-        freeTier: '100% Free · App',
-        webUrl: 'https://opentoonz.github.io/e/',
-        note: `Free 2D cel animation studio software · Prompts + ${fallbackEngineLabel}`,
-      },
-      canva: {
-        available: videoPipelineAvailable,
-        label: 'Canva Video',
-        freeTier: 'Free Tier · Web/App',
-        webUrl: 'https://www.canva.com',
-        note: `Free 2D illustrated video maker · Prompts + ${fallbackEngineLabel}`,
+        label: 'Three.js Editor',
+        freeTier: '100% Free · Browser',
+        webUrl: 'https://threejs.org/editor/',
+        note: `Open-source WebGL 3D scene editor · Prompts + ${fallbackEngineLabel}`,
       },
       haiper: {
         available: videoPipelineAvailable,
@@ -172,7 +172,7 @@ export interface GeneratedSceneVideoResult {
   width: number;
   height: number;
   fps: number;
-  sourceType: 'ffmpeg-motion' | 'stock-video' | 'ai-animation' | '2d-character' | 'mixed-media' | 'uploaded-clip';
+  sourceType: 'ffmpeg-motion' | 'stock-video' | 'ai-animation' | '3d-character' | 'mixed-media' | 'uploaded-clip';
 }
 
 export async function generateSceneVideoClip(
@@ -186,7 +186,7 @@ export async function generateSceneVideoClip(
   const outputPath = path.join(runDir, videoFile);
   const imagePath = path.join(runDir, asset.keyframeFile);
 
-  const has2d = Boolean(asset.characterScene && scene);
+  const has3d = Boolean(asset.characterScene && scene);
   let resolvedStillPath: string | null = null;
   if (asset.stillImageFile) {
     const candidate = path.join(runDir, asset.stillImageFile);
@@ -196,7 +196,7 @@ export async function generateSceneVideoClip(
     } catch {
       resolvedStillPath = null;
     }
-  } else if (!has2d) {
+  } else if (!has3d) {
     try {
       await fs.access(imagePath);
       resolvedStillPath = imagePath;
@@ -208,12 +208,12 @@ export async function generateSceneVideoClip(
 
   const tmpStockPath = path.join(runDir, `stock_${nn}.bin`);
   const frameDir = path.join(runDir, `frames_${nn}`);
-  const part2dPath = path.join(runDir, `part_${nn}_2d.mp4`);
+  const part3dPath = path.join(runDir, `part_${nn}_3d.mp4`);
   const partVidPath = path.join(runDir, `part_${nn}_vid.mp4`);
   const partStillPath = path.join(runDir, `part_${nn}_still.mp4`);
 
   const xfade = 0.35;
-  const renderedParts: Array<{ kind: '2d' | 'video' | 'still'; path: string; durationSec: number }> = [];
+  const renderedParts: Array<{ kind: '3d' | 'video' | 'still'; path: string; durationSec: number }> = [];
 
   try {
     let downloadedVideo = false;
@@ -221,7 +221,7 @@ export async function generateSceneVideoClip(
       downloadedVideo = await downloadStockVideoFile(asset.stockVideoUrl, tmpStockPath);
     }
 
-    const plannedWithVideo = (has2d ? 1 : 0) + (downloadedVideo ? 1 : 0) + (hasStill ? 1 : 0);
+    const plannedWithVideo = (has3d ? 1 : 0) + (downloadedVideo ? 1 : 0) + (hasStill ? 1 : 0);
     let vidPart: { kind: 'video'; path: string; durationSec: number } | null = null;
 
     if (downloadedVideo) {
@@ -246,17 +246,17 @@ export async function generateSceneVideoClip(
       }
     }
 
-    const activeCount = (has2d ? 1 : 0) + (vidPart ? 1 : 0) + (hasStill ? 1 : 0);
-    let char2dPart: { kind: '2d'; path: string; durationSec: number } | null = null;
-    if (has2d && scene) {
-      const target2dDur =
+    const activeCount = (has3d ? 1 : 0) + (vidPart ? 1 : 0) + (hasStill ? 1 : 0);
+    let char3dPart: { kind: '3d'; path: string; durationSec: number } | null = null;
+    if (has3d && scene) {
+      const target3dDur =
         activeCount >= 3
           ? Math.max(1.2, (durationSec + xfade * 2) * 0.42)
           : activeCount === 2
             ? Math.max(1.2, (durationSec + xfade) * 0.54)
             : durationSec;
       try {
-        await renderCharacter2dCelFrames({
+        await renderCharacter3dCelFrames({
           frameDir,
           frameCount: 16,
           keyframeParams: {
@@ -272,27 +272,27 @@ export async function generateSceneVideoClip(
         });
         await renderCharacterCelClip({
           frameDir,
-          outputPath: part2dPath,
-          durationSec: target2dDur,
+          outputPath: part3dPath,
+          durationSec: target3dDur,
           width,
           height,
           cameraMotion: asset.cameraMotion,
           skipFade: activeCount > 1,
         });
-        char2dPart = { kind: '2d', path: part2dPath, durationSec: target2dDur };
+        char3dPart = { kind: '3d', path: part3dPath, durationSec: target3dDur };
       } catch {
-        char2dPart = null;
+        char3dPart = null;
       }
     }
 
     let stillPart: { kind: 'still'; path: string; durationSec: number } | null = null;
     if (hasStill && resolvedStillPath) {
-      const preCount = (char2dPart ? 1 : 0) + (vidPart ? 1 : 0) + 1;
+      const preCount = (char3dPart ? 1 : 0) + (vidPart ? 1 : 0) + 1;
       let targetStillDur = durationSec;
-      if (preCount >= 3 && char2dPart && vidPart) {
-        targetStillDur = Math.max(1.2, durationSec + xfade * 2 - char2dPart.durationSec - vidPart.durationSec);
-      } else if (preCount === 2 && char2dPart) {
-        targetStillDur = Math.max(1.2, durationSec + xfade - char2dPart.durationSec);
+      if (preCount >= 3 && char3dPart && vidPart) {
+        targetStillDur = Math.max(1.2, durationSec + xfade * 2 - char3dPart.durationSec - vidPart.durationSec);
+      } else if (preCount === 2 && char3dPart) {
+        targetStillDur = Math.max(1.2, durationSec + xfade - char3dPart.durationSec);
       } else if (preCount === 2 && vidPart) {
         targetStillDur = Math.max(1.2, durationSec + xfade - vidPart.durationSec);
       }
@@ -313,7 +313,7 @@ export async function generateSceneVideoClip(
       }
     }
 
-    if (char2dPart) renderedParts.push(char2dPart);
+    if (char3dPart) renderedParts.push(char3dPart);
     if (vidPart) renderedParts.push(vidPart);
     if (stillPart) renderedParts.push(stillPart);
 
@@ -338,7 +338,7 @@ export async function generateSceneVideoClip(
   } finally {
     await fs.unlink(tmpStockPath).catch(() => {});
     await fs.rm(frameDir, { recursive: true, force: true }).catch(() => {});
-    await fs.unlink(part2dPath).catch(() => {});
+    await fs.unlink(part3dPath).catch(() => {});
     await fs.unlink(partVidPath).catch(() => {});
     await fs.unlink(partStillPath).catch(() => {});
   }
@@ -347,8 +347,8 @@ export async function generateSceneVideoClip(
   const sourceType: GeneratedSceneVideoResult['sourceType'] =
     renderedParts.length >= 2
       ? 'mixed-media'
-      : renderedParts[0]?.kind === '2d'
-        ? '2d-character'
+      : renderedParts[0]?.kind === '3d'
+        ? '3d-character'
         : renderedParts[0]?.kind === 'video'
           ? 'stock-video'
           : 'ffmpeg-motion';

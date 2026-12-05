@@ -2,7 +2,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import type { AspectRatio } from '../src/types/pipeline.js';
 import {
-  buildCharacter2dSceneSvg,
+  buildCharacter3dSceneSvg,
   buildCinematicPosterSvg,
   buildSceneKeyframeSvg,
   sanitizeCharacterScene,
@@ -32,7 +32,7 @@ export async function renderSceneKeyframePng(params: KeyframeRenderParams): Prom
   await fs.writeFile(params.outputPath, pngBuffer);
 }
 
-export async function renderCharacter2dCelFrames(params: {
+export async function renderCharacter3dCelFrames(params: {
   frameDir: string;
   frameCount?: number;
   keyframeParams: KeyframeSvgParams;
@@ -44,7 +44,7 @@ export async function renderCharacter2dCelFrames(params: {
 
   for (let i = 0; i < frameCount; i++) {
     const phase = i / frameCount;
-    const svg = buildCharacter2dSceneSvg({ ...keyframeParams, animPhase: phase });
+    const svg = buildCharacter3dSceneSvg({ ...keyframeParams, animPhase: phase });
     const resvg = new Resvg(svg, {
       fitTo: { mode: 'width', value: width },
       font: {

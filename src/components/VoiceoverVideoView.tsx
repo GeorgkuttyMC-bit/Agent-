@@ -12,11 +12,11 @@ interface VoiceoverVideoViewProps {
 }
 
 const FREE_TOOL_LINKS: { id: VideoProvider; label: string; url: string }[] = [
-  { id: 'wick', label: 'Wick Editor (Free 2D Web)', url: 'https://www.wickeditor.com/editor/' },
-  { id: 'pencil2d', label: 'Pencil2D (Free App)', url: 'https://www.pencil2d.org' },
-  { id: 'opentoonz', label: 'OpenToonz (Free App)', url: 'https://opentoonz.github.io/e/' },
-  { id: 'animaker', label: 'Animaker (2D Web)', url: 'https://www.animaker.com' },
-  { id: 'canva', label: 'Canva Video', url: 'https://www.canva.com' },
+  { id: 'blender', label: 'Blender 3D (Free App)', url: 'https://www.blender.org' },
+  { id: 'blockbench', label: 'Blockbench 3D (Free Web)', url: 'https://www.blockbench.net' },
+  { id: 'spline', label: 'Spline 3D (Free Web)', url: 'https://spline.design' },
+  { id: 'mixamo', label: 'Adobe Mixamo (Free 3D Mocap)', url: 'https://www.mixamo.com' },
+  { id: 'threejs', label: 'Three.js Editor (Free WebGL)', url: 'https://threejs.org/editor/' },
   { id: 'haiper', label: 'Haiper AI', url: 'https://haiper.ai' },
   { id: 'pixverse', label: 'PixVerse', url: 'https://app.pixverse.ai' },
   { id: 'ltx', label: 'LTX Studio', url: 'https://ltx.studio' },
@@ -28,8 +28,8 @@ const FREE_TOOL_LINKS: { id: VideoProvider; label: string; url: string }[] = [
 export function VoiceoverVideoView({ run, onUploadSceneClip }: VoiceoverVideoViewProps) {
   const scenes = run.storyboard;
   const initialTool: VideoProvider =
-    run.input.videoProvider === 'character-2d'
-      ? 'wick'
+    run.input.videoProvider === 'character-3d'
+      ? 'blender'
       : run.input.videoProvider === 'motion-synthesis'
         ? 'haiper'
         : run.input.videoProvider;
@@ -54,8 +54,8 @@ export function VoiceoverVideoView({ run, onUploadSceneClip }: VoiceoverVideoVie
     const asset = run.assets.find((a) => a.sceneNumber === sceneNumber);
     if (!asset) return;
     const toolKey =
-      selectedTool === 'character-2d'
-        ? 'wick'
+      selectedTool === 'character-3d'
+        ? 'blender'
         : selectedTool === 'motion-synthesis'
           ? 'haiper'
           : selectedTool;
@@ -89,9 +89,9 @@ export function VoiceoverVideoView({ run, onUploadSceneClip }: VoiceoverVideoVie
       <div className="rounded-xl border border-[#222632] bg-[#13161D] p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h2 className="text-lg font-semibold text-slate-100">Voiceover & Free 2D Animation Engine</h2>
+            <h2 className="text-lg font-semibold text-slate-100">Voiceover & Free 3D Animation Engine</h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              Scenes automatically animate hand-drawn 2D characters (with a 1s cinematic poster intro). Optionally open free 2D animation apps/sites below to customize and import clips into any scene.
+              Scenes automatically animate procedural 3D characters woven with stock videos and still images (with a 1s cinematic poster intro). Optionally open free 3D animation apps/sites below to customize and import clips into any scene.
             </p>
           </div>
           <div className="flex items-center gap-3 text-xs text-slate-400 font-mono tabular-nums">
@@ -217,9 +217,9 @@ export function VoiceoverVideoView({ run, onUploadSceneClip }: VoiceoverVideoVie
                         {clip?.sourceType === 'uploaded-clip'
                           ? `${clip.sourceTool} Import`
                           : clip?.sourceType === 'mixed-media'
-                            ? '2D Animation + Video + Still'
-                            : clip?.sourceType === '2d-character'
-                              ? '2D Drawn Character Animation'
+                            ? '3D Animation + Video + Still'
+                            : clip?.sourceType === '3d-character'
+                              ? '3D Character Animation'
                               : clip?.sourceType === 'stock-video'
                                 ? 'Free Stock Video'
                                 : clip?.sourceType === 'ai-animation'
@@ -311,9 +311,9 @@ export function VoiceoverVideoView({ run, onUploadSceneClip }: VoiceoverVideoVie
                           )}
                         </div>
                       )}
-                      {(clip.sourceType === '2d-character' || clip.sourceType === 'mixed-media') && asset?.characterScene && (
+                      {(clip.sourceType === '3d-character' || clip.sourceType === 'mixed-media') && asset?.characterScene && (
                         <div className="text-[11px] text-slate-400">
-                          2D Drawn Scene ({asset.characterScene.drawingStyle}, {asset.characterScene.setting}) · Cast:{' '}
+                          3D Animated Scene ({asset.characterScene.drawingStyle}, {asset.characterScene.setting}) · Cast:{' '}
                           {asset.characterScene.characters.map((c) => `${c.name} (${c.action})`).join(', ')}
                         </div>
                       )}
