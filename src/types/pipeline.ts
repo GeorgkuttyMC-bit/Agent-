@@ -144,7 +144,11 @@ export type CharacterSetting =
   | 'cosmos'
   | 'classroom'
   | 'city'
-  | 'temple';
+  | 'temple'
+  | 'church'
+  | 'village'
+  | 'mountain'
+  | 'laboratory';
 
 export type CharacterArchetype =
   | 'narrator'
@@ -154,7 +158,10 @@ export type CharacterArchetype =
   | 'monarch'
   | 'scientist'
   | 'astronaut'
-  | 'guide';
+  | 'guide'
+  | 'priest'
+  | 'mystic'
+  | 'warrior';
 
 export type CharacterAction =
   | 'speaking'
@@ -163,9 +170,22 @@ export type CharacterAction =
   | 'thinking'
   | 'celebrating'
   | 'rowing'
-  | 'observing';
+  | 'observing'
+  | 'blessing'
+  | 'casting'
+  | 'working';
 
-export type CharacterHeadwear = 'short' | 'long' | 'turban' | 'crown' | 'helmet' | 'hat' | 'bun';
+export type CharacterHeadwear =
+  | 'short'
+  | 'long'
+  | 'turban'
+  | 'crown'
+  | 'helmet'
+  | 'hat'
+  | 'bun'
+  | 'hood'
+  | 'mitre'
+  | 'veil';
 
 export type CharacterProp =
   | 'none'
@@ -175,7 +195,47 @@ export type CharacterProp =
   | 'telescope'
   | 'staff'
   | 'tools'
-  | 'ship-wheel';
+  | 'ship-wheel'
+  | 'cross'
+  | 'lamp-oil'
+  | 'wand'
+  | 'flask'
+  | 'sword'
+  | 'document';
+
+export type CharacterOutfitStyle = 'tunic' | 'robe' | 'suit' | 'armor' | 'drape';
+export type CharacterFacialHair = 'none' | 'beard' | 'mustache';
+
+export type StoryObjectKind =
+  | 'oil-lamp'
+  | 'church-altar'
+  | 'temple-gopuram'
+  | 'magic-aura'
+  | 'spirit-wisp'
+  | 'coconut-palm'
+  | 'houseboat'
+  | 'campfire'
+  | 'mountain-peak'
+  | 'rocket'
+  | 'planet-ringed'
+  | 'dna-helix'
+  | 'microscope'
+  | 'gear-machine'
+  | 'bookshelf'
+  | 'royal-throne'
+  | 'bridge-arch'
+  | 'banyan-tree'
+  | 'lightning-storm'
+  | 'spice-vessel';
+
+export interface SceneStoryObject {
+  kind: StoryObjectKind;
+  xNorm: number;
+  yNorm: number;
+  scale?: number;
+  color?: string;
+  label?: string;
+}
 
 export interface CharacterActorSpec {
   name: string;
@@ -185,7 +245,9 @@ export interface CharacterActorSpec {
   poseX: number;
   skinTone: string;
   outfitColor: string;
+  outfitStyle?: CharacterOutfitStyle;
   hairColor: string;
+  facialHair?: CharacterFacialHair;
   headwear: CharacterHeadwear;
   prop: CharacterProp;
   speechCue?: string;
@@ -195,6 +257,7 @@ export interface CharacterScenePlan {
   drawingStyle: DrawingStyle;
   setting: CharacterSetting;
   timeOfDay: 'dawn' | 'day' | 'golden-hour' | 'night';
+  storyObjects?: SceneStoryObject[];
   characters: CharacterActorSpec[];
 }
 

@@ -221,6 +221,7 @@ export async function generateSceneVideoClip(
           layoutVariant: asset.layoutVariant,
           artStyle: asset.artStyle,
           characterScene: asset.characterScene,
+          animationPlan: asset.animationPlan,
         },
       });
       await renderCharacterCelClip({

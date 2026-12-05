@@ -305,6 +305,7 @@ export interface KeyframeSvgParams {
   stockCredit?: string;
   artisticSvgElements?: string;
   characterScene?: import('../src/types/pipeline.js').CharacterScenePlan;
+  animationPlan?: SceneAnimationPlan;
   animPhase?: number;
 }
 
@@ -314,12 +315,98 @@ export function sanitizeCharacterScene(
   sceneIndex = 0
 ): import('../src/types/pipeline.js').CharacterScenePlan {
   const validStyles = new Set(['storybook-ink', 'watercolor-2d', 'cel-cartoon', 'chalk-sketch']);
-  const validSettings = new Set(['harbor', 'forest', 'palace', 'workshop', 'cosmos', 'classroom', 'city', 'temple']);
+  const validSettings = new Set([
+    'harbor',
+    'forest',
+    'palace',
+    'workshop',
+    'cosmos',
+    'classroom',
+    'city',
+    'temple',
+    'church',
+    'village',
+    'mountain',
+    'laboratory',
+  ]);
   const validTimes = new Set(['dawn', 'day', 'golden-hour', 'night']);
-  const validArchetypes = new Set(['narrator', 'explorer', 'scholar', 'artisan', 'monarch', 'scientist', 'astronaut', 'guide']);
-  const validActions = new Set(['speaking', 'walking', 'pointing', 'thinking', 'celebrating', 'rowing', 'observing']);
-  const validHeadwear = new Set(['short', 'long', 'turban', 'crown', 'helmet', 'hat', 'bun']);
-  const validProps = new Set(['none', 'scroll', 'lantern', 'book', 'telescope', 'staff', 'tools', 'ship-wheel']);
+  const validArchetypes = new Set([
+    'narrator',
+    'explorer',
+    'scholar',
+    'artisan',
+    'monarch',
+    'scientist',
+    'astronaut',
+    'guide',
+    'priest',
+    'mystic',
+    'warrior',
+  ]);
+  const validActions = new Set([
+    'speaking',
+    'walking',
+    'pointing',
+    'thinking',
+    'celebrating',
+    'rowing',
+    'observing',
+    'blessing',
+    'casting',
+    'working',
+  ]);
+  const validHeadwear = new Set([
+    'short',
+    'long',
+    'turban',
+    'crown',
+    'helmet',
+    'hat',
+    'bun',
+    'hood',
+    'mitre',
+    'veil',
+  ]);
+  const validProps = new Set([
+    'none',
+    'scroll',
+    'lantern',
+    'book',
+    'telescope',
+    'staff',
+    'tools',
+    'ship-wheel',
+    'cross',
+    'lamp-oil',
+    'wand',
+    'flask',
+    'sword',
+    'document',
+  ]);
+  const validOutfitStyles = new Set(['tunic', 'robe', 'suit', 'armor', 'drape']);
+  const validFacialHair = new Set(['none', 'beard', 'mustache']);
+  const validStoryObjects = new Set([
+    'oil-lamp',
+    'church-altar',
+    'temple-gopuram',
+    'magic-aura',
+    'spirit-wisp',
+    'coconut-palm',
+    'houseboat',
+    'campfire',
+    'mountain-peak',
+    'rocket',
+    'planet-ringed',
+    'dna-helix',
+    'microscope',
+    'gear-machine',
+    'bookshelf',
+    'royal-throne',
+    'bridge-arch',
+    'banyan-tree',
+    'lightning-storm',
+    'spice-vessel',
+  ]);
 
   const defaultSettings = ['harbor', 'palace', 'forest', 'workshop'] as const;
   const defaultTimes = ['golden-hour', 'day', 'dawn', 'night'] as const;
@@ -335,41 +422,74 @@ export function sanitizeCharacterScene(
     ? raw.timeOfDay
     : defaultTimes[sceneIndex % defaultTimes.length]) as import('../src/types/pipeline.js').CharacterScenePlan['timeOfDay'];
 
+  const rawObjects = Array.isArray(raw?.storyObjects) ? raw.storyObjects.slice(0, 4) : [];
+  const storyObjects: import('../src/types/pipeline.js').SceneStoryObject[] = rawObjects
+    .filter((o): o is import('../src/types/pipeline.js').SceneStoryObject => Boolean(o && typeof o === 'object' && validStoryObjects.has(o.kind)))
+    .map((o, idx) => ({
+      kind: o.kind,
+      xNorm: typeof o.xNorm === 'number' && Number.isFinite(o.xNorm) ? Math.max(0.08, Math.min(0.92, o.xNorm)) : idx === 0 ? 0.5 : idx === 1 ? 0.8 : 0.2,
+      yNorm: typeof o.yNorm === 'number' && Number.isFinite(o.yNorm) ? Math.max(0.18, Math.min(0.84, o.yNorm)) : 0.62,
+      scale: typeof o.scale === 'number' && Number.isFinite(o.scale) ? Math.max(0.6, Math.min(1.45, o.scale)) : 1.0,
+      color: typeof o.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(o.color.trim()) ? o.color.trim() : undefined,
+      label: typeof o.label === 'string' && o.label.trim() ? o.label.trim().slice(0, 24) : undefined,
+    }));
+
   const rawChars = Array.isArray(raw?.characters) ? raw.characters.slice(0, 2) : [];
-  const characters: import('../src/types/pipeline.js').CharacterActorSpec[] = rawChars.map((c, idx) => ({
-    name: typeof c?.name === 'string' && c.name.trim() ? c.name.trim().slice(0, 32) : `Character ${idx + 1}`,
-    archetype: (c?.archetype && validArchetypes.has(c.archetype)
+  const characters: import('../src/types/pipeline.js').CharacterActorSpec[] = rawChars.map((c, idx) => {
+    const archetype = (c?.archetype && validArchetypes.has(c.archetype)
       ? c.archetype
       : idx === 0
         ? 'narrator'
-        : 'explorer') as import('../src/types/pipeline.js').CharacterArchetype,
-    action: (c?.action && validActions.has(c.action)
-      ? c.action
-      : idx === 0
-        ? 'speaking'
-        : 'pointing') as import('../src/types/pipeline.js').CharacterAction,
-    facing: c?.facing === 'left' ? 'left' : idx === 1 ? 'left' : 'right',
-    poseX:
-      typeof c?.poseX === 'number' && Number.isFinite(c.poseX)
-        ? Math.max(0.2, Math.min(0.8, c.poseX))
-        : rawChars.length === 1
-          ? 0.36
-          : idx === 0
-            ? 0.32
-            : 0.68,
-    skinTone: sanitizeHexColor(c?.skinTone || '', idx % 2 === 0 ? '#E0AC69' : '#C68642'),
-    outfitColor: sanitizeHexColor(c?.outfitColor || '', idx === 0 ? accent : defaultOutfits[(sceneIndex + idx) % defaultOutfits.length]),
-    hairColor: sanitizeHexColor(c?.hairColor || '', '#1E1B18'),
-    headwear: (c?.headwear && validHeadwear.has(c.headwear)
-      ? c.headwear
-      : 'short') as import('../src/types/pipeline.js').CharacterHeadwear,
-    prop: (c?.prop && validProps.has(c.prop)
-      ? c.prop
-      : idx === 0
-        ? 'scroll'
-        : 'none') as import('../src/types/pipeline.js').CharacterProp,
-    speechCue: typeof c?.speechCue === 'string' && c.speechCue.trim() ? c.speechCue.trim().slice(0, 30) : undefined,
-  }));
+        : 'explorer') as import('../src/types/pipeline.js').CharacterArchetype;
+
+    const defaultStyleForRole =
+      archetype === 'priest' || archetype === 'mystic' || archetype === 'monarch'
+        ? 'robe'
+        : archetype === 'scientist'
+          ? 'suit'
+          : archetype === 'warrior'
+            ? 'armor'
+            : 'tunic';
+
+    return {
+      name: typeof c?.name === 'string' && c.name.trim() ? c.name.trim().slice(0, 32) : `Character ${idx + 1}`,
+      archetype,
+      action: (c?.action && validActions.has(c.action)
+        ? c.action
+        : idx === 0
+          ? 'speaking'
+          : 'pointing') as import('../src/types/pipeline.js').CharacterAction,
+      facing: c?.facing === 'left' ? 'left' : idx === 1 ? 'left' : 'right',
+      poseX:
+        typeof c?.poseX === 'number' && Number.isFinite(c.poseX)
+          ? Math.max(0.2, Math.min(0.8, c.poseX))
+          : rawChars.length === 1
+            ? 0.36
+            : idx === 0
+              ? 0.32
+              : 0.68,
+      skinTone: sanitizeHexColor(c?.skinTone || '', idx % 2 === 0 ? '#E0AC69' : '#C68642'),
+      outfitColor: sanitizeHexColor(c?.outfitColor || '', idx === 0 ? accent : defaultOutfits[(sceneIndex + idx) % defaultOutfits.length]),
+      outfitStyle: (c?.outfitStyle && validOutfitStyles.has(c.outfitStyle)
+        ? c.outfitStyle
+        : defaultStyleForRole) as import('../src/types/pipeline.js').CharacterOutfitStyle,
+      hairColor: sanitizeHexColor(c?.hairColor || '', '#1E1B18'),
+      facialHair: (c?.facialHair && validFacialHair.has(c.facialHair)
+        ? c.facialHair
+        : archetype === 'priest'
+          ? 'beard'
+          : 'none') as import('../src/types/pipeline.js').CharacterFacialHair,
+      headwear: (c?.headwear && validHeadwear.has(c.headwear)
+        ? c.headwear
+        : 'short') as import('../src/types/pipeline.js').CharacterHeadwear,
+      prop: (c?.prop && validProps.has(c.prop)
+        ? c.prop
+        : idx === 0
+          ? 'scroll'
+          : 'none') as import('../src/types/pipeline.js').CharacterProp,
+      speechCue: typeof c?.speechCue === 'string' && c.speechCue.trim() ? c.speechCue.trim().slice(0, 30) : undefined,
+    };
+  });
 
   if (characters.length === 0) {
     characters.push({
@@ -380,13 +500,15 @@ export function sanitizeCharacterScene(
       poseX: 0.36,
       skinTone: '#E0AC69',
       outfitColor: sanitizeHexColor(accent, '#2563EB'),
+      outfitStyle: 'tunic',
       hairColor: '#1E1B18',
+      facialHair: 'none',
       headwear: 'short',
       prop: 'scroll',
     });
   }
 
-  return { drawingStyle, setting, timeOfDay, characters };
+  return { drawingStyle, setting, timeOfDay, storyObjects, characters };
 }
 
 function shadeHex(hex: string, factor: number): string {
@@ -422,22 +544,25 @@ function renderCharacterSvgActor(
   const isCelebrating = actor.action === 'celebrating';
   const isRowing = actor.action === 'rowing';
   const isObserving = actor.action === 'observing';
+  const isBlessing = actor.action === 'blessing';
+  const isCasting = actor.action === 'casting';
+  const isWorking = actor.action === 'working';
 
   const walkDx = isWalking ? Math.sin(theta) * 20 * dir * scale : 0;
   const bobY = isWalking
     ? Math.abs(Math.sin(cycle)) * -9
     : isCelebrating
       ? Math.abs(Math.sin(cycle)) * -12
-      : isRowing
+      : isRowing || isWorking
         ? Math.sin(cycle) * 4
         : Math.sin(wave) * -3;
 
   const torsoLeanDeg = isWalking
     ? 4.5
-    : isPointing
+    : isPointing || isBlessing
       ? 5.2
-      : isRowing
-        ? Math.sin(cycle) * 11
+      : isRowing || isWorking
+        ? Math.sin(cycle) * 10
         : isThinking
           ? -2.5
           : Math.sin(wave) * 1.8;
@@ -446,7 +571,7 @@ function renderCharacterSvgActor(
     ? Math.sin(theta * 2 + actorIndex) * 4.2
     : isThinking
       ? -5.5
-      : isObserving
+      : isObserving || isCasting
         ? -3.5
         : Math.sin(wave) * 2.2;
 
@@ -469,6 +594,21 @@ function renderCharacterSvgActor(
     leftElbowDeg = -22;
     rightUpperDeg = -76 + Math.sin(wave) * 5;
     rightElbowDeg = -7;
+  } else if (isBlessing) {
+    leftUpperDeg = 14;
+    leftElbowDeg = -32;
+    rightUpperDeg = -84 + Math.sin(wave) * 8;
+    rightElbowDeg = -56 + Math.cos(wave) * 6;
+  } else if (isCasting) {
+    leftUpperDeg = -58 + Math.sin(cycle) * 14;
+    leftElbowDeg = -36;
+    rightUpperDeg = -66 - Math.sin(cycle) * 14;
+    rightElbowDeg = -28;
+  } else if (isWorking) {
+    leftUpperDeg = -26 + Math.sin(cycle) * 18;
+    leftElbowDeg = -48;
+    rightUpperDeg = -42 + Math.cos(cycle) * 22;
+    rightElbowDeg = -60 + Math.sin(cycle) * 12;
   } else if (isThinking) {
     leftUpperDeg = 16;
     leftElbowDeg = -36;
@@ -511,6 +651,17 @@ function renderCharacterSvgActor(
   const outfitHighlight = shadeHex(outfit, 1.16);
   const hair = sanitizeHexColor(actor.hairColor, '#1E1B18');
 
+  const outfitStyle = actor.outfitStyle || (
+    actor.archetype === 'priest' || actor.archetype === 'mystic' || actor.archetype === 'monarch'
+      ? 'robe'
+      : actor.archetype === 'scientist'
+        ? 'suit'
+        : actor.archetype === 'warrior'
+          ? 'armor'
+          : 'tunic'
+  );
+  const isRobeOrDrape = outfitStyle === 'robe' || outfitStyle === 'drape';
+
   const hipY = -74;
   const buildArticulatedLegSvg = (hipX: number, strideX: number, liftY: number, isBackLeg: boolean): string => {
     const footX = hipX + strideX * 22;
@@ -531,7 +682,7 @@ function renderCharacterSvgActor(
 
   let propSvg = '';
   const foreLen = 24;
-  if (actor.prop === 'scroll') {
+  if (actor.prop === 'scroll' || actor.prop === 'document') {
     propSvg = `
       <g transform="translate(2, ${foreLen + 6})">
         <rect x="-5" y="-24" width="14" height="34" rx="2" fill="#FEF3C7" stroke="${inkColor}" stroke-width="2.2" />
@@ -544,12 +695,39 @@ function renderCharacterSvgActor(
         <rect x="-10" y="-14" width="24" height="18" rx="2" fill="#991B1B" stroke="${inkColor}" stroke-width="2.2" />
         <rect x="-8" y="-12" width="20" height="4" fill="#FEF3C7" />
       </g>`;
-  } else if (actor.prop === 'lantern') {
+  } else if (actor.prop === 'lantern' || actor.prop === 'lamp-oil') {
     propSvg = `
       <g transform="translate(2, ${foreLen + 6})">
         <line x1="0" y1="0" x2="0" y2="12" stroke="${inkColor}" stroke-width="2" />
-        <circle cx="0" cy="24" r="24" fill="#FDE047" fill-opacity="0.28" />
+        <circle cx="0" cy="24" r="24" fill="#FDE047" fill-opacity="0.34" />
         <rect x="-8" y="12" width="16" height="22" rx="2" fill="#FBBF24" stroke="${inkColor}" stroke-width="2.2" />
+      </g>`;
+  } else if (actor.prop === 'cross') {
+    propSvg = `
+      <g transform="translate(2, ${foreLen + 4})">
+        <circle cx="0" cy="-16" r="18" fill="#FDE047" fill-opacity="0.22" />
+        <line x1="0" y1="-34" x2="0" y2="16" stroke="#FBBF24" stroke-width="5.5" stroke-linecap="round" />
+        <line x1="-12" y1="-20" x2="12" y2="-20" stroke="#FBBF24" stroke-width="5.5" stroke-linecap="round" />
+      </g>`;
+  } else if (actor.prop === 'wand') {
+    const sparkle = (0.55 + 0.45 * Math.sin(theta * 4)).toFixed(2);
+    propSvg = `
+      <g transform="translate(2, ${foreLen + 4})">
+        <line x1="0" y1="6" x2="22" y2="-32" stroke="#78350F" stroke-width="4" stroke-linecap="round" />
+        <circle cx="23" cy="-34" r="14" fill="${accent}" fill-opacity="${sparkle}" />
+        <circle cx="23" cy="-34" r="5" fill="#FEF9C3" />
+      </g>`;
+  } else if (actor.prop === 'flask') {
+    propSvg = `
+      <g transform="translate(2, ${foreLen + 4})">
+        <path d="M -3 -16 L 3 -16 L 12 8 L -12 8 Z" fill="#38BDF8" fill-opacity="0.78" stroke="${inkColor}" stroke-width="2.2" stroke-linejoin="round" />
+        <circle cx="0" cy="-2" r="3" fill="#E0F2FE" />
+      </g>`;
+  } else if (actor.prop === 'sword') {
+    propSvg = `
+      <g transform="translate(2, ${foreLen + 4})">
+        <line x1="0" y1="6" x2="4" y2="-44" stroke="#E2E8F0" stroke-width="5.5" stroke-linecap="round" />
+        <line x1="-9" y1="-4" x2="9" y2="-4" stroke="#FBBF24" stroke-width="4" stroke-linecap="round" />
       </g>`;
   } else if (actor.prop === 'telescope') {
     propSvg = `
@@ -582,6 +760,10 @@ function renderCharacterSvgActor(
     const upperFill = isBackArm ? outfitShadow : outfit;
     const foreFill = isBackArm ? outfitShadow : outfitHighlight;
     const handFill = isBackArm ? skinShadow : skin;
+    const magicFx =
+      withProp && (isCasting || isBlessing)
+        ? `<circle cx="4" cy="${foreLen + 5}" r="${(18 + Math.sin(theta * 4) * 4).toFixed(1)}" fill="${isBlessing ? '#FDE047' : accent}" fill-opacity="0.35" />`
+        : '';
 
     return `
       <g transform="translate(${sx}, ${sy}) rotate(${upperDeg.toFixed(1)})">
@@ -593,6 +775,7 @@ function renderCharacterSvgActor(
           <rect x="-4.5" y="${foreLen - 5}" width="9" height="4" fill="#F8FAFC" stroke="${inkColor}" stroke-width="1.8" />
           <ellipse cx="0" cy="${foreLen + 5}" rx="6.2" ry="7.5" fill="${handFill}" stroke="${inkColor}" stroke-width="2.2" />
           <ellipse cx="5" cy="${foreLen + 3}" rx="2.8" ry="4.2" transform="rotate(28 5 ${foreLen + 3})" fill="${handFill}" stroke="${inkColor}" stroke-width="2" />
+          ${magicFx}
           ${withProp ? propSvg : ''}
         </g>
       </g>
@@ -605,7 +788,8 @@ function renderCharacterSvgActor(
     actor.archetype === 'monarch' ||
     actor.archetype === 'narrator' ||
     actor.archetype === 'scholar' ||
-    actor.archetype === 'guide';
+    actor.archetype === 'guide' ||
+    actor.archetype === 'mystic';
   const capeColor = actor.archetype === 'monarch' ? '#991B1B' : accent;
   const capeSvg = hasCape
     ? `<path d="M -18 ${shoulderLocalY} Q ${(-34 - clothFlutter * 0.5).toFixed(1)} ${shoulderLocalY + 42} ${(-38 - clothFlutter).toFixed(1)} 12 L -10 10 Z" fill="${capeColor}" stroke="${inkColor}" stroke-width="2.4" stroke-linejoin="round" />`
@@ -636,12 +820,29 @@ function renderCharacterSvgActor(
         (mouthOpenVal > 0.65 ? `<rect x="9.5" y="${headCenterY + 10.5}" width="7" height="2.2" fill="#FFFBEB" />` : '')
       : `<path d="M 7 ${headCenterY + 13} Q 13 ${headCenterY + 18} 19 ${headCenterY + 13}" fill="none" stroke="${inkColor}" stroke-width="2.2" stroke-linecap="round" />`;
 
+  const facialHairSvg =
+    actor.facialHair === 'beard'
+      ? `<path d="M -8 ${headCenterY + 10} Q 10 ${headCenterY + 42} 25 ${headCenterY + 12} Q 13 ${headCenterY + 22} -8 ${headCenterY + 10} Z" fill="${hair}" stroke="${inkColor}" stroke-width="2.2" stroke-linejoin="round" />`
+      : actor.facialHair === 'mustache'
+        ? `<path d="M 3 ${headCenterY + 10} Q 13 ${headCenterY + 5} 23 ${headCenterY + 11}" fill="none" stroke="${hair}" stroke-width="4" stroke-linecap="round" />`
+        : '';
+
   let headwearSvg = '';
   if (actor.headwear === 'turban') {
     headwearSvg = `
       <ellipse cx="-2" cy="${headCenterY - 22}" rx="32" ry="16" transform="rotate(-6 -2 ${headCenterY - 22})" fill="${accent}" stroke="${inkColor}" stroke-width="2.6" />
       <path d="M -22 ${headCenterY - 22} Q 0 ${headCenterY - 14} 22 ${headCenterY - 26}" fill="none" stroke="${inkColor}" stroke-opacity="0.45" stroke-width="2.2" />
     `;
+  } else if (actor.headwear === 'mitre') {
+    headwearSvg = `
+      <path d="M -24 ${headCenterY - 16} L -18 ${headCenterY - 46} Q 0 ${headCenterY - 58} 18 ${headCenterY - 46} L 24 ${headCenterY - 16} Z" fill="${outfit}" stroke="${inkColor}" stroke-width="2.6" stroke-linejoin="round" />
+      <line x1="0" y1="${headCenterY - 42}" x2="0" y2="${headCenterY - 24}" stroke="#FBBF24" stroke-width="3" />
+      <line x1="-8" y1="${headCenterY - 34}" x2="8" y2="${headCenterY - 34}" stroke="#FBBF24" stroke-width="3" />
+    `;
+  } else if (actor.headwear === 'hood') {
+    headwearSvg = `<path d="M -32 ${headCenterY + 18} C -36 ${headCenterY - 42} 22 ${headCenterY - 44} 30 ${headCenterY - 14} Q 6 ${headCenterY - 28} -22 ${headCenterY - 4} L -20 ${headCenterY + 22} Z" fill="${outfitShadow}" stroke="${inkColor}" stroke-width="2.6" stroke-linejoin="round" />`;
+  } else if (actor.headwear === 'veil') {
+    headwearSvg = `<path d="M -30 ${headCenterY + 28} C -32 ${headCenterY - 36} 24 ${headCenterY - 38} 26 ${headCenterY - 14} Q 0 ${headCenterY - 24} -18 ${headCenterY - 6} L -16 ${headCenterY + 32} Z" fill="${accent}" fill-opacity="0.88" stroke="${inkColor}" stroke-width="2.4" stroke-linejoin="round" />`;
   } else if (actor.headwear === 'crown') {
     headwearSvg = `<polygon points="-22,${headCenterY - 20} -24,${headCenterY - 40} -10,${headCenterY - 28} 0,${headCenterY - 44} 10,${headCenterY - 28} 22,${headCenterY - 40} 20,${headCenterY - 20}" fill="#FBBF24" stroke="${inkColor}" stroke-width="2.6" stroke-linejoin="round" />`;
   } else if (actor.headwear === 'hat') {
@@ -657,6 +858,33 @@ function renderCharacterSvgActor(
     }
   }
 
+  const torsoGarmentSvg = isRobeOrDrape
+    ? `
+      <path d="M -22 ${shoulderLocalY + 2} Q 0 ${shoulderLocalY - 5} 22 ${shoulderLocalY + 2} L ${(32 + clothFlutter * 0.35).toFixed(1)} 64 Q 0 72 ${(-32 - clothFlutter * 0.35).toFixed(1)} 64 Z" fill="${outfit}" stroke="${inkColor}" stroke-width="3" stroke-linejoin="round" />
+      <polygon points="-22,${shoulderLocalY + 2} -6,${shoulderLocalY} -14,66 -31,64" fill="${outfitShadow}" />
+      ${actor.archetype === 'priest'
+        ? `<rect x="-6" y="${shoulderLocalY + 4}" width="12" height="58" fill="#FBBF24" stroke="${inkColor}" stroke-width="1.8" />
+           <line x1="0" y1="${shoulderLocalY + 14}" x2="0" y2="${shoulderLocalY + 26}" stroke="#78350F" stroke-width="2.4" />
+           <line x1="-4" y1="${shoulderLocalY + 18}" x2="4" y2="${shoulderLocalY + 18}" stroke="#78350F" stroke-width="2.4" />`
+        : `<path d="M -18 ${shoulderLocalY + 4} L 20 56" stroke="${accent}" stroke-width="6" stroke-linecap="round" opacity="0.88" />`
+      }
+      <rect x="-25" y="-10" width="50" height="8" fill="${outfitStyle === 'drape' ? accent : '#78350F'}" stroke="${inkColor}" stroke-width="2.2" />
+    `
+    : `
+      <path d="M -22 ${shoulderLocalY + 2} Q 0 ${shoulderLocalY - 5} 22 ${shoulderLocalY + 2} L 25 4 Q 0 10 -25 4 Z" fill="${outfit}" stroke="${inkColor}" stroke-width="3" stroke-linejoin="round" />
+      <polygon points="-22,${shoulderLocalY + 2} -6,${shoulderLocalY} -9,6 -24,4" fill="${outfitShadow}" />
+      ${outfitStyle === 'suit'
+        ? `<polygon points="-11,${shoulderLocalY} 0,${shoulderLocalY + 22} 11,${shoulderLocalY}" fill="#F8FAFC" stroke="${inkColor}" stroke-width="1.8" />
+           <polygon points="0,${shoulderLocalY + 8} -3,${shoulderLocalY + 34} 0,${shoulderLocalY + 40} 3,${shoulderLocalY + 34}" fill="${accent}" />`
+        : outfitStyle === 'armor'
+          ? `<rect x="-26" y="${shoulderLocalY - 2}" width="14" height="12" rx="4" fill="#94A3B8" stroke="${inkColor}" stroke-width="2" />
+             <rect x="12" y="${shoulderLocalY - 2}" width="14" height="12" rx="4" fill="#94A3B8" stroke="${inkColor}" stroke-width="2" />`
+          : `<path d="M -12 ${shoulderLocalY - 1} Q 0 ${shoulderLocalY + 12} 12 ${shoulderLocalY - 1} L 8 ${shoulderLocalY + 8} L -8 ${shoulderLocalY + 8} Z" fill="${accent}" stroke="${inkColor}" stroke-width="2" stroke-linejoin="round" />`
+      }
+      <rect x="-24" y="-10" width="48" height="8" fill="#78350F" stroke="${inkColor}" stroke-width="2.2" />
+      <rect x="0" y="-11" width="9" height="10" fill="#FBBF24" stroke="${inkColor}" stroke-width="2" />
+    `;
+
   const bubbleSvg = actor.speechCue
     ? `<g transform="translate(${(x + walkDx).toFixed(1)}, ${(groundY - 246 * scale + bobY).toFixed(1)})">
         <rect x="-80" y="-16" width="160" height="31" rx="14" fill="#FFFDF7" stroke="${inkColor}" stroke-width="2.2" />
@@ -668,18 +896,13 @@ function renderCharacterSvgActor(
     <g transform="translate(${(x + walkDx).toFixed(1)}, ${groundY.toFixed(1)}) scale(${scale.toFixed(3)})">
       <ellipse cx="0" cy="4" rx="${(44 - Math.abs(bobY) * 0.5).toFixed(1)}" ry="11" fill="#000000" fill-opacity="0.25" />
       <g transform="translate(0, ${bobY.toFixed(1)}) scale(${dir}, 1)">
-        ${buildArticulatedLegSvg(-9, -stridePhase, legLiftB, true)}
-        ${buildArticulatedLegSvg(9, stridePhase, legLiftA, false)}
+        ${isRobeOrDrape ? '' : `${buildArticulatedLegSvg(-9, -stridePhase, legLiftB, true)}${buildArticulatedLegSvg(9, stridePhase, legLiftA, false)}`}
 
         <g transform="translate(0, ${hipY}) rotate(${torsoLeanDeg.toFixed(2)}) scale(1, ${breathScaleY.toFixed(4)})">
           ${capeSvg}
           ${buildArticulatedArmSvg(-17, shoulderLocalY + 6, leftUpperDeg, leftElbowDeg, true, false)}
 
-          <path d="M -22 ${shoulderLocalY + 2} Q 0 ${shoulderLocalY - 5} 22 ${shoulderLocalY + 2} L 25 4 Q 0 10 -25 4 Z" fill="${outfit}" stroke="${inkColor}" stroke-width="3" stroke-linejoin="round" />
-          <polygon points="-22,${shoulderLocalY + 2} -6,${shoulderLocalY} -9,6 -24,4" fill="${outfitShadow}" />
-          <path d="M -12 ${shoulderLocalY - 1} Q 0 ${shoulderLocalY + 12} 12 ${shoulderLocalY - 1} L 8 ${shoulderLocalY + 8} L -8 ${shoulderLocalY + 8} Z" fill="${accent}" stroke="${inkColor}" stroke-width="2" stroke-linejoin="round" />
-          <rect x="-24" y="-10" width="48" height="8" fill="#78350F" stroke="${inkColor}" stroke-width="2.2" />
-          <rect x="0" y="-11" width="9" height="10" fill="#FBBF24" stroke="${inkColor}" stroke-width="2" />
+          ${torsoGarmentSvg}
 
           <g transform="translate(0, ${shoulderLocalY - 2}) rotate(${headTiltDeg.toFixed(2)})">
             <rect x="-7.5" y="-16" width="15" height="18" fill="${skin}" stroke="${inkColor}" stroke-width="2.4" />
@@ -691,6 +914,7 @@ function renderCharacterSvgActor(
             ${eyeMarkup}
             ${browMarkup}
             ${mouthMarkup}
+            ${facialHairSvg}
             ${headwearSvg}
           </g>
 
@@ -700,6 +924,339 @@ function renderCharacterSvgActor(
     </g>
     ${bubbleSvg}
   `;
+}
+
+function renderStoryObjectSvg(
+  obj: import('../src/types/pipeline.js').SceneStoryObject,
+  width: number,
+  height: number,
+  animPhase: number,
+  ink: string,
+  accent: string
+): string {
+  const x = Math.round(Math.max(0.08, Math.min(0.92, obj.xNorm ?? 0.5)) * width);
+  const y = Math.round(Math.max(0.18, Math.min(0.84, obj.yNorm ?? 0.6)) * height);
+  const s = Math.max(0.6, Math.min(1.45, obj.scale ?? 1));
+  const col = sanitizeHexColor(obj.color || '', accent);
+  const theta = animPhase * Math.PI * 2;
+  let inner = '';
+
+  switch (obj.kind) {
+    case 'oil-lamp': {
+      const flk = (Math.sin(theta * 5) * 2.5).toFixed(1);
+      inner = `
+        <circle cx="0" cy="-48" r="46" fill="#FDE047" fill-opacity="0.34" />
+        <ellipse cx="0" cy="26" rx="22" ry="6" fill="#D97706" stroke="${ink}" stroke-width="2.4" />
+        <rect x="-4" y="-36" width="8" height="62" fill="#D97706" stroke="${ink}" stroke-width="2.4" />
+        <ellipse cx="0" cy="-36" rx="20" ry="7" fill="#D97706" stroke="${ink}" stroke-width="2.4" />
+        <ellipse cx="-16" cy="${(-46 + Number(flk) * 0.4).toFixed(1)}" rx="4" ry="8" fill="#FEF08A" />
+        <ellipse cx="16" cy="${(-46 - Number(flk) * 0.4).toFixed(1)}" rx="4" ry="8" fill="#FEF08A" />
+      `;
+      break;
+    }
+    case 'church-altar':
+      inner = `
+        <rect x="-42" y="-10" width="84" height="38" fill="#E7E5E4" stroke="${ink}" stroke-width="2.4" />
+        <rect x="-46" y="-16" width="92" height="10" fill="#FFFBEB" stroke="${ink}" stroke-width="2.4" />
+        <line x1="0" y1="-58" x2="0" y2="-20" stroke="#FBBF24" stroke-width="4.5" stroke-linecap="round" />
+        <line x1="-12" y1="-46" x2="12" y2="-46" stroke="#FBBF24" stroke-width="4.5" stroke-linecap="round" />
+      `;
+      break;
+    case 'temple-gopuram':
+      inner = `
+        <rect x="-32" y="-22" width="64" height="22" fill="#9A3412" stroke="${ink}" stroke-width="2.2" />
+        <rect x="-25" y="-44" width="50" height="22" fill="#9A3412" stroke="${ink}" stroke-width="2.2" />
+        <rect x="-18" y="-66" width="36" height="22" fill="#9A3412" stroke="${ink}" stroke-width="2.2" />
+        <circle cx="0" cy="-72" r="5" fill="#FBBF24" />
+      `;
+      break;
+    case 'magic-aura': {
+      const rot = (animPhase * 360).toFixed(1);
+      const spokes = [0, 1, 2, 3, 4, 5]
+        .map((k) => {
+          const a = (k * Math.PI) / 3;
+          return `<line x1="${(Math.cos(a) * 28).toFixed(1)}" y1="${(Math.sin(a) * 28).toFixed(1)}" x2="${(Math.cos(a) * 44).toFixed(1)}" y2="${(Math.sin(a) * 44).toFixed(1)}" stroke="${col}" stroke-width="2.6" />`;
+        })
+        .join('');
+      inner = `
+        <g transform="rotate(${rot})">
+          <circle cx="0" cy="0" r="44" fill="none" stroke="${col}" stroke-width="2.6" />
+          <circle cx="0" cy="0" r="28" fill="none" stroke="${col}" stroke-width="2.6" />
+          ${spokes}
+        </g>
+      `;
+      break;
+    }
+    case 'spirit-wisp': {
+      const dx = (Math.cos(theta) * 12).toFixed(1);
+      const dy = (Math.sin(theta * 2) * 10).toFixed(1);
+      inner = `
+        <g transform="translate(${dx}, ${dy})">
+          <circle cx="0" cy="-10" r="48" fill="#A78BFA" fill-opacity="0.28" />
+          <path d="M 0 -34 C 14 -34 18 -14 12 4 Q 6 20 0 32 Q -6 20 -12 4 C -18 -14 -14 -34 0 -34 Z" fill="#F5F3FF" fill-opacity="0.86" />
+        </g>
+      `;
+      break;
+    }
+    case 'coconut-palm': {
+      const sway = Math.sin(theta) * 7;
+      const fronds = [-2, -1, 0, 1, 2]
+        .map((f) => `<path d="M ${sway.toFixed(1)} -58 Q ${(sway + f * 20).toFixed(1)} -76 ${(sway + f * 32).toFixed(1)} ${-44 + Math.abs(f) * 6}" fill="none" stroke="#16A34A" stroke-width="4.5" stroke-linecap="round" />`)
+        .join('');
+      inner = `<path d="M 0 52 Q -12 0 ${sway.toFixed(1)} -58" fill="none" stroke="#78350F" stroke-width="8" stroke-linecap="round" />${fronds}`;
+      break;
+    }
+    case 'houseboat': {
+      const hx = (Math.sin(theta) * 18).toFixed(1);
+      const hy = (Math.sin(theta * 2) * 4).toFixed(1);
+      inner = `
+        <g transform="translate(${hx}, ${hy})">
+          <polygon points="-58,0 58,0 42,18 -42,18" fill="#78350F" stroke="${ink}" stroke-width="2.4" stroke-linejoin="round" />
+          <path d="M -34 -2 A 34 22 0 0 1 34 -2 Z" fill="#D97706" stroke="${ink}" stroke-width="2.4" />
+        </g>
+      `;
+      break;
+    }
+    case 'campfire': {
+      const flk = (Math.sin(theta * 4) * 4).toFixed(1);
+      inner = `
+        <circle cx="0" cy="-14" r="46" fill="#FB923C" fill-opacity="0.34" />
+        <rect x="-24" y="4" width="48" height="8" fill="#78350F" stroke="${ink}" stroke-width="2" />
+        <path d="M -16 4 Q -8 ${(-32 - Number(flk)).toFixed(1)} 0 ${(-40 + Number(flk)).toFixed(1)} Q 10 -28 16 4 Z" fill="#F97316" />
+        <path d="M -8 4 Q 0 ${(-24 + Number(flk)).toFixed(1)} 8 4 Z" fill="#FEF08A" />
+      `;
+      break;
+    }
+    case 'rocket': {
+      const lift = (Math.sin(theta) * 8).toFixed(1);
+      inner = `
+        <g transform="translate(0, ${lift})">
+          <polygon points="-10,24 0,${(52 + Math.sin(theta * 5) * 7).toFixed(1)} 10,24" fill="#F97316" />
+          <path d="M 0 -46 Q 18 -14 14 24 L -14 24 Q -18 -14 0 -46 Z" fill="#F8FAFC" stroke="${ink}" stroke-width="2.4" />
+          <circle cx="0" cy="-8" r="6" fill="#DC2626" />
+        </g>
+      `;
+      break;
+    }
+    case 'planet-ringed':
+      inner = `
+        <circle cx="0" cy="0" r="32" fill="${col}" stroke="${ink}" stroke-width="2.4" />
+        <ellipse cx="0" cy="2" rx="56" ry="13" transform="rotate(-14 0 2)" fill="none" stroke="#FDE68A" stroke-width="4" />
+      `;
+      break;
+    case 'dna-helix':
+      inner = [-3, -2, -1, 0, 1, 2, 3]
+        .map((i) => {
+          const dy = i * 12;
+          const off = (Math.sin(theta * 2 + i * 0.9) * 18).toFixed(1);
+          const c2 = i % 2 === 0 ? '#38BDF8' : col;
+          return `<line x1="${-Number(off)}" y1="${dy}" x2="${off}" y2="${dy}" stroke="#94A3B8" stroke-width="2" /><circle cx="${-Number(off)}" cy="${dy}" r="4.5" fill="${c2}" /><circle cx="${off}" cy="${dy}" r="4.5" fill="${c2}" />`;
+        })
+        .join('');
+      break;
+    case 'microscope':
+      inner = `
+        <rect x="-20" y="20" width="40" height="8" fill="#475569" stroke="${ink}" stroke-width="2" />
+        <path d="M 0 20 Q 22 0 4 -26" fill="none" stroke="#CBD5E1" stroke-width="7" stroke-linecap="round" />
+        <line x1="4" y1="-26" x2="-10" y2="-4" stroke="#38BDF8" stroke-width="5" stroke-linecap="round" />
+      `;
+      break;
+    case 'gear-machine': {
+      const rot = (animPhase * 360).toFixed(1);
+      const spokes = [0, 1, 2, 3, 4, 5, 6, 7]
+        .map((g) => {
+          const a = (g * Math.PI) / 4;
+          return `<line x1="${(Math.cos(a) * 22).toFixed(1)}" y1="${(Math.sin(a) * 22).toFixed(1)}" x2="${(Math.cos(a) * 32).toFixed(1)}" y2="${(Math.sin(a) * 32).toFixed(1)}" stroke="${col}" stroke-width="4" />`;
+        })
+        .join('');
+      inner = `<g transform="rotate(${rot})"><circle cx="0" cy="0" r="24" fill="none" stroke="${col}" stroke-width="4" />${spokes}</g>`;
+      break;
+    }
+    case 'bookshelf': {
+      const cols = ['#DC2626', '#2563EB', '#059669', '#D97706', '#7C3AED'];
+      const books = [0, 1]
+        .flatMap((row) =>
+          [0, 1, 2, 3, 4].map(
+            (b) => `<rect x="${-30 + b * 12}" y="${-34 + row * 40}" width="10" height="30" fill="${cols[(b + row * 2) % cols.length]}" stroke="${ink}" stroke-width="1.5" />`
+          )
+        )
+        .join('');
+      inner = `<rect x="-38" y="-42" width="76" height="84" fill="#78350F" stroke="${ink}" stroke-width="2.4" />${books}`;
+      break;
+    }
+    case 'royal-throne':
+      inner = `
+        <rect x="-24" y="-46" width="48" height="66" fill="#991B1B" stroke="#FBBF24" stroke-width="3.5" />
+        <rect x="-28" y="4" width="56" height="16" fill="#FBBF24" stroke="${ink}" stroke-width="2" />
+      `;
+      break;
+    case 'banyan-tree':
+      inner = `
+        <rect x="-10" y="-18" width="20" height="62" fill="#5C3A21" stroke="${ink}" stroke-width="2.2" />
+        ${[-28, -18, 18, 28].map((rx) => `<line x1="${rx}" y1="-18" x2="${rx}" y2="42" stroke="#78350F" stroke-width="2.4" />`).join('')}
+        <circle cx="-22" cy="-26" r="26" fill="#15803D" stroke="${ink}" stroke-width="2.2" />
+        <circle cx="22" cy="-26" r="26" fill="#15803D" stroke="${ink}" stroke-width="2.2" />
+        <circle cx="0" cy="-44" r="32" fill="#15803D" stroke="${ink}" stroke-width="2.2" />
+      `;
+      break;
+    case 'lightning-storm':
+      inner = `
+        <circle cx="-16" cy="-24" r="20" fill="#475569" />
+        <circle cx="12" cy="-26" r="24" fill="#475569" />
+        <circle cx="32" cy="-20" r="16" fill="#475569" />
+        ${Math.sin(theta * 4) > 0 ? `<polyline points="4,-10 -8,12 6,12 -6,36" fill="none" stroke="#FDE047" stroke-width="4" stroke-linejoin="round" />` : ''}
+      `;
+      break;
+    case 'bridge-arch':
+      inner = `<path d="M -64 24 L -64 -10 L 64 -10 L 64 24 L 36 24 A 36 36 0 0 0 -36 24 Z" fill="#94A3B8" stroke="${ink}" stroke-width="2.4" stroke-linejoin="round" />`;
+      break;
+    case 'mountain-peak':
+      inner = `
+        <polygon points="-48,32 0,-44 48,32" fill="#64748B" stroke="${ink}" stroke-width="2.4" stroke-linejoin="round" />
+        <polygon points="-15,-20 0,-44 15,-20" fill="#F8FAFC" />
+      `;
+      break;
+    case 'spice-vessel':
+    default:
+      inner = `
+        <ellipse cx="0" cy="12" rx="24" ry="18" fill="#B45309" stroke="${ink}" stroke-width="2.4" />
+        <circle cx="-6" cy="-4" r="9" fill="#F59E0B" />
+        <circle cx="6" cy="-3" r="8" fill="#F59E0B" />
+      `;
+      break;
+  }
+
+  return `<g transform="translate(${x}, ${y}) scale(${s.toFixed(2)})">${inner}</g>`;
+}
+
+function renderAnimatedMotifsSvg(
+  motifs: AnimatedVectorMotif[] | undefined,
+  width: number,
+  height: number,
+  animPhase: number
+): string {
+  if (!motifs || motifs.length === 0) return '';
+  const sx = width / 1280;
+  const sy = height / 720;
+  const sMin = Math.min(sx, sy);
+
+  return motifs
+    .slice(0, 6)
+    .map((m, i) => {
+      const speed = m.speed ?? 1;
+      const amp = m.amplitude ?? 32;
+      const t = animPhase * Math.PI * 2 * speed + i * 0.9;
+      let dx = 0;
+      let dy = 0;
+      let scalePulse = 1;
+
+      switch (m.motion) {
+        case 'sway':
+          dx = Math.sin(t) * amp * sx;
+          dy = Math.cos(t * 0.5) * amp * 0.25 * sy;
+          break;
+        case 'orbit':
+          dx = Math.cos(t) * amp * sx;
+          dy = Math.sin(t) * amp * 0.65 * sy;
+          break;
+        case 'rise':
+          dx = Math.sin(t) * amp * 0.4 * sx;
+          dy = -((animPhase * speed) % 1) * amp * 2.0 * sy;
+          break;
+        case 'glide-x':
+          dx = Math.sin(t) * amp * 1.5 * sx;
+          dy = Math.sin(t * 0.5) * amp * 0.2 * sy;
+          break;
+        case 'pulse':
+          scalePulse = 1 + 0.14 * Math.sin(t);
+          break;
+        case 'float':
+        default:
+          dx = Math.sin(t * 0.7) * amp * 0.45 * sx;
+          dy = Math.sin(t) * amp * 0.65 * sy;
+          break;
+      }
+
+      const op = Math.max(0.08, Math.min(0.85, m.opacity ?? 0.38)).toFixed(2);
+      const fill = m.fill && m.fill !== 'none' ? sanitizeHexColor(m.fill, '#F59E0B') : 'none';
+      const strokeAttr = m.stroke ? `stroke="${sanitizeHexColor(m.stroke, '#F8FAFC')}" stroke-width="${(2 * sMin).toFixed(1)}"` : '';
+      const cx = ((m.cx ?? 640) * sx + dx).toFixed(1);
+      const cy = ((m.cy ?? 320) * sy + dy).toFixed(1);
+
+      if (m.shape === 'circle') {
+        const r = Math.max(3, (m.r ?? 36) * sMin * scalePulse).toFixed(1);
+        return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${fill}" ${strokeAttr} opacity="${op}" />`;
+      }
+      if (m.shape === 'ellipse') {
+        const rx = Math.max(4, (m.rx ?? 80) * sx * scalePulse).toFixed(1);
+        const ry = Math.max(4, (m.ry ?? 36) * sy * scalePulse).toFixed(1);
+        return `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="${fill}" ${strokeAttr} opacity="${op}" />`;
+      }
+      if (m.shape === 'path' && m.dOrPoints) {
+        return `<path d="${m.dOrPoints}" fill="${fill}" ${strokeAttr} opacity="${op}" transform="translate(${dx.toFixed(1)}, ${dy.toFixed(1)}) scale(${(sx * scalePulse).toFixed(3)}, ${(sy * scalePulse).toFixed(3)})" />`;
+      }
+      if (m.shape === 'polygon' && m.dOrPoints) {
+        return `<polygon points="${m.dOrPoints}" fill="${fill}" ${strokeAttr} opacity="${op}" transform="translate(${dx.toFixed(1)}, ${dy.toFixed(1)}) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})" />`;
+      }
+      return '';
+    })
+    .join('');
+}
+
+function renderEnvironmentEffectSvg(
+  effect: AnimationEffectType | undefined,
+  width: number,
+  height: number,
+  animPhase: number,
+  accent: string,
+  seed: number
+): string {
+  if (!effect) return '';
+  const theta = animPhase * Math.PI * 2;
+  switch (effect) {
+    case 'rain-streaks':
+      return Array.from({ length: 34 }, (_, i) => {
+        const px = Math.round(((i * 97 + seed * 43 + animPhase * width * 0.35) % (width + 80)) - 40);
+        const py = Math.round(((i * 73 + animPhase * height * 2.4) % (height + 80)) - 40);
+        return `<line x1="${px}" y1="${py}" x2="${px - 10}" y2="${py + 26}" stroke="#BAE6FD" stroke-opacity="0.34" stroke-width="1.5" />`;
+      }).join('');
+    case 'ember-sparks':
+      return Array.from({ length: 22 }, (_, i) => {
+        const rx = Math.round(((Math.sin(i * 1.3 + theta) * 0.04 + ((i * 0.173) % 1)) * width) % width);
+        const ry = Math.round((1 - ((animPhase + i * 0.09) % 1)) * height);
+        const r = (1.6 + (i % 3) * 1.4).toFixed(1);
+        return `<circle cx="${rx}" cy="${ry}" r="${r}" fill="${i % 2 === 0 ? accent : '#FDBA74'}" fill-opacity="0.72" />`;
+      }).join('');
+    case 'mist-drift':
+      return Array.from({ length: 4 }, (_, i) => {
+        const x = Math.round((((animPhase + i * 0.25) % 1.2) - 0.1) * width);
+        const y = Math.round(height * (0.56 + i * 0.1));
+        return `<ellipse cx="${x}" cy="${y}" rx="${Math.round(width * 0.28)}" ry="${Math.round(height * 0.09)}" fill="#E2E8F0" fill-opacity="0.14" />`;
+      }).join('');
+    case 'water-ripples':
+      return Array.from({ length: 6 }, (_, i) => {
+        const cyc = (animPhase + i * 0.17) % 1;
+        const cx = Math.round(width * (0.18 + ((i * 0.19) % 0.68)));
+        const cy = Math.round(height * (0.69 + (i % 3) * 0.07));
+        return `<ellipse cx="${cx}" cy="${cy}" rx="${Math.round(20 + cyc * 95)}" ry="${Math.round(6 + cyc * 22)}" fill="none" stroke="#7DD3FC" stroke-opacity="${((1 - cyc) * 0.42).toFixed(2)}" stroke-width="1.6" />`;
+      }).join('');
+    case 'circuit-pulses':
+      return Array.from({ length: 5 }, (_, i) => {
+        const y = Math.round(height * (0.18 + i * 0.16));
+        const px = Math.round(((animPhase + i * 0.23) % 1) * width);
+        return `<line x1="0" y1="${y}" x2="${width}" y2="${y}" stroke="${accent}" stroke-opacity="0.22" stroke-width="1.2" /><circle cx="${px}" cy="${y}" r="4.5" fill="${accent}" fill-opacity="0.82" />`;
+      }).join('');
+    case 'sunbeams':
+    case 'starfield':
+    case 'fireflies':
+    default:
+      return Array.from({ length: 16 }, (_, i) => {
+        const mx = Math.round((((i + animPhase) / 16) * (width + 40)) % (width + 40)) - 20;
+        const my = Math.round(height * (0.28 + ((i * 0.13) % 0.56)) + Math.sin(theta * 2 + i) * 16);
+        const ma = (0.3 + 0.55 * Math.abs(Math.sin(theta * 2 + i * 1.4))).toFixed(2);
+        return `<circle cx="${mx}" cy="${my}" r="${(2 + (i % 3) * 1.2).toFixed(1)}" fill="${i % 2 === 0 ? accent : '#FEF9C3'}" fill-opacity="${ma}" />`;
+      }).join('');
+  }
 }
 
 export function buildCharacter2dSceneSvg(params: KeyframeSvgParams): string {
@@ -920,6 +1477,60 @@ export function buildCharacter2dSceneSvg(params: KeyframeSvgParams): string {
       <line x1="${Math.round(boardX + boardW * 0.52)}" y1="${Math.round(boardY + boardH * 0.54)}" x2="${Math.round(boardX + boardW * 0.8)}" y2="${Math.round(boardY + boardH * 0.54)}" stroke="#F8FAFC" stroke-opacity="0.5" stroke-width="2.2" />
       <line x1="${Math.round(boardX + boardW * 0.52)}" y1="${Math.round(boardY + boardH * 0.72)}" x2="${Math.round(boardX + boardW * 0.74)}" y2="${Math.round(boardY + boardH * 0.72)}" stroke="#F8FAFC" stroke-opacity="0.5" stroke-width="2.2" />
     `;
+  } else if (plan.setting === 'church') {
+    const cx = Math.round(width * 0.62);
+    const cy = horizonY + 4;
+    const cw = Math.round(width * 0.28);
+    const bellSway = (Math.sin(theta * 2) * 8).toFixed(1);
+    landmarkSvg = `
+      <rect x="${cx}" y="${cy - 122}" width="${cw}" height="126" fill="${isChalk ? '#334155' : '#FAF5EB'}" stroke="${ink}" stroke-width="2.8" />
+      <polygon points="${cx - 12},${cy - 122} ${Math.round(cx + cw / 2)},${cy - 188} ${cx + cw + 12},${cy - 122}" fill="#7C2D12" stroke="${ink}" stroke-width="2.8" stroke-linejoin="round" />
+      <line x1="${Math.round(cx + cw / 2)}" y1="${cy - 216}" x2="${Math.round(cx + cw / 2)}" y2="${cy - 184}" stroke="#FBBF24" stroke-width="5" stroke-linecap="round" />
+      <line x1="${Math.round(cx + cw / 2) - 10}" y1="${cy - 204}" x2="${Math.round(cx + cw / 2) + 10}" y2="${cy - 204}" stroke="#FBBF24" stroke-width="5" stroke-linecap="round" />
+      <circle cx="${Math.round(cx + cw / 2)}" cy="${cy - 134}" r="12" fill="#FDE047" fill-opacity="0.4" />
+      <g transform="translate(${Math.round(cx + cw / 2)}, ${cy - 136}) rotate(${bellSway})">
+        <path d="M -8 0 L 8 0 L 11 14 L -11 14 Z" fill="#D97706" stroke="${ink}" stroke-width="2" />
+      </g>
+      <path d="M ${Math.round(cx + cw / 2) - 22} ${cy} L ${Math.round(cx + cw / 2) - 22} ${cy - 64} A 22 22 0 0 1 ${Math.round(cx + cw / 2) + 22} ${cy - 64} L ${Math.round(cx + cw / 2) + 22} ${cy} Z" fill="#78350F" stroke="${ink}" stroke-width="2.6" />
+    `;
+  } else if (plan.setting === 'village') {
+    const huts = [0, 1]
+      .map((h) => {
+        const hx = Math.round(width * (0.58 + h * 0.2));
+        const hy = horizonY + 4;
+        return `
+          <rect x="${hx}" y="${hy - 62}" width="96" height="62" fill="#F5E6CA" stroke="${ink}" stroke-width="2.6" />
+          <polygon points="${hx - 14},${hy - 62} ${hx + 48},${hy - 110} ${hx + 110},${hy - 62}" fill="#B45309" stroke="${ink}" stroke-width="2.6" stroke-linejoin="round" />
+          <rect x="${hx + 34}" y="${hy - 40}" width="24" height="40" fill="#78350F" stroke="${ink}" stroke-width="2.2" />
+        `;
+      })
+      .join('');
+    landmarkSvg = huts;
+  } else if (plan.setting === 'mountain') {
+    landmarkSvg = [0, 1, 2]
+      .map((m) => {
+        const mx = Math.round(width * (0.18 + m * 0.3));
+        const mh = 170 + (m % 2) * 55;
+        return `
+          <polygon points="${mx - 140},${horizonY + 12} ${mx},${horizonY - mh} ${mx + 140},${horizonY + 12}" fill="${isNight ? '#334155' : '#64748B'}" stroke="${ink}" stroke-width="2.6" stroke-linejoin="round" />
+          <polygon points="${mx - 42},${horizonY - Math.round(mh * 0.68)} ${mx},${horizonY - mh} ${mx + 42},${horizonY - Math.round(mh * 0.68)}" fill="#F8FAFC" />
+        `;
+      })
+      .join('');
+  } else if (plan.setting === 'laboratory') {
+    const lx = Math.round(width * 0.56);
+    const ly = horizonY - 2;
+    const lw = Math.round(width * 0.34);
+    const bubbleY = (-12 - (animPhase * 22)).toFixed(1);
+    landmarkSvg = `
+      <rect x="${lx}" y="${ly - 52}" width="${lw}" height="56" fill="#475569" stroke="${ink}" stroke-width="2.6" />
+      <rect x="${lx + 24}" y="${ly - 122}" width="110" height="66" rx="6" fill="#0F172A" stroke="#94A3B8" stroke-width="3" />
+      <polyline points="${lx + 36},${ly - 88} ${lx + 56},${ly - 102} ${lx + 76},${ly - 78} ${lx + 96},${ly - 96} ${lx + 118},${ly - 88}" fill="none" stroke="#38BDF8" stroke-width="2.8" />
+      <g transform="translate(${lx + lw - 62}, ${ly - 54})">
+        <path d="M -6 -32 L 6 -32 L 18 0 L -18 0 Z" fill="#38BDF8" fill-opacity="0.72" stroke="${ink}" stroke-width="2.2" />
+        <circle cx="0" cy="${bubbleY}" r="3.5" fill="#E0F2FE" />
+      </g>
+    `;
   }
 
   // Terrain details: water specular + seamless rolling wave crests OR swaying grass tufts + atmospheric motes
@@ -947,14 +1558,25 @@ export function buildCharacter2dSceneSvg(params: KeyframeSvgParams): string {
     }).join('');
   }
 
-  const moteSpacing = (width + 40) / 14;
-  const motesSvg = Array.from({ length: 14 }, (_, m) => {
-    const mx = Math.round(((m + animPhase) * moteSpacing) % (width + 40)) - 20;
-    const my = Math.round(height * (0.35 + ((m * 0.13) % 0.52)) + Math.sin(theta * 2 + m) * 16);
-    const ma = (0.25 + 0.5 * Math.abs(Math.sin(theta + m * 1.7))).toFixed(2);
-    const mColor = isNight || isGolden ? '#FDE047' : '#FFFFFF';
-    return `<circle cx="${mx}" cy="${my}" r="${(1.8 + (m % 2) * 1.3).toFixed(1)}" fill="${mColor}" fill-opacity="${ma}" />`;
-  }).join('');
+  const storyObjectsSvg = Array.isArray(plan.storyObjects)
+    ? plan.storyObjects
+        .slice(0, 4)
+        .map((obj) => renderStoryObjectSvg(obj, width, height, animPhase, ink, accent))
+        .join('')
+    : '';
+
+  const motifsSvg = renderAnimatedMotifsSvg(params.animationPlan?.animatedMotifs, width, height, animPhase);
+
+  const motesSvg = params.animationPlan?.environmentEffect
+    ? renderEnvironmentEffectSvg(params.animationPlan.environmentEffect, width, height, animPhase, accent, scene.sceneNumber)
+    : Array.from({ length: 14 }, (_, m) => {
+        const moteSpacing = (width + 40) / 14;
+        const mx = Math.round(((m + animPhase) * moteSpacing) % (width + 40)) - 20;
+        const my = Math.round(height * (0.35 + ((m * 0.13) % 0.52)) + Math.sin(theta * 2 + m) * 16);
+        const ma = (0.25 + 0.5 * Math.abs(Math.sin(theta + m * 1.7))).toFixed(2);
+        const mColor = isNight || isGolden ? '#FDE047' : '#FFFFFF';
+        return `<circle cx="${mx}" cy="${my}" r="${(1.8 + (m % 2) * 1.3).toFixed(1)}" fill="${mColor}" fill-opacity="${ma}" />`;
+      }).join('');
 
   const actorsMarkup = plan.characters
     .slice(0, 2)
@@ -1011,8 +1633,10 @@ export function buildCharacter2dSceneSvg(params: KeyframeSvgParams): string {
   ${landmarkSvg}
   <path d="M 0 ${Math.round(height * 0.71)} Q ${Math.round(width * 0.5)} ${Math.round(height * 0.68)} ${width} ${Math.round(height * 0.72)} L ${width} ${height} L 0 ${height} Z" fill="url(#groundGrad)" ${isWatercolor ? '' : `stroke="${ink}" stroke-width="3"`} />
   ${terrainDetailSvg}
-  ${motesSvg}
+  ${storyObjectsSvg}
+  ${motifsSvg}
   ${actorsMarkup}
+  ${motesSvg}
   <rect width="${width}" height="${height}" fill="url(#sceneVig)" />
   <rect x="24" y="22" width="${Math.min(width - 310, Math.max(220, safeBadge.length * 9 + 40))}" height="34" rx="8" fill="#FFFBEB" fill-opacity="0.92" stroke="${ink}" stroke-width="2.4" />
   <text x="40" y="44" fill="#1E1A17" font-family="Noto Sans Malayalam, Liberation Sans, sans-serif" font-size="14" font-weight="700">${safeBadge}</text>

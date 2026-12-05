@@ -390,6 +390,7 @@ interface GeneratedArtSpec {
   layoutVariant: ScenePromptAsset['layoutVariant'];
   artStyle?: ArtStyle;
   environmentEffect?: SceneAnimationPlan['environmentEffect'];
+  animatedMotifs?: SceneAnimationPlan['animatedMotifs'];
   videoQueries?: string[];
   stockQueries?: string[];
   characterScene?: Partial<CharacterScenePlan>;
@@ -407,25 +408,46 @@ export async function statelessAssets(params: {
   try {
     resp = await generateLiteContentWithFreeFallback({
       contents: `You are a 2D Animation Director & Character Designer.
-Design ${storyboard.length} hand-drawn 2D animated character scenes for this Storyboard:
+Design ${storyboard.length} hand-drawn 2D animated scenes that match the EXACT story, setting, characters, clothing, props, weather, and action of each scene below.
+Do NOT repeat generic defaults — every scene must visually depict what happens in its Narration and Visual Description!
+
 Project: ${masterPlan.projectTitle}
+Thesis: ${masterPlan.thesis}
 Visual Tone: ${masterPlan.visualTone}
 Asset Style: ${masterPlan.agentDirectives.assetStyle}
 Aspect Ratio: ${aspectRatio}
+
 Scenes:
-${storyboard.map((s) => `Scene ${s.sceneNumber}: ${s.title} — ${s.visualDescription}`).join('\n')}
+${storyboard
+  .map(
+    (s) =>
+      `Scene ${s.sceneNumber} (${s.title}):
+  Visual: ${s.visualDescription}
+  Narration: ${s.narration}
+  Camera: ${s.cameraDirection}`
+  )
+  .join('\n\n')}
 
 For each scene, return JSON matching the schema:
 - cameraMotion: "zoom-in" | "zoom-out" | "pan-left" | "pan-right" | "drift"
 - layoutVariant: "editorial-split" | "metric-spotlight" | "timeline-frame" | "quote-card" | "diagram-grid"
 - artStyle: "cinematic-film" | "oil-painting" | "watercolor-wash" | "mythic-glow" | "editorial-duo" | "noir-etching"
-- environmentEffect: "mist-drift" | "rain-streaks" | "ember-sparks" | "fireflies" | "starfield" | "water-ripples" | "sunbeams" | "circuit-pulses"
-- colorPalette: exactly 3 hex colors [deepBackgroundHex, secondarySurfaceHex, vibrantAccentHex]
+- environmentEffect: choose the exact atmosphere matching the scene ("mist-drift" | "rain-streaks" | "ember-sparks" | "fireflies" | "starfield" | "water-ripples" | "sunbeams" | "circuit-pulses")
+- animatedMotifs: 2 to 4 simple animated accent elements in 1280x720 coordinates matching the scene (shape: "circle"|"ellipse", cx: 0..1280, cy: 0..720, r, rx, ry, fill hex, opacity 0.15..0.65, motion: "float"|"sway"|"orbit"|"rise"|"glide-x"|"pulse", amplitude: 12..60)
+- colorPalette: exactly 3 hex colors [deepBackgroundHex, secondarySurfaceHex, vibrantAccentHex] fitting that scene's mood
 - characterScene:
   - drawingStyle: "storybook-ink" | "watercolor-2d" | "cel-cartoon" | "chalk-sketch"
-  - setting: "harbor" | "forest" | "palace" | "workshop" | "cosmos" | "classroom" | "city" | "temple"
+  - setting: exact scene place ("harbor" | "forest" | "palace" | "workshop" | "cosmos" | "classroom" | "city" | "temple" | "church" | "village" | "mountain" | "laboratory")
   - timeOfDay: "dawn" | "day" | "golden-hour" | "night"
-  - characters: 1-2 drawn 2D characters with name, archetype ("narrator"|"explorer"|"scholar"|"artisan"|"monarch"|"scientist"|"astronaut"|"guide"), action ("speaking"|"walking"|"pointing"|"thinking"|"celebrating"|"rowing"|"observing"), facing ("left"|"right"), outfitColor (hex), headwear ("short"|"long"|"turban"|"crown"|"helmet"|"hat"|"bun"), prop ("none"|"scroll"|"lantern"|"book"|"telescope"|"staff"|"tools"|"ship-wheel"), speechCue (2-4 word short bubble)
+  - storyObjects: 2 to 3 key background/foreground props matching the exact scene content from ["oil-lamp","church-altar","temple-gopuram","magic-aura","spirit-wisp","coconut-palm","houseboat","campfire","mountain-peak","rocket","planet-ringed","dna-helix","microscope","gear-machine","bookshelf","royal-throne","bridge-arch","banyan-tree","lightning-storm","spice-vessel"] with xNorm (0.12..0.88), yNorm (0.25..0.78), scale (0.75..1.35)
+  - characters: 1-2 specific story characters (not generic narrators unless the scene has a narrator) with:
+    - name, archetype ("narrator"|"explorer"|"scholar"|"artisan"|"monarch"|"scientist"|"astronaut"|"guide"|"priest"|"mystic"|"warrior")
+    - action ("speaking"|"walking"|"pointing"|"thinking"|"celebrating"|"rowing"|"observing"|"blessing"|"casting"|"working")
+    - facing ("left"|"right"), poseX (0.22..0.78)
+    - outfitColor (hex), outfitStyle ("tunic"|"robe"|"suit"|"armor"|"drape"), facialHair ("none"|"beard"|"mustache")
+    - headwear ("short"|"long"|"turban"|"crown"|"helmet"|"hat"|"bun"|"hood"|"mitre"|"veil")
+    - prop ("none"|"scroll"|"lantern"|"book"|"telescope"|"staff"|"tools"|"ship-wheel"|"cross"|"lamp-oil"|"wand"|"flask"|"sword"|"document")
+    - speechCue (2-4 word crisp phrase reflecting this scene's narration)
 - videoQueries & stockQueries: 2 concise English search phrases each
 - masterPrompt, negativePrompt, lightingMood`,
       config: {
@@ -444,12 +466,44 @@ For each scene, return JSON matching the schema:
               layoutVariant: { type: Type.STRING },
               artStyle: { type: Type.STRING },
               environmentEffect: { type: Type.STRING },
+              animatedMotifs: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    shape: { type: Type.STRING },
+                    cx: { type: Type.NUMBER },
+                    cy: { type: Type.NUMBER },
+                    r: { type: Type.NUMBER },
+                    rx: { type: Type.NUMBER },
+                    ry: { type: Type.NUMBER },
+                    fill: { type: Type.STRING },
+                    opacity: { type: Type.NUMBER },
+                    motion: { type: Type.STRING },
+                    amplitude: { type: Type.NUMBER },
+                  },
+                  required: ['shape', 'cx', 'cy', 'motion'],
+                },
+              },
               characterScene: {
                 type: Type.OBJECT,
                 properties: {
                   drawingStyle: { type: Type.STRING },
                   setting: { type: Type.STRING },
                   timeOfDay: { type: Type.STRING },
+                  storyObjects: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        kind: { type: Type.STRING },
+                        xNorm: { type: Type.NUMBER },
+                        yNorm: { type: Type.NUMBER },
+                        scale: { type: Type.NUMBER },
+                      },
+                      required: ['kind', 'xNorm', 'yNorm'],
+                    },
+                  },
                   characters: {
                     type: Type.ARRAY,
                     items: {
@@ -459,7 +513,10 @@ For each scene, return JSON matching the schema:
                         archetype: { type: Type.STRING },
                         action: { type: Type.STRING },
                         facing: { type: Type.STRING },
+                        poseX: { type: Type.NUMBER },
                         outfitColor: { type: Type.STRING },
+                        outfitStyle: { type: Type.STRING },
+                        facialHair: { type: Type.STRING },
                         headwear: { type: Type.STRING },
                         prop: { type: Type.STRING },
                         speechCue: { type: Type.STRING },
@@ -468,7 +525,7 @@ For each scene, return JSON matching the schema:
                     },
                   },
                 },
-                required: ['drawingStyle', 'setting', 'timeOfDay', 'characters'],
+                required: ['drawingStyle', 'setting', 'timeOfDay', 'storyObjects', 'characters'],
               },
               videoQueries: { type: Type.ARRAY, items: { type: Type.STRING } },
               stockQueries: { type: Type.ARRAY, items: { type: Type.STRING } },
@@ -568,7 +625,7 @@ For each scene, return JSON matching the schema:
           ]);
 
       const animationPlan = sanitizeAnimationPlan(
-        { environmentEffect: spec?.environmentEffect },
+        { environmentEffect: spec?.environmentEffect, animatedMotifs: spec?.animatedMotifs },
         palette[2],
         i
       );
@@ -590,6 +647,7 @@ For each scene, return JSON matching the schema:
             ? stockVideo.credit
             : stockMatch?.credit || 'AI Animated Scene',
         characterScene,
+        animationPlan,
       });
       const svgDataUrl = `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`;
 
