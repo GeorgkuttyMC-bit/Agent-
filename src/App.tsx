@@ -124,7 +124,7 @@ function buildInitialStages(): Record<AgentStageId, AgentStageState> {
     video: {
       id: 'video',
       label: 'Video Agent',
-      subtitle: 'Haiper · PixVerse · LTX · Pika · Hailuo · Kling',
+      subtitle: '2D Animation · Wick · Pencil2D · AI Video',
       status: 'idle',
     },
     editing: { id: 'editing', label: 'Editing Agent', subtitle: 'FFmpeg / Composer', status: 'idle' },
@@ -403,7 +403,12 @@ export default function App() {
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ masterPlan, storyboard, aspectRatio: payload.aspectRatio }),
+          body: JSON.stringify({
+            masterPlan,
+            storyboard,
+            aspectRatio: payload.aspectRatio,
+            videoProvider: payload.videoProvider,
+          }),
         },
         (msg) => markStage('asset', 'running', msg)
       ).catch((err) => {
@@ -475,7 +480,7 @@ export default function App() {
         markStage(
           'video',
           'running',
-          `Animating scene ${scene.sceneNumber}/${storyboard.length}${asset.stockVideoUrl ? ' (stock video)' : ' (AI layers)'}...`
+          `Animating scene ${scene.sceneNumber}/${storyboard.length}${asset.stockVideoUrl ? ' (stock video)' : asset.characterScene ? ' (2D characters)' : ' (AI layers)'}...`
         );
         const clip = await synthesizeSceneClipInBrowser({
           scene,
@@ -487,21 +492,24 @@ export default function App() {
         updateLocalRun((r) => ({ ...r, videoClips: [...videoClips] }));
       }
       const stockCount = videoClips.filter((c) => c.sourceType === 'stock-video').length;
-      const animCount = videoClips.length - stockCount;
+      const char2dCount = videoClips.filter((c) => c.sourceType === '2d-character').length;
+      const animCount = Math.max(0, videoClips.length - stockCount - char2dCount);
       markStage(
         'video',
         'completed',
-        `Rendered ${videoClips.length} animated clips (${stockCount} free stock video, ${animCount} AI layered animation).`
+        `Rendered ${videoClips.length} animated clips (${char2dCount} 2D drawn character, ${stockCount} stock video, ${animCount} AI layered).`
       );
 
       // 6. Editing Agent & Final Video Assembly
-      markStage('editing', 'running', 'Compositing audio, visuals, and captions...');
+      markStage('editing', 'running', 'Compositing 1s cinematic poster intro, audio, visuals, and captions...');
       const finalVideo = await assembleFinalVideoInBrowser({
         storyboard,
         assets,
         voiceovers,
         aspectRatio: payload.aspectRatio,
         burnSubtitles: payload.burnSubtitles,
+        masterPlan,
+        language: payload.language,
       });
       updateLocalRun((r) => ({ ...r, finalVideo, status: 'completed' }));
       markStage('editing', 'completed', `Assembled ${finalVideo.chapters.length} synced scenes.`);
@@ -606,6 +614,8 @@ export default function App() {
         voiceovers: updatedVoiceovers,
         aspectRatio: activeRun.input.aspectRatio,
         burnSubtitles: activeRun.input.burnSubtitles,
+        masterPlan: activeRun.masterPlan,
+        language: activeRun.input.language || 'en',
       });
       updateLocalRun((r) => ({
         ...r,
@@ -664,6 +674,8 @@ export default function App() {
         voiceovers: activeRun.voiceovers,
         aspectRatio: activeRun.input.aspectRatio,
         burnSubtitles: activeRun.input.burnSubtitles,
+        masterPlan: activeRun.masterPlan,
+        language: activeRun.input.language || 'en',
       });
       updateLocalRun((r) => ({ ...r, assets: updatedAssets, videoClips: updatedClips, finalVideo }));
       return;

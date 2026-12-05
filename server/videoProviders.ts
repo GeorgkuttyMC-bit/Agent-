@@ -4,14 +4,17 @@ import type {
   AspectRatio,
   ScenePromptAsset,
   ServerCapabilities,
+  StoryboardScene,
   VideoProvider,
 } from '../src/types/pipeline.ts';
 import {
   checkFfmpegAvailable,
   probeMediaDuration,
+  renderCharacterCelClip,
   renderMotionClip,
   renderStockVideoClip,
 } from './ffmpegEngine.ts';
+import { renderCharacter2dCelFrames } from './svgRenderer.ts';
 
 const ALLOWED_VIDEO_HOSTS = new Set(['upload.wikimedia.org', 'images-assets.nasa.gov']);
 
@@ -52,20 +55,59 @@ export async function getServerCapabilities(): Promise<ServerCapabilities> {
   const ffmpegAvailable = isVercel ? false : await checkFfmpegAvailable();
   const serverlessMode = isVercel || !ffmpegAvailable;
   const videoPipelineAvailable = ffmpegAvailable || serverlessMode;
-  const fallbackEngineLabel = ffmpegAvailable ? 'FFmpeg' : 'Browser Canvas';
+  const fallbackEngineLabel = ffmpegAvailable ? 'FFmpeg 2D' : 'Browser 2D Canvas';
 
   return {
     geminiConfigured: Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim()),
     ffmpegAvailable,
     serverlessMode,
     providers: {
+      'character-2d': {
+        available: videoPipelineAvailable,
+        label: '2D Drawn Character Animation',
+        freeTier: 'Free · Built-in',
+        note: `Automatic hand-drawn 2D character animation (${fallbackEngineLabel}) + 1s cinematic poster`,
+      },
       'motion-synthesis': {
         available: videoPipelineAvailable,
         label: ffmpegAvailable ? 'Free Stock Video + FFmpeg Animation' : 'Free Stock Video + AI Canvas Animation',
         freeTier: 'Free · Built-in',
-        note: ffmpegAvailable
-          ? 'Automatic free Wikimedia/NASA stock video + FFmpeg multi-layer animation'
-          : 'Automatic free Wikimedia/NASA stock video + 30fps AI Canvas animation',
+        note: 'Automatic free Wikimedia/NASA stock video + multi-layer animation',
+      },
+      wick: {
+        available: videoPipelineAvailable,
+        label: 'Wick Editor',
+        freeTier: '100% Free · Browser',
+        webUrl: 'https://www.wickeditor.com/editor/',
+        note: `Open-source web 2D animation studio · SVG export + ${fallbackEngineLabel} fallback`,
+      },
+      animaker: {
+        available: videoPipelineAvailable,
+        label: 'Animaker',
+        freeTier: 'Free Tier · Web',
+        webUrl: 'https://www.animaker.com',
+        note: `Free online 2D character video maker · Prompts + ${fallbackEngineLabel} fallback`,
+      },
+      pencil2d: {
+        available: videoPipelineAvailable,
+        label: 'Pencil2D',
+        freeTier: '100% Free · App',
+        webUrl: 'https://www.pencil2d.org',
+        note: `Free open-source desktop 2D hand-drawn animation app · Prompts + ${fallbackEngineLabel}`,
+      },
+      opentoonz: {
+        available: videoPipelineAvailable,
+        label: 'OpenToonz',
+        freeTier: '100% Free · App',
+        webUrl: 'https://opentoonz.github.io/e/',
+        note: `Free 2D cel animation studio software · Prompts + ${fallbackEngineLabel}`,
+      },
+      canva: {
+        available: videoPipelineAvailable,
+        label: 'Canva Video',
+        freeTier: 'Free Tier · Web/App',
+        webUrl: 'https://www.canva.com',
+        note: `Free 2D illustrated video maker · Prompts + ${fallbackEngineLabel}`,
       },
       haiper: {
         available: videoPipelineAvailable,
@@ -116,6 +158,8 @@ export async function getServerCapabilities(): Promise<ServerCapabilities> {
 export interface GenerateSceneVideoParams {
   provider: VideoProvider;
   asset: ScenePromptAsset;
+  scene?: StoryboardScene;
+  projectTitle?: string;
   runDir: string;
   durationSec: number;
   aspectRatio: AspectRatio;
@@ -127,13 +171,13 @@ export interface GeneratedSceneVideoResult {
   width: number;
   height: number;
   fps: number;
-  sourceType: 'ffmpeg-motion' | 'stock-video' | 'ai-animation' | 'uploaded-clip';
+  sourceType: 'ffmpeg-motion' | 'stock-video' | 'ai-animation' | '2d-character' | 'uploaded-clip';
 }
 
 export async function generateSceneVideoClip(
   params: GenerateSceneVideoParams
 ): Promise<GeneratedSceneVideoResult> {
-  const { asset, runDir, durationSec, aspectRatio } = params;
+  const { asset, scene, projectTitle, runDir, durationSec, aspectRatio } = params;
   const width = aspectRatio === '16:9' ? 1280 : 720;
   const height = aspectRatio === '16:9' ? 720 : 1280;
   const videoFile = `scene_${String(asset.sceneNumber).padStart(2, '0')}.mp4`;
@@ -162,7 +206,39 @@ export async function generateSceneVideoClip(
     }
   }
 
-  if (!usedStockVideo) {
+  let usedCharacter2d = false;
+  if (!usedStockVideo && asset.characterScene && scene) {
+    const frameDir = path.join(runDir, `frames_${String(asset.sceneNumber).padStart(2, '0')}`);
+    try {
+      await renderCharacter2dCelFrames({
+        frameDir,
+        frameCount: 8,
+        keyframeParams: {
+          scene,
+          projectTitle: projectTitle || 'SceneFlow Production',
+          aspectRatio,
+          colorPalette: asset.colorPalette,
+          layoutVariant: asset.layoutVariant,
+          artStyle: asset.artStyle,
+          characterScene: asset.characterScene,
+        },
+      });
+      await renderCharacterCelClip({
+        frameDir,
+        outputPath,
+        durationSec,
+        width,
+        height,
+      });
+      usedCharacter2d = true;
+    } catch {
+      usedCharacter2d = false;
+    } finally {
+      await fs.rm(frameDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
+  if (!usedStockVideo && !usedCharacter2d) {
     await renderMotionClip({
       imagePath,
       outputPath,
@@ -180,6 +256,6 @@ export async function generateSceneVideoClip(
     width,
     height,
     fps: 30,
-    sourceType: usedStockVideo ? 'stock-video' : 'ffmpeg-motion',
+    sourceType: usedStockVideo ? 'stock-video' : usedCharacter2d ? '2d-character' : 'ffmpeg-motion',
   };
 }

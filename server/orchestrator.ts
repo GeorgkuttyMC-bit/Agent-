@@ -9,6 +9,7 @@ import {
   type AgentStageState,
   type AgentStatus,
   type ArtStyle,
+  type CharacterScenePlan,
   type FactEntry,
   type MasterPlan,
   type PipelineInputConfig,
@@ -28,8 +29,8 @@ import {
   generateSpeechWithFreeFallback,
 } from './geminiClient.js';
 import { findArtisticStockImage, findFreeStockVideo } from './stockImages.js';
-import { sanitizeAnimationPlan } from './svgBuilder.js';
-import { renderSceneKeyframePng } from './svgRenderer.ts';
+import { sanitizeAnimationPlan, sanitizeCharacterScene } from './svgBuilder.js';
+import { renderCinematicPosterPng, renderSceneKeyframePng } from './svgRenderer.ts';
 import { sanitizeExternalUrls } from './urlUtils.ts';
 import { generateSceneVideoClip } from './videoProviders.ts';
 
@@ -153,7 +154,7 @@ function createInitialStages(): Record<AgentStageId, AgentStageState> {
     video: {
       id: 'video',
       label: 'Video Agent',
-      subtitle: 'Haiper · PixVerse · LTX · Pika · Hailuo · Kling',
+      subtitle: '2D Animation · Wick · Pencil2D · AI Video',
       status: 'idle',
     },
     editing: { id: 'editing', label: 'Editing Agent', subtitle: 'FFmpeg', status: 'idle' },
@@ -584,127 +585,116 @@ Rules for each scene:
       }
     };
 
-    interface GeneratedOrchestratorArtSpec
-      extends Omit<ScenePromptAsset, 'keyframeUrl' | 'keyframeFile' | 'animationPlan'> {
+    interface GeneratedOrchestratorArtSpec {
+      sceneNumber: number;
+      masterPrompt: string;
+      negativePrompt: string;
+      cameraMotion: ScenePromptAsset['cameraMotion'];
+      lightingMood: string;
+      colorPalette: string[];
+      layoutVariant: ScenePromptAsset['layoutVariant'];
       artStyle?: ArtStyle;
-      stockQueries?: string[];
+      environmentEffect?: SceneAnimationPlan['environmentEffect'];
       videoQueries?: string[];
-      artisticSvgOverlay?: string;
-      animationPlan?: Partial<SceneAnimationPlan>;
+      stockQueries?: string[];
+      characterScene?: Partial<CharacterScenePlan>;
     }
+
+    const is2dCharacterMode = input.videoProvider !== 'motion-synthesis';
 
     const runAssetPromptAgent = async (): Promise<GeneratedOrchestratorArtSpec[]> => {
       try {
         const assetResp = await generateLiteContentWithFreeFallback({
-          contents: `You are an Artistic Visual Director, Animation Choreographer & Prompt Builder.
-Design ${input.sceneCount} animated scene specifications, free B-roll stock video queries, artistic image fallback queries, animated SVG/Canvas motifs, and AI video prompts matching this Master Plan:
+          contents: `You are a 2D Animation Director & Character Designer.
+Design ${input.sceneCount} hand-drawn 2D animated character scenes for this Master Plan:
 Project: ${masterPlan.projectTitle}
 Visual Tone: ${masterPlan.visualTone}
-Asset Style Directive: ${masterPlan.agentDirectives.assetStyle}
+Asset Style: ${masterPlan.agentDirectives.assetStyle}
 Aspect Ratio: ${input.aspectRatio}
 Narrative Arc Beats: ${masterPlan.narrativeArc.map((b, i) => `Scene ${i + 1}: ${b}`).join('\n')}
 
-For each scene (1..${input.sceneCount}), output:
-- cameraMotion: one of "zoom-in", "zoom-out", "pan-left", "pan-right", "drift"
-- layoutVariant: one of "editorial-split", "metric-spotlight", "timeline-frame", "quote-card", "diagram-grid"
-- artStyle: one of "cinematic-film", "oil-painting", "watercolor-wash", "mythic-glow", "editorial-duo", "noir-etching"
-- colorPalette: array of exactly 3 6-digit hex colors [deepBackgroundHex, secondarySurfaceHex, vibrantAccentHex]
-- videoQueries: array of 2 concise English scenic B-roll video queries (2-4 words each, e.g. "kerala river boat", "misty forest rain", "ancient church candles")
-- stockQueries: array of 2 concise English visual search queries (3-5 words each) for fallback artistic photography/paintings
-- artisticSvgOverlay: string of 4-7 self-closing SVG shapes (<path .../>, <circle .../>, <ellipse .../>) on a 1280x720 coordinate space depicting silhouettes, halos, hills, waves, or architectural motifs
-- animationPlan: object with:
-  - environmentEffect: one of "mist-drift", "rain-streaks", "ember-sparks", "fireflies", "starfield", "water-ripples", "sunbeams", "circuit-pulses"
-  - animatedMotifs: array of 3-5 independently moving shapes on 1280x720 space, each with shape ("circle" | "ellipse" | "path"), motion ("float" | "sway" | "orbit" | "rise" | "glide-x" | "pulse"), cx, cy, r/rx/ry, dOrPoints (if path), fill (hex), opacity (0.15-0.65), speed (0.6-1.8), amplitude (15-80)
-- masterPrompt: cinematic visual prompt
-- negativePrompt: things to avoid
-- lightingMood: lighting note
-- providerPrompts: tailored prompts specifically formatted for "haiper", "pixverse", "ltx", "pika", "hailuo", and "kling".`,
-            config: {
-              responseMimeType: 'application/json',
-              responseSchema: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    sceneNumber: { type: Type.INTEGER },
-                    masterPrompt: { type: Type.STRING },
-                    negativePrompt: { type: Type.STRING },
-                    cameraMotion: { type: Type.STRING },
-                    lightingMood: { type: Type.STRING },
-                    colorPalette: {
-                      type: Type.ARRAY,
-                      items: { type: Type.STRING },
-                    },
-                    layoutVariant: { type: Type.STRING },
-                    artStyle: { type: Type.STRING },
-                    videoQueries: {
-                      type: Type.ARRAY,
-                      items: { type: Type.STRING },
-                    },
-                    stockQueries: {
-                      type: Type.ARRAY,
-                      items: { type: Type.STRING },
-                    },
-                    artisticSvgOverlay: { type: Type.STRING },
-                    animationPlan: {
-                      type: Type.OBJECT,
-                      properties: {
-                        environmentEffect: { type: Type.STRING },
-                        animatedMotifs: {
-                          type: Type.ARRAY,
-                          items: {
-                            type: Type.OBJECT,
-                            properties: {
-                              shape: { type: Type.STRING },
-                              dOrPoints: { type: Type.STRING },
-                              cx: { type: Type.NUMBER },
-                              cy: { type: Type.NUMBER },
-                              r: { type: Type.NUMBER },
-                              rx: { type: Type.NUMBER },
-                              ry: { type: Type.NUMBER },
-                              fill: { type: Type.STRING },
-                              opacity: { type: Type.NUMBER },
-                              motion: { type: Type.STRING },
-                              speed: { type: Type.NUMBER },
-                              amplitude: { type: Type.NUMBER },
-                            },
-                            required: ['shape', 'motion'],
+For each scene (1..${input.sceneCount}), return JSON matching the schema:
+- cameraMotion: "zoom-in" | "zoom-out" | "pan-left" | "pan-right" | "drift"
+- layoutVariant: "editorial-split" | "metric-spotlight" | "timeline-frame" | "quote-card" | "diagram-grid"
+- artStyle: "cinematic-film" | "oil-painting" | "watercolor-wash" | "mythic-glow" | "editorial-duo" | "noir-etching"
+- environmentEffect: "mist-drift" | "rain-streaks" | "ember-sparks" | "fireflies" | "starfield" | "water-ripples" | "sunbeams" | "circuit-pulses"
+- colorPalette: exactly 3 hex colors [deepBackgroundHex, secondarySurfaceHex, vibrantAccentHex]
+- characterScene:
+  - drawingStyle: "storybook-ink" | "watercolor-2d" | "cel-cartoon" | "chalk-sketch"
+  - setting: "harbor" | "forest" | "palace" | "workshop" | "cosmos" | "classroom" | "city" | "temple"
+  - timeOfDay: "dawn" | "day" | "golden-hour" | "night"
+  - characters: 1-2 drawn 2D characters with name, archetype ("narrator"|"explorer"|"scholar"|"artisan"|"monarch"|"scientist"|"astronaut"|"guide"), action ("speaking"|"walking"|"pointing"|"thinking"|"celebrating"|"rowing"|"observing"), facing ("left"|"right"), outfitColor (hex), headwear ("short"|"long"|"turban"|"crown"|"helmet"|"hat"|"bun"), prop ("none"|"scroll"|"lantern"|"book"|"telescope"|"staff"|"tools"|"ship-wheel"), speechCue (2-4 word short bubble)
+- videoQueries & stockQueries: 2 concise English search phrases each
+- masterPrompt, negativePrompt, lightingMood`,
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  sceneNumber: { type: Type.INTEGER },
+                  masterPrompt: { type: Type.STRING },
+                  negativePrompt: { type: Type.STRING },
+                  cameraMotion: { type: Type.STRING },
+                  lightingMood: { type: Type.STRING },
+                  colorPalette: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
+                  layoutVariant: { type: Type.STRING },
+                  artStyle: { type: Type.STRING },
+                  environmentEffect: { type: Type.STRING },
+                  characterScene: {
+                    type: Type.OBJECT,
+                    properties: {
+                      drawingStyle: { type: Type.STRING },
+                      setting: { type: Type.STRING },
+                      timeOfDay: { type: Type.STRING },
+                      characters: {
+                        type: Type.ARRAY,
+                        items: {
+                          type: Type.OBJECT,
+                          properties: {
+                            name: { type: Type.STRING },
+                            archetype: { type: Type.STRING },
+                            action: { type: Type.STRING },
+                            facing: { type: Type.STRING },
+                            outfitColor: { type: Type.STRING },
+                            headwear: { type: Type.STRING },
+                            prop: { type: Type.STRING },
+                            speechCue: { type: Type.STRING },
                           },
+                          required: ['name', 'archetype', 'action'],
                         },
                       },
-                      required: ['environmentEffect', 'animatedMotifs'],
                     },
-                    providerPrompts: {
-                      type: Type.OBJECT,
-                      properties: {
-                        haiper: { type: Type.STRING },
-                        pixverse: { type: Type.STRING },
-                        ltx: { type: Type.STRING },
-                        pika: { type: Type.STRING },
-                        hailuo: { type: Type.STRING },
-                        kling: { type: Type.STRING },
-                      },
-                      required: ['haiper', 'pixverse', 'ltx', 'pika', 'hailuo', 'kling'],
-                    },
+                    required: ['drawingStyle', 'setting', 'timeOfDay', 'characters'],
                   },
-                  required: [
-                    'sceneNumber',
-                    'masterPrompt',
-                    'negativePrompt',
-                    'cameraMotion',
-                    'lightingMood',
-                    'colorPalette',
-                    'layoutVariant',
-                    'artStyle',
-                    'videoQueries',
-                    'stockQueries',
-                    'artisticSvgOverlay',
-                    'animationPlan',
-                    'providerPrompts',
-                  ],
+                  videoQueries: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
+                  stockQueries: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
                 },
+                required: [
+                  'sceneNumber',
+                  'masterPrompt',
+                  'negativePrompt',
+                  'cameraMotion',
+                  'lightingMood',
+                  'colorPalette',
+                  'layoutVariant',
+                  'artStyle',
+                  'environmentEffect',
+                  'characterScene',
+                ],
               },
             },
+          },
         });
 
         const specs = safeJsonParse<GeneratedOrchestratorArtSpec[]>(
@@ -726,7 +716,7 @@ For each scene (1..${input.sceneCount}), output:
       pause(2400).then(() => runAssetPromptAgent()),
     ]);
 
-    // Render high-res artistic PNG plates + resolve free Wikimedia/NASA stock video clips per scene
+    // Render high-res artistic / 2D character PNG plates + resolve stock video clips only in stock mode
     const validMotions = new Set(['zoom-in', 'zoom-out', 'pan-left', 'pan-right', 'drift']);
     const validVariants = new Set([
       'editorial-split',
@@ -780,21 +770,30 @@ For each scene (1..${input.sceneCount}), output:
             .slice(0, 4)
             .join(' ') || masterPlan.projectTitle;
 
-        const [stockVideo, stockMatch] = await Promise.all([
-          findFreeStockVideo({
-            queries: [...(Array.isArray(spec?.videoQueries) ? spec.videoQueries : []), sceneDescKeywords],
-            fallbackQuery: masterPlan.projectTitle,
-            usedVideoUrls,
-          }),
-          findArtisticStockImage({
-            queries: [...(Array.isArray(spec?.stockQueries) ? spec.stockQueries : []), sceneDescKeywords],
-            fallbackQuery: masterPlan.projectTitle,
-            preferFineArt,
-            usedUrls: usedImageUrls,
-          }),
-        ]);
+        const [stockVideo, stockMatch] = is2dCharacterMode
+          ? [null, null]
+          : await Promise.all([
+              findFreeStockVideo({
+                queries: [...(Array.isArray(spec?.videoQueries) ? spec.videoQueries : []), sceneDescKeywords],
+                fallbackQuery: masterPlan.projectTitle,
+                usedVideoUrls,
+              }),
+              findArtisticStockImage({
+                queries: [...(Array.isArray(spec?.stockQueries) ? spec.stockQueries : []), sceneDescKeywords],
+                fallbackQuery: masterPlan.projectTitle,
+                preferFineArt,
+                usedUrls: usedImageUrls,
+              }),
+            ]);
 
-        const animationPlan = sanitizeAnimationPlan(spec?.animationPlan, palette[2], i);
+        const animationPlan = sanitizeAnimationPlan(
+          { environmentEffect: spec?.environmentEffect },
+          palette[2],
+          i
+        );
+        const characterScene = is2dCharacterMode
+          ? sanitizeCharacterScene(spec?.characterScene, palette[2], i)
+          : undefined;
 
         await renderSceneKeyframePng({
           scene,
@@ -804,30 +803,48 @@ For each scene (1..${input.sceneCount}), output:
           layoutVariant,
           artStyle,
           stockImageDataUrl: stockMatch?.dataUrl,
-          stockCredit: stockVideo ? stockVideo.credit : stockMatch?.credit || 'AI Animated Scene',
-          artisticSvgElements: spec?.artisticSvgOverlay,
+          stockCredit: is2dCharacterMode
+            ? '2D Drawn Character Scene'
+            : stockVideo
+              ? stockVideo.credit
+              : stockMatch?.credit || 'AI Animated Scene',
+          characterScene,
           outputPath: path.join(runDir, keyframeFile),
         });
 
+        const castNames =
+          characterScene?.characters.map((c) => `${c.name} (${c.action})`).join(', ') || 'narrator character';
+        const corePrompt = spec?.masterPrompt || scene.visualDescription;
+        const styleLabel = characterScene?.drawingStyle || 'storybook-ink';
+        const settingLabel = characterScene?.setting || 'storybook';
+
         return {
           sceneNumber: scene.sceneNumber,
-          masterPrompt: spec?.masterPrompt || scene.visualDescription,
-          negativePrompt: spec?.negativePrompt || 'blurry, low contrast, distorted text, watermark',
+          masterPrompt: corePrompt,
+          negativePrompt: spec?.negativePrompt || 'photorealistic, 3d cgi, blurry, distorted anatomy, watermark',
           cameraMotion,
-          lightingMood: spec?.lightingMood || 'Soft studio rim lighting',
+          lightingMood: spec?.lightingMood || 'Warm storybook illustration lighting',
           colorPalette: palette,
-          providerPrompts: spec?.providerPrompts || {
-            haiper: `${scene.visualDescription}, editorial lighting`,
-            pixverse: `${scene.visualDescription}, cinematic realism, ${scene.cameraDirection}`,
-            ltx: `${scene.visualDescription}, high detail, smooth camera movement`,
-            pika: `${scene.visualDescription} -camera ${cameraMotion}`,
-            hailuo: `${scene.visualDescription}, fluid cinematic motion, ${spec?.lightingMood || 'dramatic lighting'}`,
-            kling: `${scene.visualDescription}, cinematic camera, ${scene.cameraDirection}`,
+          providerPrompts: {
+            wick: `Wick Editor 2D vector animation: download & import the keyframe plate, separate ${castNames} onto character layers, tween arms/legs & blinking eyes over ${scene.targetDurationSec}s (${styleLabel}, ${settingLabel}).`,
+            animaker: `Animaker 2D character scene: ${corePrompt}. Cast: ${castNames} in ${settingLabel} backdrop. Apply talking/gesturing character action and ${cameraMotion} camera.`,
+            pencil2d: `Pencil2D hand-drawn cel animation (12fps): draw ${castNames} in ${styleLabel} ink linework over painted ${settingLabel} background. Motion cue: ${corePrompt}.`,
+            opentoonz: `OpenToonz 2D cel pipeline: keyframe ink & paint levels for ${castNames} (${styleLabel}), apply Plastic Tool bone rig for smooth ${scene.cameraDirection}.`,
+            canva: `Canva 2D illustrated video: layer 2D drawn character stickers (${castNames}) over ${settingLabel} backdrop for "${scene.title}".`,
+            haiper: `2D hand-drawn animation style, ${corePrompt}, expressive animated characters (${castNames}), ${spec?.lightingMood || 'warm lighting'}`,
+            pixverse: `2D storybook cartoon animation, ${corePrompt}, clean ink outlines, fluid character motion`,
+            ltx: `2D cel-shaded animated scene, ${corePrompt}, smooth camera movement`,
+            pika: `2D drawn character animation, ${corePrompt} -camera ${cameraMotion}`,
+            hailuo: `2D illustrated animation film, ${corePrompt}, expressive character movement`,
+            kling: `2D hand-drawn animated short film, ${corePrompt}, ${scene.cameraDirection}`,
           },
           layoutVariant,
           artStyle,
+          characterScene,
           stockQuery: stockMatch?.queryUsed || spec?.stockQueries?.[0],
-          stockCredit: stockMatch?.credit || 'AI Animated Illustration',
+          stockCredit: is2dCharacterMode
+            ? '2D Drawn Character Scene'
+            : stockMatch?.credit || 'AI Animated Illustration',
           stockSourceTitle: stockMatch?.title,
           stockSourceUrl: stockMatch?.sourceUrl,
           stockVideoUrl: stockVideo?.videoUrl,
@@ -843,11 +860,12 @@ For each scene (1..${input.sceneCount}), output:
 
     run.assets = assets;
     const stockVideoCount = assets.filter((a) => Boolean(a.stockVideoUrl)).length;
+    const char2dCount = assets.filter((a) => Boolean(a.characterScene)).length;
     await setStageStatus(
       run,
       'asset',
       'completed',
-      `Prepared ${assets.length} animated scenes (${stockVideoCount} stock videos · ${assets.length - stockVideoCount} AI animated scenes) + Prompt Pack.`
+      `Prepared ${assets.length} scenes (${char2dCount} 2D drawn character · ${stockVideoCount} stock video) + Prompt Pack.`
     );
 
     // ------------------------------------------------------------------
@@ -973,6 +991,8 @@ export async function runDownstreamProductionStages(run: PipelineRun): Promise<v
       const generated = await generateSceneVideoClip({
         provider: input.videoProvider,
         asset,
+        scene: storyboard[i],
+        projectTitle: run.masterPlan?.projectTitle || input.topic || 'SceneFlow Production',
         runDir,
         durationSec: sceneDur,
         aspectRatio: input.aspectRatio,
@@ -997,25 +1017,39 @@ export async function runDownstreamProductionStages(run: PipelineRun): Promise<v
     }
 
     const stockClipCount = videoClips.filter((c) => c.sourceType === 'stock-video').length;
+    const char2dClipCount = videoClips.filter((c) => c.sourceType === '2d-character').length;
     await setStageStatus(
       run,
       'video',
       'completed',
-      `Rendered ${videoClips.length} scene MP4 clips (${stockClipCount} free stock video, ${videoClips.length - stockClipCount} FFmpeg motion · ${videoClips[0]?.width}x${videoClips[0]?.height}).`
+      `Rendered ${videoClips.length} scene MP4 clips (${char2dClipCount} 2D drawn character, ${stockClipCount} free stock video · ${videoClips[0]?.width}x${videoClips[0]?.height}).`
     );
 
     // ------------------------------------------------------------------
-    // EDITING AGENT (FFMPEG ASSEMBLY)
+    // EDITING AGENT (FFMPEG ASSEMBLY + 1s CINEMATIC POSTER INTRO)
     // ------------------------------------------------------------------
     await setStageStatus(
       run,
       'editing',
       'running',
-      'Running FFmpeg audio-video sync, caption burn-in, and MP4 concatenation...'
+      'Rendering 1s cinematic poster intro & running FFmpeg audio-video sync...'
     );
 
     const width = input.aspectRatio === '16:9' ? 1280 : 720;
     const height = input.aspectRatio === '16:9' ? 720 : 1280;
+
+    const posterFile = 'poster.png';
+    const posterImagePath = path.join(runDir, posterFile);
+    await renderCinematicPosterPng({
+      projectTitle: run.masterPlan?.projectTitle || input.topic || 'SceneFlow Production',
+      thesis: run.masterPlan?.thesis || '',
+      visualTone: run.masterPlan?.visualTone || 'Storybook 2D Animation',
+      sceneCount: storyboard.length,
+      languageLabel: langInfo.label,
+      aspectRatio: input.aspectRatio,
+      colorPalette: assets[0]?.colorPalette || ['#090C14', '#161D2E', '#F59E0B'],
+      outputPath: posterImagePath,
+    });
 
     const finalOutput = await assembleFinalVideo({
       runDir,
@@ -1024,6 +1058,8 @@ export async function runDownstreamProductionStages(run: PipelineRun): Promise<v
       height,
       burnSubtitles: input.burnSubtitles,
       language: input.language || 'en',
+      posterImagePath,
+      posterFile,
       scenes: storyboard.map((scene) => {
         const clip = videoClips.find((c) => c.sceneNumber === scene.sceneNumber);
         const vo = voiceovers.find((v) => v.sceneNumber === scene.sceneNumber);
@@ -1113,6 +1149,7 @@ export async function updateSceneAndRerender(
       layoutVariant: asset.layoutVariant,
       artStyle: asset.artStyle,
       stockCredit: asset.stockCredit,
+      characterScene: asset.characterScene,
       outputPath: keyframePath,
     });
   }
@@ -1194,7 +1231,21 @@ export async function replaceSceneClipAndReassemble(params: {
       `Imported ${sourceTool} clip for scene ${sceneNumber} (${clipDuration.toFixed(1)}s).`
     );
 
-    await setStageStatus(run, 'editing', 'running', 'Re-assembling final MP4 with imported clip...');
+    await setStageStatus(run, 'editing', 'running', 'Re-assembling final MP4 with 1s poster intro & imported clip...');
+    const posterFile = 'poster.png';
+    const posterImagePath = path.join(runDir, posterFile);
+    const langInfo = VIDEO_LANGUAGES[run.input.language || 'en'];
+    await renderCinematicPosterPng({
+      projectTitle: run.masterPlan?.projectTitle || run.input.topic || 'SceneFlow Production',
+      thesis: run.masterPlan?.thesis || '',
+      visualTone: run.masterPlan?.visualTone || 'Storybook 2D Animation',
+      sceneCount: run.storyboard.length,
+      languageLabel: langInfo.label,
+      aspectRatio: run.input.aspectRatio,
+      colorPalette: run.assets[0]?.colorPalette || ['#090C14', '#161D2E', '#F59E0B'],
+      outputPath: posterImagePath,
+    });
+
     const finalOutput = await assembleFinalVideo({
       runDir,
       runId: run.runId,
@@ -1202,6 +1253,8 @@ export async function replaceSceneClipAndReassemble(params: {
       height,
       burnSubtitles: run.input.burnSubtitles,
       language: run.input.language || 'en',
+      posterImagePath,
+      posterFile,
       scenes: run.storyboard.map((sc) => {
         const clip = run.videoClips.find((c) => c.sceneNumber === sc.sceneNumber);
         const vo = run.voiceovers.find((v) => v.sceneNumber === sc.sceneNumber);

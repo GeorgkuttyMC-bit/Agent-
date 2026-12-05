@@ -11,11 +11,29 @@ interface AgentOutputsViewProps {
   ) => Promise<void>;
 }
 
-const PROMPT_ENGINES = ['master', 'haiper', 'pixverse', 'ltx', 'pika', 'hailuo', 'kling'] as const;
+const PROMPT_ENGINES = [
+  'master',
+  'wick',
+  'pencil2d',
+  'opentoonz',
+  'animaker',
+  'canva',
+  'haiper',
+  'pixverse',
+  'ltx',
+  'pika',
+  'hailuo',
+  'kling',
+] as const;
 type PromptEngine = (typeof PROMPT_ENGINES)[number];
 
 const ENGINE_LABELS: Record<PromptEngine, string> = {
   master: 'Master',
+  wick: 'Wick Editor',
+  pencil2d: 'Pencil2D',
+  opentoonz: 'OpenToonz',
+  animaker: 'Animaker',
+  canva: 'Canva Video',
   haiper: 'Haiper AI',
   pixverse: 'PixVerse',
   ltx: 'LTX Studio',
@@ -27,7 +45,7 @@ const ENGINE_LABELS: Record<PromptEngine, string> = {
 export function AgentOutputsView({ run, initialTab = 'research', onUpdateScene }: AgentOutputsViewProps) {
   const [subTab, setSubTab] = useState<'research' | 'script' | 'asset'>(initialTab);
   const [factFilter, setFactFilter] = useState('');
-  const [promptEngine, setPromptEngine] = useState<PromptEngine>('haiper');
+  const [promptEngine, setPromptEngine] = useState<PromptEngine>('wick');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const [editingScene, setEditingScene] = useState<number | null>(null);
@@ -418,7 +436,7 @@ export function AgentOutputsView({ run, initialTab = 'research', onUpdateScene }
                 const activePrompt =
                   promptEngine === 'master'
                     ? asset.masterPrompt
-                    : asset.providerPrompts[promptEngine];
+                    : asset.providerPrompts[promptEngine] || asset.masterPrompt;
                 const copyId = `${asset.sceneNumber}-${promptEngine}`;
 
                 return (
@@ -535,6 +553,28 @@ export function AgentOutputsView({ run, initialTab = 'research', onUpdateScene }
                                   <ExternalLink className="w-3 h-3 shrink-0" />
                                 </a>
                               )}
+                            </div>
+                          )}
+                          {asset.characterScene && (
+                            <div className="text-[11px] text-slate-300 mt-1.5 space-y-1">
+                              <div className="text-slate-400">
+                                2D Style: <span className="text-slate-200">{asset.characterScene.drawingStyle}</span> · Setting:{' '}
+                                <span className="text-slate-200">{asset.characterScene.setting}</span>
+                              </div>
+                              <div className="flex flex-wrap gap-1.5">
+                                {asset.characterScene.characters.map((ch, idx) => (
+                                  <span
+                                    key={`${ch.name}-${idx}`}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#2A3040] bg-[#181C26] text-[10px] text-slate-200"
+                                  >
+                                    <span
+                                      className="w-2 h-2 rounded-full shrink-0"
+                                      style={{ backgroundColor: ch.outfitColor }}
+                                    />
+                                    {ch.name} ({ch.action})
+                                  </span>
+                                ))}
+                              </div>
                             </div>
                           )}
                           {asset.animationPlan && (

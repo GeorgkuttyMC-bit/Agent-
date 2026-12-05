@@ -56,6 +56,11 @@ const FREE_VIDEO_TOOLS: {
   tier: string;
   url: string;
 }[] = [
+  { id: 'wick', name: 'Wick Editor (2D Web Studio)', tier: '100% Free · Browser', url: 'https://www.wickeditor.com/editor/' },
+  { id: 'pencil2d', name: 'Pencil2D (Hand-Drawn App)', tier: '100% Free · Desktop', url: 'https://www.pencil2d.org' },
+  { id: 'opentoonz', name: 'OpenToonz (2D Cel Studio)', tier: '100% Free · Desktop', url: 'https://opentoonz.github.io/e/' },
+  { id: 'animaker', name: 'Animaker (2D Characters)', tier: 'Free Tier · Web', url: 'https://www.animaker.com' },
+  { id: 'canva', name: 'Canva Video (2D Templates)', tier: 'Free Tier · Web/App', url: 'https://www.canva.com' },
   { id: 'haiper', name: 'Haiper AI', tier: 'Free', url: 'https://haiper.ai' },
   { id: 'pixverse', name: 'PixVerse', tier: 'Free', url: 'https://app.pixverse.ai' },
   { id: 'ltx', name: 'LTX Studio', tier: 'Free', url: 'https://ltx.studio' },
@@ -94,7 +99,7 @@ export function TopicInputScreen({
   const [sceneCount, setSceneCount] = useState<number>(4);
   const [voiceName, setVoiceName] = useState<VoicePersona>('Kore');
   const [voiceStyle, setVoiceStyle] = useState<string>(VOICE_STYLES[0]);
-  const [videoProvider, setVideoProvider] = useState<VideoProvider>('motion-synthesis');
+  const [videoProvider, setVideoProvider] = useState<VideoProvider>('character-2d');
   const [burnSubtitles, setBurnSubtitles] = useState<boolean>(true);
   const [localError, setLocalError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -164,7 +169,7 @@ export function TopicInputScreen({
               Topic Input & Source Ingestion
             </h1>
             <p className="text-sm text-slate-400 mt-1">
-              Runs strictly on free AI models, free Wikimedia/NASA stock videos, and multi-layer animation with zero external API keys.
+              Creates a 1-second cinematic poster intro followed by hand-drawn 2D animated character scenes using free AI models and free 2D animation apps/sites.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -380,7 +385,7 @@ export function TopicInputScreen({
 
           <div className="space-y-1.5">
             <label htmlFor="video-provider" className="block text-xs font-medium text-slate-400">
-              Free Video Tool Target
+              2D Animation / Video Mode
             </label>
             <select
               id="video-provider"
@@ -388,17 +393,25 @@ export function TopicInputScreen({
               onChange={(e) => setVideoProvider(e.target.value as VideoProvider)}
               className="w-full rounded-lg border border-[#232836] bg-[#0D1016] px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-blue-500"
             >
+              <option value="character-2d">
+                2D Drawn Character Animation + 1s Poster (Auto)
+              </option>
+              <option value="wick">Wick Editor (100% Free Web 2D + Auto 2D)</option>
+              <option value="pencil2d">Pencil2D (100% Free 2D App + Auto 2D)</option>
+              <option value="opentoonz">OpenToonz (100% Free Cel App + Auto 2D)</option>
+              <option value="animaker">Animaker (Free 2D Characters + Auto 2D)</option>
+              <option value="canva">Canva Video (Free 2D + Auto 2D)</option>
               <option value="motion-synthesis">
                 {capabilities?.serverlessMode
-                  ? 'Free Stock Video + AI Animation (Auto)'
-                  : 'Free Stock Video + FFmpeg Animation (Auto)'}
+                  ? 'Free Stock Video + AI Animation'
+                  : 'Free Stock Video + FFmpeg Animation'}
               </option>
-              <option value="haiper">Haiper AI (Free + Auto Motion)</option>
-              <option value="pixverse">PixVerse (Free + Auto Motion)</option>
-              <option value="ltx">LTX Studio (Free + Auto Motion)</option>
-              <option value="pika">Pika (Free · Limited + Auto Motion)</option>
-              <option value="hailuo">Hailuo AI (Free · Limited + Auto Motion)</option>
-              <option value="kling">Kling AI (Free · Limited credits + Auto Motion)</option>
+              <option value="haiper">Haiper AI (Free + Auto 2D)</option>
+              <option value="pixverse">PixVerse (Free + Auto 2D)</option>
+              <option value="ltx">LTX Studio (Free + Auto 2D)</option>
+              <option value="pika">Pika (Free · Limited + Auto 2D)</option>
+              <option value="hailuo">Hailuo AI (Free · Limited + Auto 2D)</option>
+              <option value="kling">Kling AI (Free · Limited credits + Auto 2D)</option>
             </select>
           </div>
         </div>
@@ -440,10 +453,10 @@ export function TopicInputScreen({
         <div className="pt-4 border-t border-[#1E222E] space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-medium text-slate-300">
-              Free Video Generation Tools (No External API Keys Required)
+              Free 2D Animation Sites, Desktop Apps & AI Video Studios (Zero API Keys)
             </span>
             <span className="text-xs text-slate-500">
-              Prompts & keyframes auto-built for every tool; upload clips into any scene after run
+              SVG character plates & tailored 2D animation instructions auto-built; upload clips into any scene
             </span>
           </div>
           <div className="overflow-x-auto">

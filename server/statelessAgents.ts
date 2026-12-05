@@ -3,6 +3,7 @@ import {
   VIDEO_LANGUAGES,
   type ArtStyle,
   type AspectRatio,
+  type CharacterScenePlan,
   type FactEntry,
   type MasterPlan,
   type SceneAnimationPlan,
@@ -18,7 +19,11 @@ import {
   generateSpeechWithFreeFallback,
 } from './geminiClient.js';
 import { findArtisticStockImage, findFreeStockVideo } from './stockImages.js';
-import { buildSceneKeyframeSvg, sanitizeAnimationPlan } from './svgBuilder.js';
+import {
+  buildSceneKeyframeSvg,
+  sanitizeAnimationPlan,
+  sanitizeCharacterScene,
+} from './svgBuilder.js';
 import { sanitizeExternalUrls } from './urlUtils.js';
 
 function safeJsonParse<T>(rawText: string | undefined, fallback: T): T {
@@ -375,45 +380,54 @@ Rules for each scene:
   return { storyboard };
 }
 
-interface GeneratedArtSpec extends Omit<ScenePromptAsset, 'keyframeUrl' | 'keyframeFile' | 'animationPlan'> {
+interface GeneratedArtSpec {
+  sceneNumber: number;
+  masterPrompt: string;
+  negativePrompt: string;
+  cameraMotion: ScenePromptAsset['cameraMotion'];
+  lightingMood: string;
+  colorPalette: string[];
+  layoutVariant: ScenePromptAsset['layoutVariant'];
   artStyle?: ArtStyle;
-  stockQueries?: string[];
+  environmentEffect?: SceneAnimationPlan['environmentEffect'];
   videoQueries?: string[];
-  artisticSvgOverlay?: string;
-  animationPlan?: Partial<SceneAnimationPlan>;
+  stockQueries?: string[];
+  characterScene?: Partial<CharacterScenePlan>;
 }
 
 export async function statelessAssets(params: {
   masterPlan: MasterPlan;
   storyboard: StoryboardScene[];
   aspectRatio: AspectRatio;
+  videoProvider?: string;
 }): Promise<{ assets: ScenePromptAsset[] }> {
-  const { masterPlan, storyboard, aspectRatio } = params;
+  const { masterPlan, storyboard, aspectRatio, videoProvider = 'character-2d' } = params;
+  const is2dCharacterMode = videoProvider !== 'motion-synthesis';
   let resp;
   try {
     resp = await generateLiteContentWithFreeFallback({
-      contents: `You are an Artistic Visual Director, Animation Choreographer & Prompt Builder.
-Design ${storyboard.length} animated scene specifications, free B-roll stock video queries, artistic image fallback queries, animated SVG/Canvas motifs, and AI video prompts matching this Storyboard:
+      contents: `You are a 2D Animation Director & Character Designer.
+Design ${storyboard.length} hand-drawn 2D animated character scenes for this Storyboard:
 Project: ${masterPlan.projectTitle}
 Visual Tone: ${masterPlan.visualTone}
-Asset Style Directive: ${masterPlan.agentDirectives.assetStyle}
+Asset Style: ${masterPlan.agentDirectives.assetStyle}
 Aspect Ratio: ${aspectRatio}
 Scenes:
 ${storyboard.map((s) => `Scene ${s.sceneNumber}: ${s.title} — ${s.visualDescription}`).join('\n')}
 
-For each scene (1..${storyboard.length}), output:
-- cameraMotion: one of "zoom-in", "zoom-out", "pan-left", "pan-right", "drift"
-- layoutVariant: one of "editorial-split", "metric-spotlight", "timeline-frame", "quote-card", "diagram-grid"
-- artStyle: one of "cinematic-film", "oil-painting", "watercolor-wash", "mythic-glow", "editorial-duo", "noir-etching"
-- colorPalette: array of exactly 3 6-digit hex colors [deepBackgroundHex, secondarySurfaceHex, vibrantAccentHex]
-- videoQueries: array of 2 concise English scenic B-roll video queries (2-4 words each, e.g. "kerala river boat", "misty forest rain", "ancient church candles", "space nebula stars")
-- stockQueries: array of 2 concise English visual search queries (3-5 words each) for fallback artistic photography/paintings
-- artisticSvgOverlay: string of 4-7 self-closing SVG shapes (<path .../>, <circle .../>, <ellipse .../>) on a 1280x720 coordinate space depicting silhouettes, halos, hills, waves, or architectural motifs
-- animationPlan: object with:
-  - environmentEffect: one of "mist-drift", "rain-streaks", "ember-sparks", "fireflies", "starfield", "water-ripples", "sunbeams", "circuit-pulses"
-  - animatedMotifs: array of 3-5 independently moving shapes on 1280x720 space, each with shape ("circle" | "ellipse" | "path"), motion ("float" | "sway" | "orbit" | "rise" | "glide-x" | "pulse"), cx, cy, r/rx/ry, dOrPoints (if path), fill (hex), opacity (0.15-0.65), speed (0.6-1.8), amplitude (15-80)
-- masterPrompt, negativePrompt, lightingMood
-- providerPrompts: tailored prompts specifically formatted for "haiper", "pixverse", "ltx", "pika", "hailuo", and "kling".`,
+For each scene, return JSON matching the schema:
+- cameraMotion: "zoom-in" | "zoom-out" | "pan-left" | "pan-right" | "drift"
+- layoutVariant: "editorial-split" | "metric-spotlight" | "timeline-frame" | "quote-card" | "diagram-grid"
+- artStyle: "cinematic-film" | "oil-painting" | "watercolor-wash" | "mythic-glow" | "editorial-duo" | "noir-etching"
+- environmentEffect: "mist-drift" | "rain-streaks" | "ember-sparks" | "fireflies" | "starfield" | "water-ripples" | "sunbeams" | "circuit-pulses"
+- colorPalette: exactly 3 hex colors [deepBackgroundHex, secondarySurfaceHex, vibrantAccentHex]
+- characterScene:
+  - drawingStyle: "storybook-ink" | "watercolor-2d" | "cel-cartoon" | "chalk-sketch"
+  - setting: "harbor" | "forest" | "palace" | "workshop" | "cosmos" | "classroom" | "city" | "temple"
+  - timeOfDay: "dawn" | "day" | "golden-hour" | "night"
+  - characters: 1-2 drawn 2D characters with name, archetype ("narrator"|"explorer"|"scholar"|"artisan"|"monarch"|"scientist"|"astronaut"|"guide"), action ("speaking"|"walking"|"pointing"|"thinking"|"celebrating"|"rowing"|"observing"), facing ("left"|"right"), outfitColor (hex), headwear ("short"|"long"|"turban"|"crown"|"helmet"|"hat"|"bun"), prop ("none"|"scroll"|"lantern"|"book"|"telescope"|"staff"|"tools"|"ship-wheel"), speechCue (2-4 word short bubble)
+- videoQueries & stockQueries: 2 concise English search phrases each
+- masterPrompt, negativePrompt, lightingMood`,
       config: {
         responseMimeType: 'application/json',
         responseSchema: {
@@ -429,49 +443,35 @@ For each scene (1..${storyboard.length}), output:
               colorPalette: { type: Type.ARRAY, items: { type: Type.STRING } },
               layoutVariant: { type: Type.STRING },
               artStyle: { type: Type.STRING },
-              videoQueries: { type: Type.ARRAY, items: { type: Type.STRING } },
-              stockQueries: { type: Type.ARRAY, items: { type: Type.STRING } },
-              artisticSvgOverlay: { type: Type.STRING },
-              animationPlan: {
+              environmentEffect: { type: Type.STRING },
+              characterScene: {
                 type: Type.OBJECT,
                 properties: {
-                  environmentEffect: { type: Type.STRING },
-                  animatedMotifs: {
+                  drawingStyle: { type: Type.STRING },
+                  setting: { type: Type.STRING },
+                  timeOfDay: { type: Type.STRING },
+                  characters: {
                     type: Type.ARRAY,
                     items: {
                       type: Type.OBJECT,
                       properties: {
-                        shape: { type: Type.STRING },
-                        dOrPoints: { type: Type.STRING },
-                        cx: { type: Type.NUMBER },
-                        cy: { type: Type.NUMBER },
-                        r: { type: Type.NUMBER },
-                        rx: { type: Type.NUMBER },
-                        ry: { type: Type.NUMBER },
-                        fill: { type: Type.STRING },
-                        opacity: { type: Type.NUMBER },
-                        motion: { type: Type.STRING },
-                        speed: { type: Type.NUMBER },
-                        amplitude: { type: Type.NUMBER },
+                        name: { type: Type.STRING },
+                        archetype: { type: Type.STRING },
+                        action: { type: Type.STRING },
+                        facing: { type: Type.STRING },
+                        outfitColor: { type: Type.STRING },
+                        headwear: { type: Type.STRING },
+                        prop: { type: Type.STRING },
+                        speechCue: { type: Type.STRING },
                       },
-                      required: ['shape', 'motion'],
+                      required: ['name', 'archetype', 'action'],
                     },
                   },
                 },
-                required: ['environmentEffect', 'animatedMotifs'],
+                required: ['drawingStyle', 'setting', 'timeOfDay', 'characters'],
               },
-              providerPrompts: {
-                type: Type.OBJECT,
-                properties: {
-                  haiper: { type: Type.STRING },
-                  pixverse: { type: Type.STRING },
-                  ltx: { type: Type.STRING },
-                  pika: { type: Type.STRING },
-                  hailuo: { type: Type.STRING },
-                  kling: { type: Type.STRING },
-                },
-                required: ['haiper', 'pixverse', 'ltx', 'pika', 'hailuo', 'kling'],
-              },
+              videoQueries: { type: Type.ARRAY, items: { type: Type.STRING } },
+              stockQueries: { type: Type.ARRAY, items: { type: Type.STRING } },
             },
             required: [
               'sceneNumber',
@@ -482,11 +482,8 @@ For each scene (1..${storyboard.length}), output:
               'colorPalette',
               'layoutVariant',
               'artStyle',
-              'videoQueries',
-              'stockQueries',
-              'artisticSvgOverlay',
-              'animationPlan',
-              'providerPrompts',
+              'environmentEffect',
+              'characterScene',
             ],
           },
         },
@@ -549,26 +546,35 @@ For each scene (1..${storyboard.length}), output:
           .slice(0, 4)
           .join(' ') || masterPlan.projectTitle;
 
-      const [stockVideo, stockMatch] = await Promise.all([
-        findFreeStockVideo({
-          queries: Array.isArray(spec?.videoQueries)
-            ? spec.videoQueries
-            : Array.isArray(spec?.stockQueries)
-              ? spec.stockQueries
-              : [],
-          fallbackQuery,
-          usedVideoUrls,
-          requireCors: true,
-        }),
-        findArtisticStockImage({
-          queries: Array.isArray(spec?.stockQueries) ? spec.stockQueries : [],
-          fallbackQuery,
-          preferFineArt,
-          usedUrls: usedImageUrls,
-        }),
-      ]);
+      const [stockVideo, stockMatch] = is2dCharacterMode
+        ? [null, null]
+        : await Promise.all([
+            findFreeStockVideo({
+              queries: Array.isArray(spec?.videoQueries)
+                ? spec.videoQueries
+                : Array.isArray(spec?.stockQueries)
+                  ? spec.stockQueries
+                  : [],
+              fallbackQuery,
+              usedVideoUrls,
+              requireCors: true,
+            }),
+            findArtisticStockImage({
+              queries: Array.isArray(spec?.stockQueries) ? spec.stockQueries : [],
+              fallbackQuery,
+              preferFineArt,
+              usedUrls: usedImageUrls,
+            }),
+          ]);
 
-      const animationPlan = sanitizeAnimationPlan(spec?.animationPlan, palette[2], i);
+      const animationPlan = sanitizeAnimationPlan(
+        { environmentEffect: spec?.environmentEffect },
+        palette[2],
+        i
+      );
+      const characterScene = is2dCharacterMode
+        ? sanitizeCharacterScene(spec?.characterScene, palette[2], i)
+        : undefined;
 
       const svg = buildSceneKeyframeSvg({
         scene,
@@ -578,30 +584,48 @@ For each scene (1..${storyboard.length}), output:
         layoutVariant,
         artStyle,
         stockImageDataUrl: stockMatch?.dataUrl,
-        stockCredit: stockVideo ? stockVideo.credit : stockMatch?.credit || 'AI Animated Scene',
-        artisticSvgElements: spec?.artisticSvgOverlay,
+        stockCredit: is2dCharacterMode
+          ? '2D Drawn Character Scene'
+          : stockVideo
+            ? stockVideo.credit
+            : stockMatch?.credit || 'AI Animated Scene',
+        characterScene,
       });
       const svgDataUrl = `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`;
 
+      const castNames =
+        characterScene?.characters.map((c) => `${c.name} (${c.action})`).join(', ') || 'narrator character';
+      const corePrompt = spec?.masterPrompt || scene.visualDescription;
+      const styleLabel = characterScene?.drawingStyle || 'storybook-ink';
+      const settingLabel = characterScene?.setting || 'storybook';
+
       return {
         sceneNumber: scene.sceneNumber,
-        masterPrompt: spec?.masterPrompt || scene.visualDescription,
-        negativePrompt: spec?.negativePrompt || 'blurry, low contrast, distorted text, watermark',
+        masterPrompt: corePrompt,
+        negativePrompt: spec?.negativePrompt || 'photorealistic, 3d cgi, blurry, distorted anatomy, watermark',
         cameraMotion,
-        lightingMood: spec?.lightingMood || 'Soft studio rim lighting',
+        lightingMood: spec?.lightingMood || 'Warm storybook illustration lighting',
         colorPalette: palette,
-        providerPrompts: spec?.providerPrompts || {
-          haiper: `${scene.visualDescription}, editorial lighting`,
-          pixverse: `${scene.visualDescription}, cinematic realism`,
-          ltx: `${scene.visualDescription}, smooth camera movement`,
-          pika: `${scene.visualDescription} -camera ${cameraMotion}`,
-          hailuo: `${scene.visualDescription}, fluid cinematic motion`,
-          kling: `${scene.visualDescription}, cinematic camera`,
+        providerPrompts: {
+          wick: `Wick Editor 2D vector animation: download & import the Scene ${scene.sceneNumber} SVG plate, separate ${castNames} onto character layers, tween arms/legs & blinking eyes over ${scene.targetDurationSec}s (${styleLabel}, ${settingLabel}).`,
+          animaker: `Animaker 2D character scene: ${corePrompt}. Cast: ${castNames} in ${settingLabel} backdrop. Apply talking/gesturing character action and ${cameraMotion} camera.`,
+          pencil2d: `Pencil2D hand-drawn cel animation (12fps): draw ${castNames} in ${styleLabel} ink linework over painted ${settingLabel} background. Motion cue: ${corePrompt}.`,
+          opentoonz: `OpenToonz 2D cel pipeline: keyframe ink & paint levels for ${castNames} (${styleLabel}), apply Plastic Tool bone rig for smooth ${scene.cameraDirection}.`,
+          canva: `Canva 2D illustrated video: layer 2D drawn character stickers (${castNames}) over ${settingLabel} backdrop for "${scene.title}".`,
+          haiper: `2D hand-drawn animation style, ${corePrompt}, expressive animated characters (${castNames}), ${spec?.lightingMood || 'warm lighting'}`,
+          pixverse: `2D storybook cartoon animation, ${corePrompt}, clean ink outlines, fluid character motion`,
+          ltx: `2D cel-shaded animated scene, ${corePrompt}, smooth camera movement`,
+          pika: `2D drawn character animation, ${corePrompt} -camera ${cameraMotion}`,
+          hailuo: `2D illustrated animation film, ${corePrompt}, expressive character movement`,
+          kling: `2D hand-drawn animated short film, ${corePrompt}, ${scene.cameraDirection}`,
         },
         layoutVariant,
         artStyle,
+        characterScene,
         stockQuery: stockMatch?.queryUsed || spec?.stockQueries?.[0],
-        stockCredit: stockMatch?.credit || 'AI Animated Illustration',
+        stockCredit: is2dCharacterMode
+          ? '2D Drawn Character Scene'
+          : stockMatch?.credit || 'AI Animated Illustration',
         stockSourceTitle: stockMatch?.title,
         stockSourceUrl: stockMatch?.sourceUrl,
         stockVideoUrl: stockVideo?.videoUrl,

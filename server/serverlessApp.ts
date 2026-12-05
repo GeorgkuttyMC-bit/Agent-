@@ -30,53 +30,94 @@ export function getServerlessCapabilities(): ServerCapabilities {
     ffmpegAvailable: false,
     serverlessMode: true,
     providers: {
+      'character-2d': {
+        available: true,
+        label: '2D Drawn Character Animation',
+        freeTier: 'Free · Built-in',
+        note: 'Automatic hand-drawn 2D character animation + 1s cinematic poster intro',
+      },
       'motion-synthesis': {
         available: true,
         label: 'Free Stock Video + AI Canvas Animation',
         freeTier: 'Free · Built-in',
         note: 'Automatic free Wikimedia/NASA stock video + 30fps AI Canvas animation',
       },
+      wick: {
+        available: true,
+        label: 'Wick Editor',
+        freeTier: '100% Free · Browser',
+        webUrl: 'https://www.wickeditor.com/editor/',
+        note: 'Open-source browser 2D animation studio · SVG export + instant 2D Canvas fallback',
+      },
+      animaker: {
+        available: true,
+        label: 'Animaker',
+        freeTier: 'Free Tier · Web',
+        webUrl: 'https://www.animaker.com',
+        note: 'Free online 2D character animation studio · Prompts + 2D Canvas fallback',
+      },
+      pencil2d: {
+        available: true,
+        label: 'Pencil2D',
+        freeTier: '100% Free · App',
+        webUrl: 'https://www.pencil2d.org',
+        note: 'Free open-source desktop 2D hand-drawn app · Prompts + 2D Canvas fallback',
+      },
+      opentoonz: {
+        available: true,
+        label: 'OpenToonz',
+        freeTier: '100% Free · App',
+        webUrl: 'https://opentoonz.github.io/e/',
+        note: 'Free open-source 2D cel animation studio · Prompts + 2D Canvas fallback',
+      },
+      canva: {
+        available: true,
+        label: 'Canva Video',
+        freeTier: 'Free Tier · Web/App',
+        webUrl: 'https://www.canva.com',
+        note: 'Free online 2D character & illustrated video studio · Prompts + 2D Canvas fallback',
+      },
       haiper: {
         available: true,
         label: 'Haiper AI',
         freeTier: 'Free',
         webUrl: 'https://haiper.ai',
-        note: 'Free web tool · Prompt Pack + instant Browser Canvas fallback or clip import',
+        note: 'Free web tool · Prompt Pack + instant 2D Canvas fallback or clip import',
       },
       pixverse: {
         available: true,
         label: 'PixVerse',
         freeTier: 'Free',
         webUrl: 'https://app.pixverse.ai',
-        note: 'Free web tool · Prompt Pack + instant Browser Canvas fallback or clip import',
+        note: 'Free web tool · Prompt Pack + instant 2D Canvas fallback or clip import',
       },
       ltx: {
         available: true,
         label: 'LTX Studio',
         freeTier: 'Free',
         webUrl: 'https://ltx.studio',
-        note: 'Free web tool · Prompt Pack + instant Browser Canvas fallback or clip import',
+        note: 'Free web tool · Prompt Pack + instant 2D Canvas fallback or clip import',
       },
       pika: {
         available: true,
         label: 'Pika',
         freeTier: 'Free · Limited',
         webUrl: 'https://pika.art',
-        note: 'Free web tier · Prompt Pack + instant Browser Canvas fallback or clip import',
+        note: 'Free web tier · Prompt Pack + instant 2D Canvas fallback or clip import',
       },
       hailuo: {
         available: true,
         label: 'Hailuo AI',
         freeTier: 'Free · Limited',
         webUrl: 'https://hailuoai.video',
-        note: 'Free web tier · Prompt Pack + instant Browser Canvas fallback or clip import',
+        note: 'Free web tier · Prompt Pack + instant 2D Canvas fallback or clip import',
       },
       kling: {
         available: true,
         label: 'Kling AI',
         freeTier: 'Free · Limited credits',
         webUrl: 'https://klingai.com',
-        note: 'Free credit tier · Prompt Pack + instant Browser Canvas fallback or clip import',
+        note: 'Free credit tier · Prompt Pack + instant 2D Canvas fallback or clip import',
       },
     },
   };
@@ -191,10 +232,11 @@ export function mountStatelessAgentRoutes(app: Express): void {
 
   app.post('/api/agents/assets', async (req, res) => {
     try {
-      const { masterPlan, storyboard, aspectRatio } = req.body as {
+      const { masterPlan, storyboard, aspectRatio, videoProvider } = req.body as {
         masterPlan: MasterPlan;
         storyboard: StoryboardScene[];
         aspectRatio: AspectRatio;
+        videoProvider?: unknown;
       };
       if (!masterPlan || !Array.isArray(storyboard) || storyboard.length === 0) {
         res.status(400).json({ error: 'masterPlan and storyboard are required' });
@@ -204,6 +246,7 @@ export function mountStatelessAgentRoutes(app: Express): void {
         masterPlan,
         storyboard,
         aspectRatio: aspectRatio === '9:16' ? '9:16' : '16:9',
+        videoProvider: typeof videoProvider === 'string' ? videoProvider : 'character-2d',
       });
       res.json(result);
     } catch (err) {

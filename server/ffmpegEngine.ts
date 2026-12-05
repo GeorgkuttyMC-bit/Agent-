@@ -104,6 +104,101 @@ export async function renderMotionClip(params: MotionClipParams): Promise<void> 
   );
 }
 
+export async function renderPosterIntroClip(params: {
+  posterImagePath: string;
+  outputPath: string;
+  width: number;
+  height: number;
+  durationSec?: number;
+}): Promise<void> {
+  const { posterImagePath, outputPath, width, height, durationSec = 1.0 } = params;
+  const clampedDur = Math.max(0.8, Math.min(3.0, durationSec));
+  const fps = 30;
+  const totalFrames = Math.max(24, Math.round(clampedDur * fps));
+  const upscaleW = Math.round(width * 1.12);
+  const fadeOutStart = Math.max(0.4, clampedDur - 0.18).toFixed(2);
+  const vf = `scale=${upscaleW}:-1,zoompan=z='min(zoom+0.0014,1.045)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${totalFrames}:s=${width}x${height}:fps=${fps},setsar=1,fade=t=in:st=0:d=0.18,fade=t=out:st=${fadeOutStart}:d=0.18,format=yuv420p`;
+
+  await fs.mkdir(path.dirname(outputPath), { recursive: true });
+  await execFileAsync(
+    'ffmpeg',
+    [
+      '-y',
+      '-loop',
+      '1',
+      '-i',
+      posterImagePath,
+      '-f',
+      'lavfi',
+      '-i',
+      'anullsrc=channel_layout=stereo:sample_rate=48000',
+      '-vf',
+      vf,
+      '-af',
+      'aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo',
+      '-t',
+      clampedDur.toFixed(3),
+      '-c:v',
+      'libx264',
+      '-preset',
+      'veryfast',
+      '-crf',
+      '20',
+      '-c:a',
+      'aac',
+      '-b:a',
+      '192k',
+      '-shortest',
+      '-pix_fmt',
+      'yuv420p',
+      outputPath,
+    ],
+    { timeout: 120000 }
+  );
+}
+
+export async function renderCharacterCelClip(params: {
+  frameDir: string;
+  outputPath: string;
+  durationSec: number;
+  width: number;
+  height: number;
+}): Promise<void> {
+  const { frameDir, outputPath, durationSec, width, height } = params;
+  const clampedDur = Math.max(2.0, Math.min(20.0, durationSec));
+  const fadeOutStart = Math.max(0.5, clampedDur - 0.28).toFixed(2);
+  const vf = `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=#0B0D11,setsar=1,fps=30,fade=t=in:st=0:d=0.25,fade=t=out:st=${fadeOutStart}:d=0.25,format=yuv420p`;
+
+  await fs.mkdir(path.dirname(outputPath), { recursive: true });
+  await execFileAsync(
+    'ffmpeg',
+    [
+      '-y',
+      '-framerate',
+      '8',
+      '-stream_loop',
+      '-1',
+      '-i',
+      path.join(frameDir, 'frame_%03d.png'),
+      '-t',
+      clampedDur.toFixed(3),
+      '-vf',
+      vf,
+      '-c:v',
+      'libx264',
+      '-preset',
+      'veryfast',
+      '-crf',
+      '21',
+      '-pix_fmt',
+      'yuv420p',
+      '-an',
+      outputPath,
+    ],
+    { timeout: 120000 }
+  );
+}
+
 export async function renderStockVideoClip(params: {
   stockVideoPath: string;
   outputPath: string;
@@ -201,16 +296,49 @@ export interface AssembleFinalParams {
   height: number;
   burnSubtitles: boolean;
   language?: VideoLanguage;
+  posterImagePath?: string;
+  posterFile?: string;
 }
 
 export async function assembleFinalVideo(params: AssembleFinalParams): Promise<FinalVideoOutput> {
-  const { runDir, runId, scenes, width, height, burnSubtitles, language = 'en' } = params;
+  const {
+    runDir,
+    runId,
+    scenes,
+    width,
+    height,
+    burnSubtitles,
+    language = 'en',
+    posterImagePath,
+    posterFile,
+  } = params;
   const ffmpegSteps: string[] = [];
   const chapters: VideoChapter[] = [];
   const segmentFiles: string[] = [];
   const srtBlocks: string[] = [];
 
   let cursorSec = 0;
+  let hasPosterIntro = false;
+
+  if (posterImagePath) {
+    try {
+      await fs.access(posterImagePath);
+      const posterSegFile = 'seg_00_poster.mp4';
+      await renderPosterIntroClip({
+        posterImagePath,
+        outputPath: path.join(runDir, posterSegFile),
+        width,
+        height,
+        durationSec: 1.0,
+      });
+      segmentFiles.push(posterSegFile);
+      cursorSec = 1.0;
+      hasPosterIntro = true;
+      ffmpegSteps.push('Prepended 1.0s cinematic title poster intro (00:00–00:01) with fade transition.');
+    } catch {
+      hasPosterIntro = false;
+    }
+  }
 
   for (const scene of scenes) {
     const videoPath = path.join(runDir, scene.videoFile);
@@ -366,6 +494,11 @@ export async function assembleFinalVideo(params: AssembleFinalParams): Promise<F
   return {
     videoUrl: `/api/runs/${encodeURIComponent(runId)}/files/${finalFile}`,
     videoFile: finalFile,
+    posterUrl:
+      hasPosterIntro && posterFile
+        ? `/api/runs/${encodeURIComponent(runId)}/files/${posterFile}`
+        : undefined,
+    posterDurationSec: hasPosterIntro ? 1.0 : undefined,
     durationSec: Number(actualDuration.toFixed(2)),
     width,
     height,

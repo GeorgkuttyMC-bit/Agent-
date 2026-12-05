@@ -148,7 +148,13 @@ export function createApiApp(): Express {
           : 'Clear, authoritative documentary narrator';
 
       const allowedProviders: VideoProvider[] = [
+        'character-2d',
         'motion-synthesis',
+        'wick',
+        'animaker',
+        'pencil2d',
+        'opentoonz',
+        'canva',
         'haiper',
         'pixverse',
         'ltx',
@@ -158,7 +164,7 @@ export function createApiApp(): Express {
       ];
       const videoProvider: VideoProvider = allowedProviders.includes(req.body.videoProvider)
         ? req.body.videoProvider
-        : 'motion-synthesis';
+        : 'character-2d';
 
       const burnSubtitles = req.body.burnSubtitles !== 'false' && req.body.burnSubtitles !== false;
       const language = sanitizeVideoLanguage(req.body.language);
@@ -232,6 +238,12 @@ export function createApiApp(): Express {
       }
 
       const allowedTools: VideoProvider[] = [
+        'character-2d',
+        'wick',
+        'animaker',
+        'pencil2d',
+        'opentoonz',
+        'canva',
         'haiper',
         'pixverse',
         'ltx',
@@ -242,7 +254,7 @@ export function createApiApp(): Express {
       ];
       const sourceTool: VideoProvider = allowedTools.includes(req.body?.sourceTool)
         ? req.body.sourceTool
-        : 'haiper';
+        : 'wick';
 
       const run = await replaceSceneClipAndReassemble({
         runId,

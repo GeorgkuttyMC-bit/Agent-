@@ -12,6 +12,11 @@ interface VoiceoverVideoViewProps {
 }
 
 const FREE_TOOL_LINKS: { id: VideoProvider; label: string; url: string }[] = [
+  { id: 'wick', label: 'Wick Editor (Free 2D Web)', url: 'https://www.wickeditor.com/editor/' },
+  { id: 'pencil2d', label: 'Pencil2D (Free App)', url: 'https://www.pencil2d.org' },
+  { id: 'opentoonz', label: 'OpenToonz (Free App)', url: 'https://opentoonz.github.io/e/' },
+  { id: 'animaker', label: 'Animaker (2D Web)', url: 'https://www.animaker.com' },
+  { id: 'canva', label: 'Canva Video', url: 'https://www.canva.com' },
   { id: 'haiper', label: 'Haiper AI', url: 'https://haiper.ai' },
   { id: 'pixverse', label: 'PixVerse', url: 'https://app.pixverse.ai' },
   { id: 'ltx', label: 'LTX Studio', url: 'https://ltx.studio' },
@@ -22,9 +27,13 @@ const FREE_TOOL_LINKS: { id: VideoProvider; label: string; url: string }[] = [
 
 export function VoiceoverVideoView({ run, onUploadSceneClip }: VoiceoverVideoViewProps) {
   const scenes = run.storyboard;
-  const [selectedTool, setSelectedTool] = useState<VideoProvider>(
-    run.input.videoProvider === 'motion-synthesis' ? 'haiper' : run.input.videoProvider
-  );
+  const initialTool: VideoProvider =
+    run.input.videoProvider === 'character-2d'
+      ? 'wick'
+      : run.input.videoProvider === 'motion-synthesis'
+        ? 'haiper'
+        : run.input.videoProvider;
+  const [selectedTool, setSelectedTool] = useState<VideoProvider>(initialTool);
   const [uploadingScene, setUploadingScene] = useState<number | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [copiedScene, setCopiedScene] = useState<number | null>(null);
@@ -44,7 +53,12 @@ export function VoiceoverVideoView({ run, onUploadSceneClip }: VoiceoverVideoVie
   const handleCopyPrompt = async (sceneNumber: number) => {
     const asset = run.assets.find((a) => a.sceneNumber === sceneNumber);
     if (!asset) return;
-    const toolKey = selectedTool === 'motion-synthesis' ? 'haiper' : selectedTool;
+    const toolKey =
+      selectedTool === 'character-2d'
+        ? 'wick'
+        : selectedTool === 'motion-synthesis'
+          ? 'haiper'
+          : selectedTool;
     const text = asset.providerPrompts[toolKey] || asset.masterPrompt;
     try {
       await navigator.clipboard.writeText(text);
@@ -75,9 +89,9 @@ export function VoiceoverVideoView({ run, onUploadSceneClip }: VoiceoverVideoVie
       <div className="rounded-xl border border-[#222632] bg-[#13161D] p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h2 className="text-lg font-semibold text-slate-100">Voiceover & Free Animated Video Engine</h2>
+            <h2 className="text-lg font-semibold text-slate-100">Voiceover & Free 2D Animation Engine</h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              Scenes automatically use free Wikimedia/NASA stock videos + Gemini-directed 30fps AI animations. Optionally copy prompts to generate clips in external free web studios and import them below.
+              Scenes automatically animate hand-drawn 2D characters (with a 1s cinematic poster intro). Optionally open free 2D animation apps/sites below to customize and import clips into any scene.
             </p>
           </div>
           <div className="flex items-center gap-3 text-xs text-slate-400 font-mono tabular-nums">
@@ -202,11 +216,13 @@ export function VoiceoverVideoView({ run, onUploadSceneClip }: VoiceoverVideoVie
                         Video Agent (
                         {clip?.sourceType === 'uploaded-clip'
                           ? `${clip.sourceTool} Import`
-                          : clip?.sourceType === 'stock-video'
-                            ? 'Free Stock Video'
-                            : clip?.sourceType === 'ai-animation'
-                              ? 'AI Layered Animation'
-                              : 'FFmpeg Motion'}
+                          : clip?.sourceType === '2d-character'
+                            ? '2D Drawn Character Animation'
+                            : clip?.sourceType === 'stock-video'
+                              ? 'Free Stock Video'
+                              : clip?.sourceType === 'ai-animation'
+                                ? 'AI Layered Animation'
+                                : 'FFmpeg Motion'}
                         )
                       </span>
                     </div>
@@ -273,6 +289,12 @@ export function VoiceoverVideoView({ run, onUploadSceneClip }: VoiceoverVideoVie
                           ) : (
                             <span className="truncate max-w-[240px]">{asset.stockVideoTitle}</span>
                           )}
+                        </div>
+                      )}
+                      {clip.sourceType === '2d-character' && asset?.characterScene && (
+                        <div className="text-[11px] text-slate-400">
+                          2D Drawn Scene ({asset.characterScene.drawingStyle}, {asset.characterScene.setting}) · Cast:{' '}
+                          {asset.characterScene.characters.map((c) => `${c.name} (${c.action})`).join(', ')}
                         </div>
                       )}
                       {clip.sourceType === 'ai-animation' && asset?.animationPlan && (

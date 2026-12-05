@@ -4,13 +4,16 @@ import type {
   AspectRatio,
   CameraMotion,
   FinalVideoOutput,
+  MasterPlan,
   SceneAnimationPlan,
   ScenePromptAsset,
   StoryboardScene,
   VideoChapter,
   VideoClipAsset,
+  VideoLanguage,
   VoiceoverClip,
 } from '../types/pipeline';
+import { draw2dAnimatedCharacterScene, drawCinematicPosterCanvas } from './character2dDrawer';
 
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -631,6 +634,8 @@ export async function synthesizeSceneClipInBrowser(params: {
     loadStockVideo(asset.stockVideoUrl, 6000),
   ]);
 
+  const use2dCharacters = Boolean(asset.characterScene && !videoEl);
+
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -662,16 +667,28 @@ export async function synthesizeSceneClipInBrowser(params: {
       const tick = () => {
         const elapsed = performance.now() - startMs;
         const progress = Math.min(1, elapsed / totalMs);
-        drawAnimatedSceneFrame({
-          ctx,
-          width,
-          height,
-          progress,
-          scene,
-          asset,
-          keyframeImg,
-          videoEl,
-        });
+        if (use2dCharacters) {
+          draw2dAnimatedCharacterScene({
+            ctx,
+            width,
+            height,
+            progress,
+            aspectRatio,
+            scene,
+            asset,
+          });
+        } else {
+          drawAnimatedSceneFrame({
+            ctx,
+            width,
+            height,
+            progress,
+            scene,
+            asset,
+            keyframeImg,
+            videoEl,
+          });
+        }
         if (elapsed < totalMs) {
           setTimeout(tick, 33);
         } else {
@@ -687,9 +704,9 @@ export async function synthesizeSceneClipInBrowser(params: {
 
     return {
       sceneNumber: scene.sceneNumber,
-      provider: 'motion-synthesis',
-      sourceType: videoEl ? 'stock-video' : 'ai-animation',
-      sourceTool: 'motion-synthesis',
+      provider: use2dCharacters ? 'character-2d' : 'motion-synthesis',
+      sourceType: videoEl ? 'stock-video' : use2dCharacters ? '2d-character' : 'ai-animation',
+      sourceTool: use2dCharacters ? 'character-2d' : 'motion-synthesis',
       durationSec: Number(clampedDur.toFixed(2)),
       width,
       height,
@@ -709,8 +726,18 @@ export async function assembleFinalVideoInBrowser(params: {
   voiceovers: VoiceoverClip[];
   aspectRatio: AspectRatio;
   burnSubtitles: boolean;
+  masterPlan?: MasterPlan;
+  language?: VideoLanguage;
 }): Promise<FinalVideoOutput> {
-  const { storyboard, assets, voiceovers, aspectRatio, burnSubtitles } = params;
+  const {
+    storyboard,
+    assets,
+    voiceovers,
+    aspectRatio,
+    burnSubtitles,
+    masterPlan,
+    language = 'en',
+  } = params;
   const width = aspectRatio === '16:9' ? 1280 : 720;
   const height = aspectRatio === '16:9' ? 720 : 1280;
 
@@ -737,6 +764,23 @@ export async function assembleFinalVideoInBrowser(params: {
     })
   );
 
+  // Render crisp still poster thumbnail (at peak clarity before fade) for <video poster=...>
+  const firstAsset = prepared[0]?.asset;
+  drawCinematicPosterCanvas({
+    ctx,
+    width,
+    height,
+    progress: 0.5,
+    aspectRatio,
+    masterPlan,
+    fallbackTitle: storyboard[0]?.title || 'SceneFlow Production',
+    sceneCount: storyboard.length,
+    language,
+    colorPalette: firstAsset?.colorPalette,
+    backdropImg: prepared[0]?.keyframeImg,
+  });
+  const posterUrl = canvas.toDataURL('image/jpeg', 0.9);
+
   const canvasStream = canvas.captureStream(30);
   const combinedStream = new MediaStream([
     ...canvasStream.getVideoTracks(),
@@ -761,15 +805,49 @@ export async function assembleFinalVideoInBrowser(params: {
 
   recorder.start(200);
 
+  const posterDurationSec = 1.0;
   const chapters: VideoChapter[] = [];
   let cursorSec = 0;
   let stockSceneCount = 0;
+  let character2dCount = 0;
   let aiAnimSceneCount = 0;
 
+  // 0. 1-second Cinematic Title Poster Intro (00:00 - 00:01)
+  await new Promise<void>((resolve) => {
+    const posterStartMs = performance.now();
+    const posterTotalMs = posterDurationSec * 1000;
+    const tickPoster = () => {
+      const elapsed = performance.now() - posterStartMs;
+      const progress = Math.min(1, elapsed / posterTotalMs);
+      drawCinematicPosterCanvas({
+        ctx,
+        width,
+        height,
+        progress,
+        aspectRatio,
+        masterPlan,
+        fallbackTitle: storyboard[0]?.title || 'SceneFlow Production',
+        sceneCount: storyboard.length,
+        language,
+        colorPalette: firstAsset?.colorPalette,
+        backdropImg: prepared[0]?.keyframeImg,
+      });
+      if (elapsed < posterTotalMs) {
+        setTimeout(tickPoster, 33);
+      } else {
+        resolve();
+      }
+    };
+    tickPoster();
+  });
+  cursorSec = posterDurationSec;
+
   for (const item of prepared) {
-    // Sequentially load stock video per scene to avoid saturating mobile decoder memory
+    // Sequentially load stock/uploaded video per scene to avoid saturating mobile decoder memory
     const videoEl = await loadStockVideo(item.asset.stockVideoUrl, 6000);
+    const use2dCharacters = Boolean(item.asset.characterScene && !videoEl);
     if (videoEl) stockSceneCount++;
+    else if (use2dCharacters) character2dCount++;
     else aiAnimSceneCount++;
 
     const startSec = cursorSec;
@@ -797,17 +875,30 @@ export async function assembleFinalVideoInBrowser(params: {
         const tick = () => {
           const elapsed = performance.now() - sceneStartMs;
           const progress = Math.min(1, elapsed / totalMs);
-          drawAnimatedSceneFrame({
-            ctx,
-            width,
-            height,
-            progress,
-            scene: item.scene,
-            asset: item.asset,
-            keyframeImg: item.keyframeImg,
-            videoEl,
-            caption: burnSubtitles ? item.scene.onScreenCaption || item.scene.title : undefined,
-          });
+          if (use2dCharacters) {
+            draw2dAnimatedCharacterScene({
+              ctx,
+              width,
+              height,
+              progress,
+              aspectRatio,
+              scene: item.scene,
+              asset: item.asset,
+              caption: burnSubtitles ? item.scene.onScreenCaption || item.scene.title : undefined,
+            });
+          } else {
+            drawAnimatedSceneFrame({
+              ctx,
+              width,
+              height,
+              progress,
+              scene: item.scene,
+              asset: item.asset,
+              keyframeImg: item.keyframeImg,
+              videoEl,
+              caption: burnSubtitles ? item.scene.onScreenCaption || item.scene.title : undefined,
+            });
+          }
           if (elapsed < totalMs) {
             setTimeout(tick, 33);
           } else {
@@ -839,14 +930,17 @@ export async function assembleFinalVideoInBrowser(params: {
   return {
     videoUrl,
     videoFile: `final_video.${ext}`,
+    posterUrl,
+    posterDurationSec,
     durationSec: Number(cursorSec.toFixed(2)),
     width,
     height,
     fileSizeBytes: finalBlob.size,
     codec: ext === 'mp4' ? 'H.264 / AAC' : 'VP9 / Opus (Browser Composite)',
     ffmpegSteps: [
-      `Composited ${stockSceneCount} free Wikimedia/NASA stock video clip(s) and ${aiAnimSceneCount} Gemini-directed 30fps AI animated scene(s) (${width}x${height}).`,
-      'Mixed Gemini 3.8 TTS WAV narration tracks with Web Audio API synchronization.',
+      'Prepended 1.0s cinematic title poster intro (00:00–00:01) with fade transition.',
+      `Composited ${character2dCount} 2D drawn character scene(s), ${stockSceneCount} video clip(s), and ${aiAnimSceneCount} layered scene(s) (${width}x${height} @ 30fps).`,
+      'Mixed Gemini TTS WAV narration tracks with Web Audio API synchronization.',
       burnSubtitles
         ? 'Composited time-aligned scene captions and encoded final video stream.'
         : 'Composited synchronized video stream for playback and download.',

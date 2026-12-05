@@ -29,7 +29,13 @@ export const VIDEO_LANGUAGES: Record<
 export type VoicePersona = 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr';
 
 export type VideoProvider =
+  | 'character-2d'
   | 'motion-synthesis'
+  | 'wick'
+  | 'animaker'
+  | 'pencil2d'
+  | 'opentoonz'
+  | 'canva'
   | 'haiper'
   | 'pixverse'
   | 'ltx'
@@ -128,6 +134,70 @@ export type ArtStyle =
   | 'editorial-duo'
   | 'noir-etching';
 
+export type DrawingStyle = 'storybook-ink' | 'watercolor-2d' | 'cel-cartoon' | 'chalk-sketch';
+
+export type CharacterSetting =
+  | 'harbor'
+  | 'forest'
+  | 'palace'
+  | 'workshop'
+  | 'cosmos'
+  | 'classroom'
+  | 'city'
+  | 'temple';
+
+export type CharacterArchetype =
+  | 'narrator'
+  | 'explorer'
+  | 'scholar'
+  | 'artisan'
+  | 'monarch'
+  | 'scientist'
+  | 'astronaut'
+  | 'guide';
+
+export type CharacterAction =
+  | 'speaking'
+  | 'walking'
+  | 'pointing'
+  | 'thinking'
+  | 'celebrating'
+  | 'rowing'
+  | 'observing';
+
+export type CharacterHeadwear = 'short' | 'long' | 'turban' | 'crown' | 'helmet' | 'hat' | 'bun';
+
+export type CharacterProp =
+  | 'none'
+  | 'scroll'
+  | 'lantern'
+  | 'book'
+  | 'telescope'
+  | 'staff'
+  | 'tools'
+  | 'ship-wheel';
+
+export interface CharacterActorSpec {
+  name: string;
+  archetype: CharacterArchetype;
+  action: CharacterAction;
+  facing: 'left' | 'right';
+  poseX: number;
+  skinTone: string;
+  outfitColor: string;
+  hairColor: string;
+  headwear: CharacterHeadwear;
+  prop: CharacterProp;
+  speechCue?: string;
+}
+
+export interface CharacterScenePlan {
+  drawingStyle: DrawingStyle;
+  setting: CharacterSetting;
+  timeOfDay: 'dawn' | 'day' | 'golden-hour' | 'night';
+  characters: CharacterActorSpec[];
+}
+
 export type AnimationEffectType =
   | 'mist-drift'
   | 'rain-streaks'
@@ -175,9 +245,15 @@ export interface ScenePromptAsset {
     pika: string;
     hailuo: string;
     kling: string;
+    wick?: string;
+    animaker?: string;
+    pencil2d?: string;
+    opentoonz?: string;
+    canva?: string;
   };
   layoutVariant: LayoutVariant;
   artStyle?: ArtStyle;
+  characterScene?: CharacterScenePlan;
   stockQuery?: string;
   stockCredit?: string;
   stockSourceTitle?: string;
@@ -205,7 +281,7 @@ export interface VoiceoverClip {
 export interface VideoClipAsset {
   sceneNumber: number;
   provider: VideoProvider;
-  sourceType: 'ffmpeg-motion' | 'stock-video' | 'ai-animation' | 'uploaded-clip';
+  sourceType: 'ffmpeg-motion' | 'stock-video' | 'ai-animation' | '2d-character' | 'uploaded-clip';
   sourceTool?: VideoProvider;
   durationSec: number;
   width: number;
@@ -226,6 +302,8 @@ export interface VideoChapter {
 export interface FinalVideoOutput {
   videoUrl: string;
   videoFile: string;
+  posterUrl?: string;
+  posterDurationSec?: number;
   durationSec: number;
   width: number;
   height: number;

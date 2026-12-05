@@ -121,6 +121,7 @@ export function FinalVideoView({ run }: FinalVideoViewProps) {
             controls
             playsInline
             preload="metadata"
+            poster={finalVideo.posterUrl}
             src={finalVideo.videoUrl}
             className="w-full max-h-[540px] object-contain"
           />
@@ -159,6 +160,23 @@ export function FinalVideoView({ run }: FinalVideoViewProps) {
       <section className="rounded-xl border border-[#222632] bg-[#13161D] p-5 space-y-3">
         <h3 className="text-sm font-semibold text-slate-100">Scene Chapters</h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {finalVideo.posterDurationSec ? (
+            <button
+              type="button"
+              onClick={() => jumpToChapter(0)}
+              className="text-left rounded-lg border border-amber-500/35 bg-[#12141D] hover:border-amber-400/70 p-3 transition-colors group"
+            >
+              <div className="flex items-center justify-between gap-2 text-xs font-mono text-amber-400 tabular-nums">
+                <span>
+                  {formatTime(0)} – {formatTime(finalVideo.posterDurationSec)}
+                </span>
+                <Play className="w-3 h-3 text-amber-400 group-hover:text-amber-300 transition-colors" />
+              </div>
+              <div className="text-xs font-semibold text-slate-200 mt-1.5 line-clamp-2">
+                Intro · Cinematic Title Poster
+              </div>
+            </button>
+          ) : null}
           {finalVideo.chapters.map((ch) => (
             <button
               key={ch.sceneNumber}
