@@ -477,10 +477,15 @@ export default function App() {
       for (const scene of storyboard) {
         const asset = assets.find((a) => a.sceneNumber === scene.sceneNumber) || assets[0];
         const vo = voiceovers.find((v) => v.sceneNumber === scene.sceneNumber);
+        const mediaParts = [
+          asset.characterScene ? '2D' : null,
+          asset.stockVideoUrl ? 'video' : null,
+          asset.stockImageUrl ? 'still' : null,
+        ].filter(Boolean);
         markStage(
           'video',
           'running',
-          `Animating scene ${scene.sceneNumber}/${storyboard.length}${asset.stockVideoUrl ? ' (stock video)' : asset.characterScene ? ' (2D characters)' : ' (AI layers)'}...`
+          `Animating scene ${scene.sceneNumber}/${storyboard.length} (${mediaParts.length > 0 ? mediaParts.join(' + ') : 'AI layers'})...`
         );
         const clip = await synthesizeSceneClipInBrowser({
           scene,
@@ -491,13 +496,14 @@ export default function App() {
         videoClips.push(clip);
         updateLocalRun((r) => ({ ...r, videoClips: [...videoClips] }));
       }
+      const mixedCount = videoClips.filter((c) => c.sourceType === 'mixed-media').length;
       const stockCount = videoClips.filter((c) => c.sourceType === 'stock-video').length;
       const char2dCount = videoClips.filter((c) => c.sourceType === '2d-character').length;
-      const animCount = Math.max(0, videoClips.length - stockCount - char2dCount);
+      const animCount = Math.max(0, videoClips.length - mixedCount - stockCount - char2dCount);
       markStage(
         'video',
         'completed',
-        `Rendered ${videoClips.length} animated clips (${char2dCount} 2D drawn character, ${stockCount} stock video, ${animCount} AI layered).`
+        `Rendered ${videoClips.length} animated clips (${mixedCount} 2D+video+still mix, ${char2dCount} 2D character, ${stockCount} stock video, ${animCount} AI layered).`
       );
 
       // 6. Editing Agent & Final Video Assembly

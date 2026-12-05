@@ -321,6 +321,8 @@ export interface ScenePromptAsset {
   stockCredit?: string;
   stockSourceTitle?: string;
   stockSourceUrl?: string;
+  stockImageUrl?: string;
+  stillImageFile?: string;
   stockVideoUrl?: string;
   stockVideoTitle?: string;
   stockVideoPageUrl?: string;
@@ -344,7 +346,7 @@ export interface VoiceoverClip {
 export interface VideoClipAsset {
   sceneNumber: number;
   provider: VideoProvider;
-  sourceType: 'ffmpeg-motion' | 'stock-video' | 'ai-animation' | '2d-character' | 'uploaded-clip';
+  sourceType: 'ffmpeg-motion' | 'stock-video' | 'ai-animation' | '2d-character' | 'mixed-media' | 'uploaded-clip';
   sourceTool?: VideoProvider;
   durationSec: number;
   width: number;

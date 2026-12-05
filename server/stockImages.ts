@@ -73,8 +73,8 @@ async function downloadImageAsDataUrl(imageUrl: string, timeoutMs = 4000): Promi
       return null;
     }
     const buf = Buffer.from(await res.arrayBuffer());
-    // Keep image size bounded for fast SVG rendering and Vercel JSON response limits
-    if (buf.length < 3000 || buf.length > 650_000) {
+    // Keep image size bounded for fast SVG/Canvas rendering and Vercel JSON response limits
+    if (buf.length < 3000 || buf.length > 340_000) {
       return null;
     }
     const mime = ct.split(';')[0].trim();
@@ -89,7 +89,7 @@ async function downloadImageAsDataUrl(imageUrl: string, timeoutMs = 4000): Promi
 async function searchWikimediaCommons(query: string): Promise<CandidateImage[]> {
   const endpoint = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
     query
-  )}&gsrnamespace=6&gsrlimit=6&prop=imageinfo&iiprop=url|mime|size&iiurlwidth=800&format=json`;
+  )}&gsrnamespace=6&gsrlimit=6&prop=imageinfo&iiprop=url|mime|size&iiurlwidth=640&format=json`;
 
   interface WmResponse {
     query?: {
@@ -141,7 +141,7 @@ async function searchWikimediaCommons(query: string): Promise<CandidateImage[]> 
 async function searchWikipediaImages(query: string): Promise<CandidateImage[]> {
   const endpoint = `https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
     query
-  )}&gsrlimit=5&prop=pageimages|info&inprop=url&pithumbsize=800&format=json&origin=*`;
+  )}&gsrlimit=5&prop=pageimages|info&inprop=url&pithumbsize=640&format=json&origin=*`;
 
   interface WpResponse {
     query?: {
@@ -231,7 +231,7 @@ export async function findArtisticStockImage(params: {
         .map((q) => q.replace(/[^\p{L}\p{N}\s-]/gu, ' ').trim())
         .filter((q) => q.length >= 3)
     )
-  ).slice(0, 3);
+  ).slice(0, 4);
 
   for (const query of uniqueQueries) {
     // Query Wikimedia, Wikipedia, and Met Open Access in parallel; prioritize
@@ -420,7 +420,7 @@ export async function findFreeStockVideo(params: {
         .map((q) => q.replace(/[^\p{L}\p{N}\s-]/gu, ' ').trim())
         .filter((q) => q.length >= 3)
     )
-  ).slice(0, 3);
+  ).slice(0, 4);
 
   for (const query of uniqueQueries) {
     const useNasa = !params.requireCors && SPACE_VIDEO_HINT.test(query);

@@ -216,13 +216,15 @@ export function VoiceoverVideoView({ run, onUploadSceneClip }: VoiceoverVideoVie
                         Video Agent (
                         {clip?.sourceType === 'uploaded-clip'
                           ? `${clip.sourceTool} Import`
-                          : clip?.sourceType === '2d-character'
-                            ? '2D Drawn Character Animation'
-                            : clip?.sourceType === 'stock-video'
-                              ? 'Free Stock Video'
-                              : clip?.sourceType === 'ai-animation'
-                                ? 'AI Layered Animation'
-                                : 'FFmpeg Motion'}
+                          : clip?.sourceType === 'mixed-media'
+                            ? '2D Animation + Video + Still'
+                            : clip?.sourceType === '2d-character'
+                              ? '2D Drawn Character Animation'
+                              : clip?.sourceType === 'stock-video'
+                                ? 'Free Stock Video'
+                                : clip?.sourceType === 'ai-animation'
+                                  ? 'AI Layered Animation'
+                                  : 'FFmpeg Motion'}
                         )
                       </span>
                     </div>
@@ -273,7 +275,7 @@ export function VoiceoverVideoView({ run, onUploadSceneClip }: VoiceoverVideoVie
                           className="w-full max-h-64 object-contain"
                         />
                       </div>
-                      {clip.sourceType === 'stock-video' && asset?.stockVideoTitle && (
+                      {(clip.sourceType === 'stock-video' || clip.sourceType === 'mixed-media') && asset?.stockVideoTitle && (
                         <div className="text-[11px] text-slate-400 flex items-center gap-1.5 flex-wrap">
                           <span>{asset.stockVideoCredit || 'Free Stock Video'}:</span>
                           {asset.stockVideoPageUrl && asset.stockVideoPageUrl.startsWith('http') ? (
@@ -291,15 +293,33 @@ export function VoiceoverVideoView({ run, onUploadSceneClip }: VoiceoverVideoVie
                           )}
                         </div>
                       )}
-                      {clip.sourceType === '2d-character' && asset?.characterScene && (
+                      {asset?.stockSourceTitle && (asset?.stockImageUrl || asset?.stillImageFile) && (
+                        <div className="text-[11px] text-slate-400 flex items-center gap-1.5 flex-wrap">
+                          <span>{asset.stockCredit || 'Still Image'}:</span>
+                          {asset.stockSourceUrl && asset.stockSourceUrl.startsWith('http') ? (
+                            <a
+                              href={asset.stockSourceUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-0.5 text-blue-400 hover:text-blue-300"
+                            >
+                              <span className="max-w-[240px] truncate">{asset.stockSourceTitle}</span>
+                              <ExternalLink className="w-3 h-3 shrink-0" />
+                            </a>
+                          ) : (
+                            <span className="truncate max-w-[240px]">{asset.stockSourceTitle}</span>
+                          )}
+                        </div>
+                      )}
+                      {(clip.sourceType === '2d-character' || clip.sourceType === 'mixed-media') && asset?.characterScene && (
                         <div className="text-[11px] text-slate-400">
                           2D Drawn Scene ({asset.characterScene.drawingStyle}, {asset.characterScene.setting}) · Cast:{' '}
                           {asset.characterScene.characters.map((c) => `${c.name} (${c.action})`).join(', ')}
                         </div>
                       )}
-                      {clip.sourceType === 'ai-animation' && asset?.animationPlan && (
+                      {(clip.sourceType === 'ai-animation' || clip.sourceType === 'mixed-media') && asset?.animationPlan && (
                         <div className="text-[11px] text-slate-400">
-                          AI Animation: {asset.animationPlan.environmentEffect} ·{' '}
+                          Motion FX: {asset.animationPlan.environmentEffect} ·{' '}
                           {asset.animationPlan.animatedMotifs.length} animated layers @ 30fps
                         </div>
                       )}

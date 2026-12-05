@@ -448,7 +448,8 @@ For each scene, return JSON matching the schema:
     - headwear ("short"|"long"|"turban"|"crown"|"helmet"|"hat"|"bun"|"hood"|"mitre"|"veil")
     - prop ("none"|"scroll"|"lantern"|"book"|"telescope"|"staff"|"tools"|"ship-wheel"|"cross"|"lamp-oil"|"wand"|"flask"|"sword"|"document")
     - speechCue (2-4 word crisp phrase reflecting this scene's narration)
-- videoQueries & stockQueries: 2 concise English search phrases each
+- videoQueries: 3 concise English Wikimedia Commons / NASA video search phrases matching this scene's subject and atmosphere (include both exact topic terms and broad visual terms like "Kerala backwaters", "church candle", "forest mist", "oil lamp flame")
+- stockQueries: 3 concise English Wikimedia Commons / Wikipedia still-image search phrases matching this scene's subject, place, or artifact
 - masterPrompt, negativePrompt, lightingMood`,
       config: {
         responseMimeType: 'application/json',
@@ -603,27 +604,6 @@ For each scene, return JSON matching the schema:
           .slice(0, 4)
           .join(' ') || masterPlan.projectTitle;
 
-      const [stockVideo, stockMatch] = is2dCharacterMode
-        ? [null, null]
-        : await Promise.all([
-            findFreeStockVideo({
-              queries: Array.isArray(spec?.videoQueries)
-                ? spec.videoQueries
-                : Array.isArray(spec?.stockQueries)
-                  ? spec.stockQueries
-                  : [],
-              fallbackQuery,
-              usedVideoUrls,
-              requireCors: true,
-            }),
-            findArtisticStockImage({
-              queries: Array.isArray(spec?.stockQueries) ? spec.stockQueries : [],
-              fallbackQuery,
-              preferFineArt,
-              usedUrls: usedImageUrls,
-            }),
-          ]);
-
       const animationPlan = sanitizeAnimationPlan(
         { environmentEffect: spec?.environmentEffect, animatedMotifs: spec?.animatedMotifs },
         palette[2],
@@ -633,6 +613,45 @@ For each scene, return JSON matching the schema:
         ? sanitizeCharacterScene(spec?.characterScene, palette[2], i)
         : undefined;
 
+      const settingMediaHints: Record<string, string> = {
+        church: 'church candle interior',
+        temple: 'ancient temple architecture',
+        harbor: 'sailing boat ocean',
+        forest: 'forest mist trees',
+        palace: 'historic palace architecture',
+        workshop: 'artisan craft workshop',
+        cosmos: 'galaxy nebula stars',
+        classroom: 'historic library books',
+        city: 'historic city street',
+        village: 'rural village palms',
+        mountain: 'mountain mist clouds',
+        laboratory: 'science laboratory',
+      };
+      const settingFallback =
+        (characterScene?.setting && settingMediaHints[characterScene.setting]) || masterPlan.projectTitle;
+
+      const [stockVideo, stockMatch] = await Promise.all([
+        findFreeStockVideo({
+          queries: [
+            ...(Array.isArray(spec?.videoQueries) ? spec.videoQueries : []),
+            ...(Array.isArray(spec?.stockQueries) ? spec.stockQueries : []),
+            fallbackQuery,
+          ],
+          fallbackQuery: settingFallback,
+          usedVideoUrls,
+          requireCors: true,
+        }),
+        findArtisticStockImage({
+          queries: [
+            ...(Array.isArray(spec?.stockQueries) ? spec.stockQueries : []),
+            fallbackQuery,
+          ],
+          fallbackQuery: settingFallback,
+          preferFineArt,
+          usedUrls: usedImageUrls,
+        }),
+      ]);
+
       const svg = buildSceneKeyframeSvg({
         scene,
         projectTitle: masterPlan.projectTitle,
@@ -640,9 +659,11 @@ For each scene, return JSON matching the schema:
         colorPalette: palette,
         layoutVariant,
         artStyle,
-        stockImageDataUrl: stockMatch?.dataUrl,
+        stockImageDataUrl: is2dCharacterMode ? undefined : stockMatch?.dataUrl,
         stockCredit: is2dCharacterMode
-          ? '2D Drawn Character Scene'
+          ? stockMatch?.credit
+            ? `2D Characters + ${stockMatch.credit}`
+            : '2D Drawn Character Scene'
           : stockVideo
             ? stockVideo.credit
             : stockMatch?.credit || 'AI Animated Scene',
@@ -682,10 +703,13 @@ For each scene, return JSON matching the schema:
         characterScene,
         stockQuery: stockMatch?.queryUsed || spec?.stockQueries?.[0],
         stockCredit: is2dCharacterMode
-          ? '2D Drawn Character Scene'
+          ? stockMatch?.credit
+            ? `2D Characters + ${stockMatch.credit}`
+            : '2D Drawn Character Scene'
           : stockMatch?.credit || 'AI Animated Illustration',
         stockSourceTitle: stockMatch?.title,
         stockSourceUrl: stockMatch?.sourceUrl,
+        stockImageUrl: is2dCharacterMode ? stockMatch?.dataUrl : undefined,
         stockVideoUrl: stockVideo?.videoUrl,
         stockVideoTitle: stockVideo?.title,
         stockVideoPageUrl: stockVideo?.pageUrl,

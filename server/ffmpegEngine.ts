@@ -44,13 +44,14 @@ export interface MotionClipParams {
   width: number;
   height: number;
   cameraMotion: CameraMotion;
+  skipFade?: boolean;
 }
 
 export async function renderMotionClip(params: MotionClipParams): Promise<void> {
-  const { imagePath, outputPath, durationSec, width, height, cameraMotion } = params;
-  const clampedDur = Math.max(2.0, Math.min(20.0, durationSec));
+  const { imagePath, outputPath, durationSec, width, height, cameraMotion, skipFade = false } = params;
+  const clampedDur = Math.max(1.2, Math.min(20.0, durationSec));
   const fps = 30;
-  const totalFrames = Math.max(fps * 2, Math.round(clampedDur * fps));
+  const totalFrames = Math.max(fps, Math.round(clampedDur * fps));
 
   const upscaleW = Math.round(width * 1.25);
   let zoomExpr = '';
@@ -73,8 +74,9 @@ export async function renderMotionClip(params: MotionClipParams): Promise<void> 
       break;
   }
 
-  const fadeOutStart = Math.max(0.5, clampedDur - 0.35).toFixed(2);
-  const vf = `scale=${upscaleW}:-1,${zoomExpr},setsar=1,vignette=PI/6,fade=t=in:st=0:d=0.35,fade=t=out:st=${fadeOutStart}:d=0.35,format=yuv420p`;
+  const fadeOutStart = Math.max(0.25, clampedDur - 0.30).toFixed(2);
+  const fadeFilter = skipFade ? '' : `,fade=t=in:st=0:d=0.30,fade=t=out:st=${fadeOutStart}:d=0.30`;
+  const vf = `scale=${upscaleW}:-1,${zoomExpr},setsar=1,vignette=PI/6${fadeFilter},format=yuv420p`;
 
   await fs.mkdir(path.dirname(outputPath), { recursive: true });
   await execFileAsync(
@@ -164,11 +166,12 @@ export async function renderCharacterCelClip(params: {
   width: number;
   height: number;
   cameraMotion?: CameraMotion;
+  skipFade?: boolean;
 }): Promise<void> {
-  const { frameDir, outputPath, durationSec, width, height, cameraMotion = 'zoom-in' } = params;
-  const clampedDur = Math.max(2.0, Math.min(20.0, durationSec));
+  const { frameDir, outputPath, durationSec, width, height, cameraMotion = 'zoom-in', skipFade = false } = params;
+  const clampedDur = Math.max(1.2, Math.min(20.0, durationSec));
   const durStr = clampedDur.toFixed(3);
-  const fadeOutStart = Math.max(0.5, clampedDur - 0.28).toFixed(2);
+  const fadeOutStart = Math.max(0.25, clampedDur - 0.25).toFixed(2);
 
   let motionFilter = '';
   switch (cameraMotion) {
@@ -190,7 +193,8 @@ export async function renderCharacterCelClip(params: {
       break;
   }
 
-  const vf = `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=#0B0D11,setsar=1,fps=30,${motionFilter},fade=t=in:st=0:d=0.25,fade=t=out:st=${fadeOutStart}:d=0.25,format=yuv420p`;
+  const fadeFilter = skipFade ? '' : `,fade=t=in:st=0:d=0.25,fade=t=out:st=${fadeOutStart}:d=0.25`;
+  const vf = `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=#0B0D11,setsar=1,fps=30,${motionFilter}${fadeFilter},format=yuv420p`;
 
   await fs.mkdir(path.dirname(outputPath), { recursive: true });
   await execFileAsync(
@@ -228,11 +232,13 @@ export async function renderStockVideoClip(params: {
   durationSec: number;
   width: number;
   height: number;
+  skipFade?: boolean;
 }): Promise<void> {
-  const { stockVideoPath, outputPath, durationSec, width, height } = params;
-  const clampedDur = Math.max(2.0, Math.min(20.0, durationSec));
-  const fadeOutStart = Math.max(0.5, clampedDur - 0.35).toFixed(2);
-  const vf = `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,fps=30,vignette=PI/6,fade=t=in:st=0:d=0.35,fade=t=out:st=${fadeOutStart}:d=0.35,format=yuv420p`;
+  const { stockVideoPath, outputPath, durationSec, width, height, skipFade = false } = params;
+  const clampedDur = Math.max(1.2, Math.min(20.0, durationSec));
+  const fadeOutStart = Math.max(0.25, clampedDur - 0.30).toFixed(2);
+  const fadeFilter = skipFade ? '' : `,fade=t=in:st=0:d=0.30,fade=t=out:st=${fadeOutStart}:d=0.30`;
+  const vf = `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,fps=30,vignette=PI/6${fadeFilter},format=yuv420p`;
 
   await fs.mkdir(path.dirname(outputPath), { recursive: true });
   await execFileAsync(
@@ -253,6 +259,74 @@ export async function renderStockVideoClip(params: {
       'veryfast',
       '-crf',
       '21',
+      '-pix_fmt',
+      'yuv420p',
+      '-an',
+      outputPath,
+    ],
+    { timeout: 120000 }
+  );
+}
+
+export async function stitchSceneSubclipsWithXfade(params: {
+  clips: Array<{ path: string; durationSec?: number }>;
+  outputPath: string;
+  xfadeSec?: number;
+}): Promise<void> {
+  const { clips, outputPath, xfadeSec = 0.35 } = params;
+  if (clips.length === 0) {
+    throw new Error('No scene subclips provided for stitching.');
+  }
+
+  await fs.mkdir(path.dirname(outputPath), { recursive: true });
+
+  if (clips.length === 1) {
+    await fs.copyFile(clips[0].path, outputPath);
+    return;
+  }
+
+  const probedDurs = await Promise.all(clips.map((c) => probeMediaDuration(c.path)));
+  const minDur = Math.min(...probedDurs);
+  const fade = Math.max(0.15, Math.min(xfadeSec, minDur * 0.3));
+
+  const filterParts: string[] = [];
+  for (let i = 0; i < clips.length; i++) {
+    filterParts.push(`[${i}:v]fps=30,setsar=1,format=yuv420p[v${i}]`);
+  }
+
+  let currentLabel = '[v0]';
+  let runningDur = probedDurs[0];
+  for (let i = 1; i < clips.length; i++) {
+    const offset = Math.max(0.1, runningDur - fade);
+    const outLabel = i === clips.length - 1 ? '[vxout]' : `[vx${i}]`;
+    filterParts.push(
+      `${currentLabel}[v${i}]xfade=transition=fade:duration=${fade.toFixed(3)}:offset=${offset.toFixed(3)}${outLabel}`
+    );
+    runningDur = offset + probedDurs[i];
+    currentLabel = outLabel;
+  }
+
+  const endFadeStart = Math.max(0.3, runningDur - 0.25).toFixed(2);
+  filterParts.push(
+    `${currentLabel}fade=t=in:st=0:d=0.22,fade=t=out:st=${endFadeStart}:d=0.22,format=yuv420p[vout]`
+  );
+
+  const inputArgs = clips.flatMap((c) => ['-i', c.path]);
+  await execFileAsync(
+    'ffmpeg',
+    [
+      '-y',
+      ...inputArgs,
+      '-filter_complex',
+      filterParts.join(';'),
+      '-map',
+      '[vout]',
+      '-c:v',
+      'libx264',
+      '-preset',
+      'veryfast',
+      '-crf',
+      '20',
       '-pix_fmt',
       'yuv420p',
       '-an',

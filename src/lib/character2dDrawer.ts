@@ -2490,8 +2490,9 @@ export function draw2dAnimatedCharacterScene(params: {
   scene: StoryboardScene;
   asset: ScenePromptAsset;
   caption?: string;
+  disableEdgeFade?: boolean;
 }) {
-  const { ctx, width, height, progress, aspectRatio, scene, asset, caption } = params;
+  const { ctx, width, height, progress, aspectRatio, scene, asset, caption, disableEdgeFade } = params;
   const p = clamp(progress, 0, 1);
   const palette: [string, string, string] = asset.colorPalette || ['#1E293B', '#334155', '#F59E0B'];
   const charScene: CharacterScenePlan = asset.characterScene || {
@@ -2673,12 +2674,14 @@ export function draw2dAnimatedCharacterScene(params: {
     ctx.restore();
   }
 
-  // 7. Smooth edge dissolve
-  let fadeAlpha = 0;
-  if (p < 0.06) fadeAlpha = 1 - p / 0.06;
-  else if (p > 0.94) fadeAlpha = (p - 0.94) / 0.06;
-  if (fadeAlpha > 0) {
-    ctx.fillStyle = `rgba(9, 11, 16, ${Math.min(0.85, fadeAlpha).toFixed(2)})`;
-    ctx.fillRect(0, 0, width, height);
+  // 7. Smooth edge dissolve (skipped when outer compositor handles scene fade + crossfades)
+  if (!disableEdgeFade) {
+    let fadeAlpha = 0;
+    if (p < 0.06) fadeAlpha = 1 - p / 0.06;
+    else if (p > 0.94) fadeAlpha = (p - 0.94) / 0.06;
+    if (fadeAlpha > 0) {
+      ctx.fillStyle = `rgba(9, 11, 16, ${Math.min(0.85, fadeAlpha).toFixed(2)})`;
+      ctx.fillRect(0, 0, width, height);
+    }
   }
 }

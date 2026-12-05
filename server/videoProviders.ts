@@ -13,6 +13,7 @@ import {
   renderCharacterCelClip,
   renderMotionClip,
   renderStockVideoClip,
+  stitchSceneSubclipsWithXfade,
 } from './ffmpegEngine.ts';
 import { renderCharacter2dCelFrames } from './svgRenderer.ts';
 
@@ -66,13 +67,13 @@ export async function getServerCapabilities(): Promise<ServerCapabilities> {
         available: videoPipelineAvailable,
         label: '2D Drawn Character Animation',
         freeTier: 'Free · Built-in',
-        note: `Automatic hand-drawn 2D character animation (${fallbackEngineLabel}) + 1s cinematic poster`,
+        note: `Automatic hand-drawn 2D character animation + video + still images (${fallbackEngineLabel})`,
       },
       'motion-synthesis': {
         available: videoPipelineAvailable,
-        label: ffmpegAvailable ? 'Free Stock Video + FFmpeg Animation' : 'Free Stock Video + AI Canvas Animation',
+        label: ffmpegAvailable ? 'Free Stock Video + Stills + FFmpeg' : 'Free Stock Video + Stills + AI Canvas',
         freeTier: 'Free · Built-in',
-        note: 'Automatic free Wikimedia/NASA stock video + multi-layer animation',
+        note: 'Automatic free Wikimedia/NASA stock video + still photos + animation',
       },
       wick: {
         available: videoPipelineAvailable,
@@ -171,7 +172,7 @@ export interface GeneratedSceneVideoResult {
   width: number;
   height: number;
   fps: number;
-  sourceType: 'ffmpeg-motion' | 'stock-video' | 'ai-animation' | '2d-character' | 'uploaded-clip';
+  sourceType: 'ffmpeg-motion' | 'stock-video' | 'ai-animation' | '2d-character' | 'mixed-media' | 'uploaded-clip';
 }
 
 export async function generateSceneVideoClip(
@@ -180,84 +181,184 @@ export async function generateSceneVideoClip(
   const { asset, scene, projectTitle, runDir, durationSec, aspectRatio } = params;
   const width = aspectRatio === '16:9' ? 1280 : 720;
   const height = aspectRatio === '16:9' ? 720 : 1280;
-  const videoFile = `scene_${String(asset.sceneNumber).padStart(2, '0')}.mp4`;
+  const nn = String(asset.sceneNumber).padStart(2, '0');
+  const videoFile = `scene_${nn}.mp4`;
   const outputPath = path.join(runDir, videoFile);
   const imagePath = path.join(runDir, asset.keyframeFile);
 
-  let usedStockVideo = false;
-  if (asset.stockVideoUrl) {
-    const tmpStockPath = path.join(runDir, `stock_${String(asset.sceneNumber).padStart(2, '0')}.bin`);
-    const ok = await downloadStockVideoFile(asset.stockVideoUrl, tmpStockPath);
-    if (ok) {
+  const has2d = Boolean(asset.characterScene && scene);
+  let resolvedStillPath: string | null = null;
+  if (asset.stillImageFile) {
+    const candidate = path.join(runDir, asset.stillImageFile);
+    try {
+      await fs.access(candidate);
+      resolvedStillPath = candidate;
+    } catch {
+      resolvedStillPath = null;
+    }
+  } else if (!has2d) {
+    try {
+      await fs.access(imagePath);
+      resolvedStillPath = imagePath;
+    } catch {
+      resolvedStillPath = null;
+    }
+  }
+  const hasStill = Boolean(resolvedStillPath);
+
+  const tmpStockPath = path.join(runDir, `stock_${nn}.bin`);
+  const frameDir = path.join(runDir, `frames_${nn}`);
+  const part2dPath = path.join(runDir, `part_${nn}_2d.mp4`);
+  const partVidPath = path.join(runDir, `part_${nn}_vid.mp4`);
+  const partStillPath = path.join(runDir, `part_${nn}_still.mp4`);
+
+  const xfade = 0.35;
+  const renderedParts: Array<{ kind: '2d' | 'video' | 'still'; path: string; durationSec: number }> = [];
+
+  try {
+    let downloadedVideo = false;
+    if (asset.stockVideoUrl) {
+      downloadedVideo = await downloadStockVideoFile(asset.stockVideoUrl, tmpStockPath);
+    }
+
+    const plannedWithVideo = (has2d ? 1 : 0) + (downloadedVideo ? 1 : 0) + (hasStill ? 1 : 0);
+    let vidPart: { kind: 'video'; path: string; durationSec: number } | null = null;
+
+    if (downloadedVideo) {
+      const targetVidDur =
+        plannedWithVideo >= 3
+          ? Math.max(1.2, (durationSec + xfade * 2) * 0.32)
+          : plannedWithVideo === 2
+            ? Math.max(1.2, (durationSec + xfade) * 0.46)
+            : durationSec;
       try {
         await renderStockVideoClip({
           stockVideoPath: tmpStockPath,
-          outputPath,
-          durationSec,
+          outputPath: partVidPath,
+          durationSec: targetVidDur,
           width,
           height,
+          skipFade: plannedWithVideo > 1,
         });
-        usedStockVideo = true;
+        vidPart = { kind: 'video', path: partVidPath, durationSec: targetVidDur };
       } catch {
-        usedStockVideo = false;
-      } finally {
-        await fs.unlink(tmpStockPath).catch(() => {});
+        vidPart = null;
       }
     }
-  }
 
-  let usedCharacter2d = false;
-  if (!usedStockVideo && asset.characterScene && scene) {
-    const frameDir = path.join(runDir, `frames_${String(asset.sceneNumber).padStart(2, '0')}`);
-    try {
-      await renderCharacter2dCelFrames({
-        frameDir,
-        frameCount: 16,
-        keyframeParams: {
-          scene,
-          projectTitle: projectTitle || 'SceneFlow Production',
-          aspectRatio,
-          colorPalette: asset.colorPalette,
-          layoutVariant: asset.layoutVariant,
-          artStyle: asset.artStyle,
-          characterScene: asset.characterScene,
-          animationPlan: asset.animationPlan,
-        },
+    const activeCount = (has2d ? 1 : 0) + (vidPart ? 1 : 0) + (hasStill ? 1 : 0);
+    let char2dPart: { kind: '2d'; path: string; durationSec: number } | null = null;
+    if (has2d && scene) {
+      const target2dDur =
+        activeCount >= 3
+          ? Math.max(1.2, (durationSec + xfade * 2) * 0.42)
+          : activeCount === 2
+            ? Math.max(1.2, (durationSec + xfade) * 0.54)
+            : durationSec;
+      try {
+        await renderCharacter2dCelFrames({
+          frameDir,
+          frameCount: 16,
+          keyframeParams: {
+            scene,
+            projectTitle: projectTitle || 'SceneFlow Production',
+            aspectRatio,
+            colorPalette: asset.colorPalette,
+            layoutVariant: asset.layoutVariant,
+            artStyle: asset.artStyle,
+            characterScene: asset.characterScene,
+            animationPlan: asset.animationPlan,
+          },
+        });
+        await renderCharacterCelClip({
+          frameDir,
+          outputPath: part2dPath,
+          durationSec: target2dDur,
+          width,
+          height,
+          cameraMotion: asset.cameraMotion,
+          skipFade: activeCount > 1,
+        });
+        char2dPart = { kind: '2d', path: part2dPath, durationSec: target2dDur };
+      } catch {
+        char2dPart = null;
+      }
+    }
+
+    let stillPart: { kind: 'still'; path: string; durationSec: number } | null = null;
+    if (hasStill && resolvedStillPath) {
+      const preCount = (char2dPart ? 1 : 0) + (vidPart ? 1 : 0) + 1;
+      let targetStillDur = durationSec;
+      if (preCount >= 3 && char2dPart && vidPart) {
+        targetStillDur = Math.max(1.2, durationSec + xfade * 2 - char2dPart.durationSec - vidPart.durationSec);
+      } else if (preCount === 2 && char2dPart) {
+        targetStillDur = Math.max(1.2, durationSec + xfade - char2dPart.durationSec);
+      } else if (preCount === 2 && vidPart) {
+        targetStillDur = Math.max(1.2, durationSec + xfade - vidPart.durationSec);
+      }
+
+      try {
+        await renderMotionClip({
+          imagePath: resolvedStillPath,
+          outputPath: partStillPath,
+          durationSec: targetStillDur,
+          width,
+          height,
+          cameraMotion: asset.cameraMotion,
+          skipFade: preCount > 1,
+        });
+        stillPart = { kind: 'still', path: partStillPath, durationSec: targetStillDur };
+      } catch {
+        stillPart = null;
+      }
+    }
+
+    if (char2dPart) renderedParts.push(char2dPart);
+    if (vidPart) renderedParts.push(vidPart);
+    if (stillPart) renderedParts.push(stillPart);
+
+    if (renderedParts.length >= 2) {
+      await stitchSceneSubclipsWithXfade({
+        clips: renderedParts.map((p) => ({ path: p.path, durationSec: p.durationSec })),
+        outputPath,
+        xfadeSec: xfade,
       });
-      await renderCharacterCelClip({
-        frameDir,
+    } else if (renderedParts.length === 1) {
+      await fs.copyFile(renderedParts[0].path, outputPath);
+    } else {
+      await renderMotionClip({
+        imagePath,
         outputPath,
         durationSec,
         width,
         height,
         cameraMotion: asset.cameraMotion,
       });
-      usedCharacter2d = true;
-    } catch {
-      usedCharacter2d = false;
-    } finally {
-      await fs.rm(frameDir, { recursive: true, force: true }).catch(() => {});
     }
-  }
-
-  if (!usedStockVideo && !usedCharacter2d) {
-    await renderMotionClip({
-      imagePath,
-      outputPath,
-      durationSec,
-      width,
-      height,
-      cameraMotion: asset.cameraMotion,
-    });
+  } finally {
+    await fs.unlink(tmpStockPath).catch(() => {});
+    await fs.rm(frameDir, { recursive: true, force: true }).catch(() => {});
+    await fs.unlink(part2dPath).catch(() => {});
+    await fs.unlink(partVidPath).catch(() => {});
+    await fs.unlink(partStillPath).catch(() => {});
   }
 
   const actualDuration = await probeMediaDuration(outputPath);
+  const sourceType: GeneratedSceneVideoResult['sourceType'] =
+    renderedParts.length >= 2
+      ? 'mixed-media'
+      : renderedParts[0]?.kind === '2d'
+        ? '2d-character'
+        : renderedParts[0]?.kind === 'video'
+          ? 'stock-video'
+          : 'ffmpeg-motion';
+
   return {
     videoFile,
     durationSec: Number(actualDuration.toFixed(2)),
     width,
     height,
     fps: 30,
-    sourceType: usedStockVideo ? 'stock-video' : usedCharacter2d ? '2d-character' : 'ffmpeg-motion',
+    sourceType,
   };
 }

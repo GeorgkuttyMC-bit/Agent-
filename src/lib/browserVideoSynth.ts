@@ -28,6 +28,15 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
+async function loadImageSafe(src: string | undefined): Promise<HTMLImageElement | null> {
+  if (!src) return null;
+  try {
+    return await loadImage(src);
+  } catch {
+    return null;
+  }
+}
+
 function cleanupStockVideo(video: HTMLVideoElement | null) {
   if (!video) return;
   try {
@@ -137,16 +146,17 @@ function drawFrameOverlays(
   accentColor: string,
   sceneTitle?: string,
   sceneNumber?: number,
-  isStockVideo = false,
-  caption?: string
+  badgeTag?: string,
+  caption?: string,
+  disableEdgeFade = false
 ) {
-  // Subtle editorial scene badge for stock video clips so they unify with keyframe plates
-  if (isStockVideo && sceneTitle) {
+  // Subtle editorial scene badge for video & still segments so they unify with 2D animated plates
+  if (badgeTag && sceneTitle) {
     ctx.save();
-    const label = `SCENE ${String(sceneNumber || 1).padStart(2, '0')} · ${sceneTitle}`;
-    ctx.font = '600 15px "Plus Jakarta Sans", "Noto Sans Malayalam", sans-serif';
+    const label = `SCENE ${String(sceneNumber || 1).padStart(2, '0')} · ${badgeTag} · ${sceneTitle}`;
+    ctx.font = '600 14px "Plus Jakarta Sans", "Noto Sans Malayalam", sans-serif';
     const boxW = Math.min(width - 64, ctx.measureText(label).width + 36);
-    ctx.fillStyle = 'rgba(10, 13, 20, 0.72)';
+    ctx.fillStyle = 'rgba(10, 13, 20, 0.76)';
     ctx.strokeStyle = `${accentColor}66`;
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -179,13 +189,14 @@ function drawFrameOverlays(
   ctx.fillStyle = vig;
   ctx.fillRect(0, 0, width, height);
 
-  // Smooth dissolve at clip edges
-  let fadeAlpha = 0;
-  if (progress < 0.08) fadeAlpha = 1 - progress / 0.08;
-  else if (progress > 0.92) fadeAlpha = (progress - 0.92) / 0.08;
-  if (fadeAlpha > 0) {
-    ctx.fillStyle = `rgba(9, 11, 16, ${Math.min(0.88, fadeAlpha).toFixed(2)})`;
-    ctx.fillRect(0, 0, width, height);
+  if (!disableEdgeFade) {
+    let fadeAlpha = 0;
+    if (progress < 0.08) fadeAlpha = 1 - progress / 0.08;
+    else if (progress > 0.92) fadeAlpha = (progress - 0.92) / 0.08;
+    if (fadeAlpha > 0) {
+      ctx.fillStyle = `rgba(9, 11, 16, ${Math.min(0.88, fadeAlpha).toFixed(2)})`;
+      ctx.fillRect(0, 0, width, height);
+    }
   }
 
   if (caption) {
@@ -218,9 +229,23 @@ function drawAnimatedSceneFrame(params: {
   asset: ScenePromptAsset;
   keyframeImg: HTMLImageElement;
   videoEl: HTMLVideoElement | null;
+  mode?: 'video' | 'still';
   caption?: string;
+  disableEdgeFade?: boolean;
 }) {
-  const { ctx, width, height, progress, scene, asset, keyframeImg, videoEl, caption } = params;
+  const {
+    ctx,
+    width,
+    height,
+    progress,
+    scene,
+    asset,
+    keyframeImg,
+    videoEl,
+    mode,
+    caption,
+    disableEdgeFade = false,
+  } = params;
   const accentColor = asset.colorPalette?.[2] || '#F59E0B';
   const eased = easeInOutSine(Math.max(0, Math.min(1, progress)));
   const animPlan: SceneAnimationPlan = asset.animationPlan || {
@@ -232,11 +257,14 @@ function drawAnimatedSceneFrame(params: {
   ctx.fillRect(0, 0, width, height);
 
   const hasLiveVideo =
-    videoEl && videoEl.readyState >= 2 && videoEl.videoWidth > 0 && videoEl.videoHeight > 0;
+    mode !== 'still' &&
+    videoEl &&
+    videoEl.readyState >= 2 &&
+    videoEl.videoWidth > 0 &&
+    videoEl.videoHeight > 0;
 
   if (hasLiveVideo) {
-    // Draw live stock video frame with gentle breathing push + subtle color grading wash
-    const scale = 1.03 + 0.04 * eased;
+    const scale = 1.03 + 0.05 * eased;
     const driftX = Math.sin(progress * Math.PI * 2) * width * 0.012;
     drawCoverImage(
       ctx,
@@ -250,7 +278,6 @@ function drawAnimatedSceneFrame(params: {
       0
     );
 
-    // Subtle painterly atmosphere tint
     ctx.save();
     const wash = ctx.createRadialGradient(
       width * 0.28,
@@ -267,6 +294,7 @@ function drawAnimatedSceneFrame(params: {
     ctx.fillRect(0, 0, width, height);
     ctx.restore();
 
+    drawAnimatedMotifs(ctx, width, height, progress, animPlan.animatedMotifs);
     drawEnvironmentEffect(
       ctx,
       width,
@@ -275,10 +303,9 @@ function drawAnimatedSceneFrame(params: {
       animPlan.environmentEffect,
       accentColor,
       scene.sceneNumber,
-      0.55
+      0.65
     );
   } else {
-    // Multi-layer AI animation: parallax keyframe + moving vector motifs + environment particles
     let scale = 1.04;
     let offsetX = 0;
     let offsetY = 0;
@@ -340,9 +367,172 @@ function drawAnimatedSceneFrame(params: {
     accentColor,
     scene.title,
     scene.sceneNumber,
-    Boolean(hasLiveVideo),
-    caption
+    hasLiveVideo ? 'VIDEO' : asset.characterScene ? 'STILL PHOTO' : undefined,
+    caption,
+    disableEdgeFade
   );
+}
+
+type CompositeSegmentKind = '2d' | 'video' | 'still';
+
+function drawCompositeSceneFrame(params: {
+  ctx: CanvasRenderingContext2D;
+  blendCanvas: HTMLCanvasElement;
+  width: number;
+  height: number;
+  progress: number;
+  aspectRatio: AspectRatio;
+  scene: StoryboardScene;
+  asset: ScenePromptAsset;
+  keyframeImg: HTMLImageElement;
+  stillImg: HTMLImageElement | null;
+  videoEl: HTMLVideoElement | null;
+  caption?: string;
+}) {
+  const {
+    ctx,
+    blendCanvas,
+    width,
+    height,
+    progress,
+    aspectRatio,
+    scene,
+    asset,
+    keyframeImg,
+    stillImg,
+    videoEl,
+    caption,
+  } = params;
+
+  const p = Math.max(0, Math.min(1, progress));
+  const has2d = Boolean(asset.characterScene);
+  const hasVideo = Boolean(
+    videoEl && videoEl.readyState >= 2 && videoEl.videoWidth > 0 && videoEl.videoHeight > 0
+  );
+  const stillSource = stillImg && stillImg.naturalWidth > 0 ? stillImg : !has2d ? keyframeImg : null;
+  const hasStill = Boolean(stillSource && stillSource.naturalWidth > 0);
+
+  const segments: Array<{ kind: CompositeSegmentKind; start: number; end: number }> = [];
+  if (has2d && hasVideo && hasStill) {
+    segments.push(
+      { kind: '2d', start: 0, end: 0.42 },
+      { kind: 'video', start: 0.42, end: 0.74 },
+      { kind: 'still', start: 0.74, end: 1.0 }
+    );
+  } else if (has2d && hasVideo) {
+    segments.push(
+      { kind: '2d', start: 0, end: 0.54 },
+      { kind: 'video', start: 0.54, end: 1.0 }
+    );
+  } else if (has2d && hasStill) {
+    segments.push(
+      { kind: '2d', start: 0, end: 0.56 },
+      { kind: 'still', start: 0.56, end: 1.0 }
+    );
+  } else if (!has2d && hasVideo && hasStill) {
+    segments.push(
+      { kind: 'video', start: 0, end: 0.56 },
+      { kind: 'still', start: 0.56, end: 1.0 }
+    );
+  } else if (has2d) {
+    segments.push({ kind: '2d', start: 0, end: 1.0 });
+  } else if (hasVideo) {
+    segments.push({ kind: 'video', start: 0, end: 1.0 });
+  } else {
+    segments.push({ kind: 'still', start: 0, end: 1.0 });
+  }
+
+  const renderSegment = (
+    targetCtx: CanvasRenderingContext2D,
+    seg: { kind: CompositeSegmentKind; start: number; end: number }
+  ) => {
+    const segSpan = Math.max(0.05, seg.end - seg.start);
+    const localP = Math.max(0, Math.min(1, (p - seg.start) / segSpan));
+    if (seg.kind === '2d') {
+      draw2dAnimatedCharacterScene({
+        ctx: targetCtx,
+        width,
+        height,
+        progress: p,
+        aspectRatio,
+        scene,
+        asset,
+        caption,
+        disableEdgeFade: true,
+      });
+    } else if (seg.kind === 'video') {
+      drawAnimatedSceneFrame({
+        ctx: targetCtx,
+        width,
+        height,
+        progress: p,
+        scene,
+        asset,
+        keyframeImg: stillSource || keyframeImg,
+        videoEl,
+        mode: 'video',
+        caption,
+        disableEdgeFade: true,
+      });
+    } else {
+      drawAnimatedSceneFrame({
+        ctx: targetCtx,
+        width,
+        height,
+        progress: localP,
+        scene,
+        asset,
+        keyframeImg: stillSource || keyframeImg,
+        videoEl: null,
+        mode: 'still',
+        caption,
+        disableEdgeFade: true,
+      });
+    }
+  };
+
+  let activeIdx = segments.findIndex((s) => p >= s.start && p <= s.end);
+  if (activeIdx < 0) activeIdx = segments.length - 1;
+  const activeSeg = segments[activeIdx];
+  const nextSeg = segments[activeIdx + 1];
+  const xfadeHalf = 0.045;
+
+  renderSegment(ctx, activeSeg);
+
+  if (nextSeg && p >= activeSeg.end - xfadeHalf) {
+    const t = Math.max(0, Math.min(1, (p - (activeSeg.end - xfadeHalf)) / (xfadeHalf * 2)));
+    const bCtx = blendCanvas.getContext('2d');
+    if (bCtx) {
+      bCtx.clearRect(0, 0, width, height);
+      renderSegment(bCtx, nextSeg);
+      ctx.save();
+      ctx.globalAlpha = easeInOutSine(t);
+      ctx.drawImage(blendCanvas, 0, 0);
+      ctx.restore();
+    }
+  } else if (activeIdx > 0 && p <= activeSeg.start + xfadeHalf) {
+    const prevSeg = segments[activeIdx - 1];
+    const t = Math.max(0, Math.min(1, (p - (activeSeg.start - xfadeHalf)) / (xfadeHalf * 2)));
+    const bCtx = blendCanvas.getContext('2d');
+    if (bCtx) {
+      renderSegment(ctx, prevSeg);
+      bCtx.clearRect(0, 0, width, height);
+      renderSegment(bCtx, activeSeg);
+      ctx.save();
+      ctx.globalAlpha = easeInOutSine(t);
+      ctx.drawImage(blendCanvas, 0, 0);
+      ctx.restore();
+    }
+  }
+
+  // Unified outer scene fade in / fade out
+  let fadeAlpha = 0;
+  if (p < 0.06) fadeAlpha = 1 - p / 0.06;
+  else if (p > 0.94) fadeAlpha = (p - 0.94) / 0.06;
+  if (fadeAlpha > 0) {
+    ctx.fillStyle = `rgba(9, 11, 16, ${Math.min(0.85, fadeAlpha).toFixed(2)})`;
+    ctx.fillRect(0, 0, width, height);
+  }
 }
 
 async function decodeWavToBuffer(ctx: AudioContext, dataUrl: string): Promise<AudioBuffer | null> {
@@ -366,17 +556,25 @@ export async function synthesizeSceneClipInBrowser(params: {
   const height = aspectRatio === '16:9' ? 720 : 1280;
   const clampedDur = Math.max(2.5, Math.min(12, durationSec));
 
-  const [keyframeImg, videoEl] = await Promise.all([
+  const [keyframeImg, stillImg, videoEl] = await Promise.all([
     loadImage(asset.keyframeUrl),
+    loadImageSafe(asset.stockImageUrl),
     loadStockVideo(asset.stockVideoUrl, 6000),
   ]);
 
-  const use2dCharacters = Boolean(asset.characterScene && !videoEl);
+  const has2d = Boolean(asset.characterScene);
+  const hasVideo = Boolean(videoEl);
+  const hasStill = Boolean(stillImg || (!has2d && asset.stockSourceTitle));
+  const mediaLayersCount = [has2d, hasVideo, hasStill].filter(Boolean).length;
 
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d')!;
+
+  const blendCanvas = document.createElement('canvas');
+  blendCanvas.width = width;
+  blendCanvas.height = height;
 
   const { mimeType, ext } = getSupportedRecorderMime();
   const stream = canvas.captureStream(30);
@@ -404,28 +602,19 @@ export async function synthesizeSceneClipInBrowser(params: {
       const tick = () => {
         const elapsed = performance.now() - startMs;
         const progress = Math.min(1, elapsed / totalMs);
-        if (use2dCharacters) {
-          draw2dAnimatedCharacterScene({
-            ctx,
-            width,
-            height,
-            progress,
-            aspectRatio,
-            scene,
-            asset,
-          });
-        } else {
-          drawAnimatedSceneFrame({
-            ctx,
-            width,
-            height,
-            progress,
-            scene,
-            asset,
-            keyframeImg,
-            videoEl,
-          });
-        }
+        drawCompositeSceneFrame({
+          ctx,
+          blendCanvas,
+          width,
+          height,
+          progress,
+          aspectRatio,
+          scene,
+          asset,
+          keyframeImg,
+          stillImg,
+          videoEl,
+        });
         if (elapsed < totalMs) {
           setTimeout(tick, 28);
         } else {
@@ -441,9 +630,16 @@ export async function synthesizeSceneClipInBrowser(params: {
 
     return {
       sceneNumber: scene.sceneNumber,
-      provider: use2dCharacters ? 'character-2d' : 'motion-synthesis',
-      sourceType: videoEl ? 'stock-video' : use2dCharacters ? '2d-character' : 'ai-animation',
-      sourceTool: use2dCharacters ? 'character-2d' : 'motion-synthesis',
+      provider: has2d ? 'character-2d' : 'motion-synthesis',
+      sourceType:
+        mediaLayersCount >= 2
+          ? 'mixed-media'
+          : hasVideo
+            ? 'stock-video'
+            : has2d
+              ? '2d-character'
+              : 'ai-animation',
+      sourceTool: has2d ? 'character-2d' : 'motion-synthesis',
       durationSec: Number(clampedDur.toFixed(2)),
       width,
       height,
@@ -483,21 +679,28 @@ export async function assembleFinalVideoInBrowser(params: {
   canvas.height = height;
   const ctx = canvas.getContext('2d')!;
 
+  const blendCanvas = document.createElement('canvas');
+  blendCanvas.width = width;
+  blendCanvas.height = height;
+
   const audioCtx = new AudioContext();
   if (audioCtx.state === 'suspended') {
     await audioCtx.resume().catch(() => {});
   }
   const dest = audioCtx.createMediaStreamDestination();
 
-  // Preload lightweight keyframe plates and decoded narration audio buffers
+  // Preload lightweight keyframe plates, still images, and decoded narration audio buffers
   const prepared = await Promise.all(
     storyboard.map(async (scene) => {
       const asset = assets.find((a) => a.sceneNumber === scene.sceneNumber) || assets[0];
       const vo = voiceovers.find((v) => v.sceneNumber === scene.sceneNumber);
-      const keyframeImg = await loadImage(asset.keyframeUrl);
-      const audioBuf = vo ? await decodeWavToBuffer(audioCtx, vo.audioUrl) : null;
+      const [keyframeImg, stillImg, audioBuf] = await Promise.all([
+        loadImage(asset.keyframeUrl),
+        loadImageSafe(asset.stockImageUrl),
+        vo ? decodeWavToBuffer(audioCtx, vo.audioUrl) : Promise.resolve(null),
+      ]);
       const dur = Math.max(2.5, audioBuf ? audioBuf.duration + 0.35 : vo?.durationSec || scene.targetDurationSec);
-      return { scene, asset, keyframeImg, audioBuf, dur };
+      return { scene, asset, keyframeImg, stillImg, audioBuf, dur };
     })
   );
 
@@ -514,7 +717,7 @@ export async function assembleFinalVideoInBrowser(params: {
     sceneCount: storyboard.length,
     language,
     colorPalette: firstAsset?.colorPalette,
-    backdropImg: prepared[0]?.keyframeImg,
+    backdropImg: prepared[0]?.stillImg || prepared[0]?.keyframeImg,
   });
   const posterUrl = canvas.toDataURL('image/jpeg', 0.9);
 
@@ -546,8 +749,8 @@ export async function assembleFinalVideoInBrowser(params: {
   const chapters: VideoChapter[] = [];
   let cursorSec = 0;
   let stockSceneCount = 0;
+  let stillSceneCount = 0;
   let character2dCount = 0;
-  let aiAnimSceneCount = 0;
 
   // 0. 1-second Cinematic Title Poster Intro (00:00 - 00:01)
   await new Promise<void>((resolve) => {
@@ -567,7 +770,7 @@ export async function assembleFinalVideoInBrowser(params: {
         sceneCount: storyboard.length,
         language,
         colorPalette: firstAsset?.colorPalette,
-        backdropImg: prepared[0]?.keyframeImg,
+        backdropImg: prepared[0]?.stillImg || prepared[0]?.keyframeImg,
       });
       if (elapsed < posterTotalMs) {
         setTimeout(tickPoster, 28);
@@ -582,10 +785,9 @@ export async function assembleFinalVideoInBrowser(params: {
   for (const item of prepared) {
     // Sequentially load stock/uploaded video per scene to avoid saturating mobile decoder memory
     const videoEl = await loadStockVideo(item.asset.stockVideoUrl, 6000);
-    const use2dCharacters = Boolean(item.asset.characterScene && !videoEl);
+    if (item.asset.characterScene) character2dCount++;
     if (videoEl) stockSceneCount++;
-    else if (use2dCharacters) character2dCount++;
-    else aiAnimSceneCount++;
+    if (item.stillImg || !item.asset.characterScene) stillSceneCount++;
 
     const startSec = cursorSec;
     const endSec = cursorSec + item.dur;
@@ -612,30 +814,20 @@ export async function assembleFinalVideoInBrowser(params: {
         const tick = () => {
           const elapsed = performance.now() - sceneStartMs;
           const progress = Math.min(1, elapsed / totalMs);
-          if (use2dCharacters) {
-            draw2dAnimatedCharacterScene({
-              ctx,
-              width,
-              height,
-              progress,
-              aspectRatio,
-              scene: item.scene,
-              asset: item.asset,
-              caption: burnSubtitles ? item.scene.onScreenCaption || item.scene.title : undefined,
-            });
-          } else {
-            drawAnimatedSceneFrame({
-              ctx,
-              width,
-              height,
-              progress,
-              scene: item.scene,
-              asset: item.asset,
-              keyframeImg: item.keyframeImg,
-              videoEl,
-              caption: burnSubtitles ? item.scene.onScreenCaption || item.scene.title : undefined,
-            });
-          }
+          drawCompositeSceneFrame({
+            ctx,
+            blendCanvas,
+            width,
+            height,
+            progress,
+            aspectRatio,
+            scene: item.scene,
+            asset: item.asset,
+            keyframeImg: item.keyframeImg,
+            stillImg: item.stillImg,
+            videoEl,
+            caption: burnSubtitles ? item.scene.onScreenCaption || item.scene.title : undefined,
+          });
           if (elapsed < totalMs) {
             setTimeout(tick, 28);
           } else {
@@ -676,7 +868,7 @@ export async function assembleFinalVideoInBrowser(params: {
     codec: ext === 'mp4' ? 'H.264 / AAC' : 'VP9 / Opus (Browser Composite)',
     ffmpegSteps: [
       'Prepended 1.0s cinematic title poster intro (00:00–00:01) with fade transition.',
-      `Composited ${character2dCount} 2D drawn character scene(s), ${stockSceneCount} video clip(s), and ${aiAnimSceneCount} layered scene(s) (${width}x${height} @ 30fps).`,
+      `Composited ${character2dCount} 2D animation(s), ${stockSceneCount} video clip(s), and ${stillSceneCount} still image(s) (${width}x${height} @ 30fps).`,
       'Mixed Gemini TTS WAV narration tracks with Web Audio API synchronization.',
       burnSubtitles
         ? 'Composited time-aligned scene captions and encoded final video stream.'
