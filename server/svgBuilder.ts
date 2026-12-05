@@ -389,6 +389,16 @@ export function sanitizeCharacterScene(
   return { drawingStyle, setting, timeOfDay, characters };
 }
 
+function shadeHex(hex: string, factor: number): string {
+  const clean = (hex || '').trim().replace('#', '');
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return '#1E293B';
+  const clampByte = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
+  const r = clampByte(parseInt(clean.slice(0, 2), 16) * factor);
+  const g = clampByte(parseInt(clean.slice(2, 4), 16) * factor);
+  const b = clampByte(parseInt(clean.slice(4, 6), 16) * factor);
+  return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
+}
+
 function renderCharacterSvgActor(
   actor: import('../src/types/pipeline.js').CharacterActorSpec,
   x: number,
@@ -396,118 +406,295 @@ function renderCharacterSvgActor(
   scale: number,
   animPhase: number,
   inkColor: string,
-  accent: string
+  accent: string,
+  actorIndex: number
 ): string {
   const dir = actor.facing === 'left' ? -1 : 1;
-  const cycle = animPhase * Math.PI * 4;
+  // Use integer harmonics of 2π * animPhase so cel loops stitch seamlessly
+  const theta = animPhase * Math.PI * 2;
+  const cycle = theta * 2 + actorIndex * 0.9;
+  const wave = theta + actorIndex * 1.3;
+
   const isWalking = actor.action === 'walking';
   const isSpeaking = actor.action === 'speaking' || actor.archetype === 'narrator' || actor.archetype === 'guide';
   const isPointing = actor.action === 'pointing';
+  const isThinking = actor.action === 'thinking';
   const isCelebrating = actor.action === 'celebrating';
+  const isRowing = actor.action === 'rowing';
+  const isObserving = actor.action === 'observing';
 
-  const walkDx = isWalking ? Math.sin(animPhase * Math.PI * 2) * 28 * dir * scale : 0;
+  const walkDx = isWalking ? Math.sin(theta) * 20 * dir * scale : 0;
   const bobY = isWalking
-    ? Math.abs(Math.sin(cycle)) * -8
-    : Math.sin(animPhase * Math.PI * 2) * -4;
-  const legStride = isWalking ? Math.sin(cycle) * 16 : 0;
-  const armRightDeg = isPointing
-    ? -68 + Math.sin(cycle) * 6
+    ? Math.abs(Math.sin(cycle)) * -9
     : isCelebrating
-      ? -132 + Math.sin(cycle) * 12
-      : isSpeaking
-        ? -42 + Math.sin(cycle) * 14
-        : -18;
-  const armLeftDeg = isCelebrating
-    ? -132 - Math.sin(cycle) * 12
-    : isWalking
-      ? Math.sin(cycle) * 24
-      : 10;
+      ? Math.abs(Math.sin(cycle)) * -12
+      : isRowing
+        ? Math.sin(cycle) * 4
+        : Math.sin(wave) * -3;
 
-  const isBlinking = animPhase > 0.85;
-  const mouthOpen = isSpeaking && Math.sin(animPhase * Math.PI * 8) > 0;
-  const outfit = sanitizeHexColor(actor.outfitColor, accent);
+  const torsoLeanDeg = isWalking
+    ? 4.5
+    : isPointing
+      ? 5.2
+      : isRowing
+        ? Math.sin(cycle) * 11
+        : isThinking
+          ? -2.5
+          : Math.sin(wave) * 1.8;
+  const breathScaleY = 1 + Math.sin(wave) * 0.018;
+  const headTiltDeg = isSpeaking
+    ? Math.sin(theta * 2 + actorIndex) * 4.2
+    : isThinking
+      ? -5.5
+      : isObserving
+        ? -3.5
+        : Math.sin(wave) * 2.2;
+
+  const stridePhase = isWalking ? Math.sin(cycle) : Math.sin(wave) * 0.08;
+  const legLiftA = isWalking ? Math.max(0, Math.cos(cycle)) * 11 : 0;
+  const legLiftB = isWalking ? Math.max(0, -Math.cos(cycle)) * 11 : 0;
+
+  let leftUpperDeg = 12 + Math.sin(wave) * 6;
+  let leftElbowDeg = -20;
+  let rightUpperDeg = -10 + Math.sin(wave) * 5;
+  let rightElbowDeg = -26;
+
+  if (isWalking) {
+    leftUpperDeg = Math.sin(cycle) * 30;
+    leftElbowDeg = -25 - Math.max(0, -Math.sin(cycle)) * 20;
+    rightUpperDeg = -Math.sin(cycle) * 30;
+    rightElbowDeg = -25 - Math.max(0, Math.sin(cycle)) * 20;
+  } else if (isPointing) {
+    leftUpperDeg = 14;
+    leftElbowDeg = -22;
+    rightUpperDeg = -76 + Math.sin(wave) * 5;
+    rightElbowDeg = -7;
+  } else if (isThinking) {
+    leftUpperDeg = 16;
+    leftElbowDeg = -36;
+    rightUpperDeg = -32;
+    rightElbowDeg = -98 + Math.sin(wave) * 5;
+  } else if (isCelebrating) {
+    leftUpperDeg = -124 + Math.sin(cycle) * 12;
+    leftElbowDeg = -32;
+    rightUpperDeg = -128 - Math.sin(cycle) * 12;
+    rightElbowDeg = -32;
+  } else if (isRowing) {
+    leftUpperDeg = -32 + Math.sin(cycle) * 26;
+    leftElbowDeg = -45 + Math.cos(cycle) * 14;
+    rightUpperDeg = -32 + Math.sin(cycle) * 26;
+    rightElbowDeg = -45 + Math.cos(cycle) * 14;
+  } else if (isObserving) {
+    leftUpperDeg = 11;
+    leftElbowDeg = -18;
+    rightUpperDeg = -60;
+    rightElbowDeg = -76 + Math.sin(wave) * 4;
+  } else if (isSpeaking) {
+    leftUpperDeg = 10 + Math.sin(wave) * 9;
+    leftElbowDeg = -30 - Math.abs(Math.sin(wave)) * 14;
+    rightUpperDeg = -38 + Math.sin(cycle) * 15;
+    rightElbowDeg = -54 + Math.cos(cycle) * 18;
+  }
+
+  // Periodic natural blink & multi-harmonic lip-sync
+  const blinkPhase = (animPhase + actorIndex * 0.37) % 1;
+  const isBlinking = blinkPhase > 0.91;
+  const mouthOpenVal = isSpeaking
+    ? Math.max(0.1, Math.min(1, 0.48 + 0.32 * Math.sin(theta * 4 + actorIndex) + 0.22 * Math.cos(theta * 6)))
+    : 0.1;
+  const gazeShift = Math.sin(theta + actorIndex) * 1.1;
+
   const skin = sanitizeHexColor(actor.skinTone, '#E0AC69');
+  const skinShadow = shadeHex(skin, 0.84);
+  const outfit = sanitizeHexColor(actor.outfitColor, accent);
+  const outfitShadow = shadeHex(outfit, 0.76);
+  const outfitHighlight = shadeHex(outfit, 1.16);
   const hair = sanitizeHexColor(actor.hairColor, '#1E1B18');
 
+  const hipY = -74;
+  const buildArticulatedLegSvg = (hipX: number, strideX: number, liftY: number, isBackLeg: boolean): string => {
+    const footX = hipX + strideX * 22;
+    const footY = -liftY;
+    const kneeX = hipX + (footX - hipX) * 0.48 + Math.max(2, Math.abs(strideX) * 7);
+    const kneeY = hipY + 37 - liftY * 0.45;
+    const trouserColor = isBackLeg ? '#1E293B' : '#334155';
+    const shoeTilt = isWalking ? strideX * -10 : 0;
+
+    return `
+      <polyline points="${hipX},${hipY} ${kneeX.toFixed(1)},${kneeY.toFixed(1)} ${footX.toFixed(1)},${footY.toFixed(1)}" fill="none" stroke="${inkColor}" stroke-width="15" stroke-linecap="round" stroke-linejoin="round" />
+      <polyline points="${hipX},${hipY} ${kneeX.toFixed(1)},${kneeY.toFixed(1)} ${footX.toFixed(1)},${footY.toFixed(1)}" fill="none" stroke="${trouserColor}" stroke-width="9.5" stroke-linecap="round" stroke-linejoin="round" />
+      <g transform="translate(${(footX + 5).toFixed(1)}, ${footY.toFixed(1)}) rotate(${shoeTilt.toFixed(1)})">
+        <path d="M -10 -4 Q 6 -7 16 0 L 16 4 L -10 4 Z" fill="#1E1B18" stroke="${inkColor}" stroke-width="2.4" stroke-linejoin="round" />
+      </g>
+    `;
+  };
+
   let propSvg = '';
+  const foreLen = 24;
   if (actor.prop === 'scroll') {
-    propSvg = `<rect x="12" y="18" width="12" height="32" rx="2" fill="#FEF3C7" stroke="${inkColor}" stroke-width="2.4" />`;
+    propSvg = `
+      <g transform="translate(2, ${foreLen + 6})">
+        <rect x="-5" y="-24" width="14" height="34" rx="2" fill="#FEF3C7" stroke="${inkColor}" stroke-width="2.2" />
+        <rect x="-7" y="-26" width="18" height="4" rx="1" fill="#B45309" stroke="${inkColor}" stroke-width="1.5" />
+        <rect x="-7" y="8" width="18" height="4" rx="1" fill="#B45309" stroke="${inkColor}" stroke-width="1.5" />
+      </g>`;
   } else if (actor.prop === 'book') {
-    propSvg = `<rect x="6" y="24" width="22" height="16" rx="2" fill="#991B1B" stroke="${inkColor}" stroke-width="2.4" />`;
+    propSvg = `
+      <g transform="translate(2, ${foreLen + 6})">
+        <rect x="-10" y="-14" width="24" height="18" rx="2" fill="#991B1B" stroke="${inkColor}" stroke-width="2.2" />
+        <rect x="-8" y="-12" width="20" height="4" fill="#FEF3C7" />
+      </g>`;
   } else if (actor.prop === 'lantern') {
-    propSvg = `<line x1="15" y1="36" x2="15" y2="48" stroke="${inkColor}" stroke-width="2.4" /><rect x="8" y="48" width="14" height="18" rx="2" fill="#FBBF24" stroke="${inkColor}" stroke-width="2.4" />`;
+    propSvg = `
+      <g transform="translate(2, ${foreLen + 6})">
+        <line x1="0" y1="0" x2="0" y2="12" stroke="${inkColor}" stroke-width="2" />
+        <circle cx="0" cy="24" r="24" fill="#FDE047" fill-opacity="0.28" />
+        <rect x="-8" y="12" width="16" height="22" rx="2" fill="#FBBF24" stroke="${inkColor}" stroke-width="2.2" />
+      </g>`;
   } else if (actor.prop === 'telescope') {
-    propSvg = `<rect x="10" y="30" width="32" height="9" rx="2" fill="#D97706" stroke="${inkColor}" stroke-width="2.4" />`;
+    propSvg = `
+      <g transform="translate(2, ${foreLen + 6})">
+        <rect x="-4" y="-8" width="36" height="9" rx="2" fill="#D97706" stroke="${inkColor}" stroke-width="2.2" />
+        <rect x="30" y="-9" width="5" height="11" rx="1" fill="#38BDF8" stroke="${inkColor}" stroke-width="1.6" />
+      </g>`;
   } else if (actor.prop === 'staff' || actor.prop === 'tools') {
-    propSvg = `<line x1="16" y1="-8" x2="16" y2="78" stroke="#78350F" stroke-width="4.5" stroke-linecap="round" />`;
+    propSvg = `
+      <g transform="translate(2, ${foreLen + 6})">
+        <line x1="0" y1="-48" x2="0" y2="52" stroke="#78350F" stroke-width="5" stroke-linecap="round" />
+        ${actor.prop === 'tools' ? `<rect x="-9" y="-52" width="18" height="9" rx="2" fill="#94A3B8" stroke="${inkColor}" stroke-width="2" />` : ''}
+      </g>`;
+  } else if (actor.prop === 'ship-wheel') {
+    propSvg = `
+      <g transform="translate(2, ${foreLen + 6})">
+        <circle cx="10" cy="0" r="18" fill="none" stroke="#78350F" stroke-width="3.5" />
+      </g>`;
   }
+
+  const buildArticulatedArmSvg = (
+    sx: number,
+    sy: number,
+    upperDeg: number,
+    elbowDeg: number,
+    isBackArm: boolean,
+    withProp: boolean
+  ): string => {
+    const upperLen = 25;
+    const upperFill = isBackArm ? outfitShadow : outfit;
+    const foreFill = isBackArm ? outfitShadow : outfitHighlight;
+    const handFill = isBackArm ? skinShadow : skin;
+
+    return `
+      <g transform="translate(${sx}, ${sy}) rotate(${upperDeg.toFixed(1)})">
+        <line x1="0" y1="0" x2="0" y2="${upperLen}" stroke="${inkColor}" stroke-width="13.5" stroke-linecap="round" />
+        <line x1="0" y1="0" x2="0" y2="${upperLen}" stroke="${upperFill}" stroke-width="8" stroke-linecap="round" />
+        <g transform="translate(0, ${upperLen}) rotate(${elbowDeg.toFixed(1)})">
+          <line x1="0" y1="0" x2="0" y2="${foreLen}" stroke="${inkColor}" stroke-width="11.5" stroke-linecap="round" />
+          <line x1="0" y1="0" x2="0" y2="${foreLen}" stroke="${foreFill}" stroke-width="6.5" stroke-linecap="round" />
+          <rect x="-4.5" y="${foreLen - 5}" width="9" height="4" fill="#F8FAFC" stroke="${inkColor}" stroke-width="1.8" />
+          <ellipse cx="0" cy="${foreLen + 5}" rx="6.2" ry="7.5" fill="${handFill}" stroke="${inkColor}" stroke-width="2.2" />
+          <ellipse cx="5" cy="${foreLen + 3}" rx="2.8" ry="4.2" transform="rotate(28 5 ${foreLen + 3})" fill="${handFill}" stroke="${inkColor}" stroke-width="2" />
+          ${withProp ? propSvg : ''}
+        </g>
+      </g>
+    `;
+  };
+
+  const shoulderLocalY = -72;
+  const clothFlutter = Math.sin(theta * 2 + actorIndex - 0.8) * (isWalking ? 11 : 5);
+  const hasCape =
+    actor.archetype === 'monarch' ||
+    actor.archetype === 'narrator' ||
+    actor.archetype === 'scholar' ||
+    actor.archetype === 'guide';
+  const capeColor = actor.archetype === 'monarch' ? '#991B1B' : accent;
+  const capeSvg = hasCape
+    ? `<path d="M -18 ${shoulderLocalY} Q ${(-34 - clothFlutter * 0.5).toFixed(1)} ${shoulderLocalY + 42} ${(-38 - clothFlutter).toFixed(1)} 12 L -10 10 Z" fill="${capeColor}" stroke="${inkColor}" stroke-width="2.4" stroke-linejoin="round" />`
+    : '';
+
+  const headCenterY = -42;
+  const eyeY = headCenterY - 6;
+  const browLift = isSpeaking ? Math.abs(Math.sin(wave * 2)) * 2.4 : isThinking ? -1.5 : 0;
+  const hairBounce = Math.sin(theta * 2 + actorIndex) * 2.2;
+
+  const renderSvgEye = (ex: number, rx: number) =>
+    isBlinking
+      ? `<path d="M ${ex - rx} ${eyeY} Q ${ex} ${eyeY + 3} ${ex + rx} ${eyeY}" fill="none" stroke="${inkColor}" stroke-width="2.5" stroke-linecap="round" />`
+      : `<ellipse cx="${ex}" cy="${eyeY}" rx="${rx}" ry="5.2" fill="#FFFFFF" stroke="${inkColor}" stroke-width="1.8" />
+         <circle cx="${(ex + 0.8 + gazeShift).toFixed(1)}" cy="${eyeY}" r="2.9" fill="#3B2F2F" />
+         <circle cx="${(ex + 0.9 + gazeShift).toFixed(1)}" cy="${eyeY}" r="1.5" fill="#0F172A" />
+         <circle cx="${(ex + 1.8 + gazeShift).toFixed(1)}" cy="${eyeY - 1.4}" r="1.0" fill="#FFFFFF" />`;
+
+  const eyeMarkup = `${renderSvgEye(6, 5.0)}${renderSvgEye(20, 4.4)}`;
+  const browMarkup = `
+    <path d="M 1 ${(eyeY - 8 - browLift).toFixed(1)} Q 6 ${(eyeY - 11 - browLift).toFixed(1)} 11 ${(eyeY - 8.5 - browLift).toFixed(1)}" fill="none" stroke="${hair}" stroke-width="2.6" stroke-linecap="round" />
+    <path d="M 16 ${(eyeY - 8.5 - browLift).toFixed(1)} Q 20 ${(eyeY - 11 - browLift).toFixed(1)} 24 ${(eyeY - 8 - browLift).toFixed(1)}" fill="none" stroke="${hair}" stroke-width="2.6" stroke-linecap="round" />
+  `;
+
+  const mouthMarkup =
+    mouthOpenVal > 0.38
+      ? `<ellipse cx="13" cy="${headCenterY + 14}" rx="6.2" ry="${(2.4 + mouthOpenVal * 4.8).toFixed(1)}" fill="#7F1D1D" stroke="${inkColor}" stroke-width="2.1" />` +
+        (mouthOpenVal > 0.65 ? `<rect x="9.5" y="${headCenterY + 10.5}" width="7" height="2.2" fill="#FFFBEB" />` : '')
+      : `<path d="M 7 ${headCenterY + 13} Q 13 ${headCenterY + 18} 19 ${headCenterY + 13}" fill="none" stroke="${inkColor}" stroke-width="2.2" stroke-linecap="round" />`;
 
   let headwearSvg = '';
   if (actor.headwear === 'turban') {
-    headwearSvg = `<ellipse cx="-2" cy="-210" rx="31" ry="15" fill="${accent}" stroke="${inkColor}" stroke-width="2.8" />`;
+    headwearSvg = `
+      <ellipse cx="-2" cy="${headCenterY - 22}" rx="32" ry="16" transform="rotate(-6 -2 ${headCenterY - 22})" fill="${accent}" stroke="${inkColor}" stroke-width="2.6" />
+      <path d="M -22 ${headCenterY - 22} Q 0 ${headCenterY - 14} 22 ${headCenterY - 26}" fill="none" stroke="${inkColor}" stroke-opacity="0.45" stroke-width="2.2" />
+    `;
   } else if (actor.headwear === 'crown') {
-    headwearSvg = `<polygon points="-21,-208 -23,-228 -9,-216 0,-232 9,-216 22,-228 19,-208" fill="#FBBF24" stroke="${inkColor}" stroke-width="2.6" />`;
+    headwearSvg = `<polygon points="-22,${headCenterY - 20} -24,${headCenterY - 40} -10,${headCenterY - 28} 0,${headCenterY - 44} 10,${headCenterY - 28} 22,${headCenterY - 40} 20,${headCenterY - 20}" fill="#FBBF24" stroke="${inkColor}" stroke-width="2.6" stroke-linejoin="round" />`;
   } else if (actor.headwear === 'hat') {
-    headwearSvg = `<ellipse cx="0" cy="-210" rx="36" ry="7" fill="#78350F" stroke="${inkColor}" stroke-width="2.6" /><rect x="-17" y="-230" width="34" height="20" fill="#78350F" stroke="${inkColor}" stroke-width="2.6" />`;
+    headwearSvg = `<ellipse cx="0" cy="${headCenterY - 22}" rx="38" ry="7" fill="#78350F" stroke="${inkColor}" stroke-width="2.6" /><rect x="-18" y="${headCenterY - 42}" width="36" height="20" fill="#78350F" stroke="${inkColor}" stroke-width="2.6" />`;
   } else if (actor.headwear === 'helmet') {
-    headwearSvg = `<circle cx="0" cy="-190" r="36" fill="#E2E8F0" fill-opacity="0.4" stroke="${inkColor}" stroke-width="2.8" />`;
+    headwearSvg = `<circle cx="0" cy="${headCenterY - 2}" r="36" fill="#E2E8F0" fill-opacity="0.42" stroke="${inkColor}" stroke-width="2.6" />`;
   } else {
-    headwearSvg = `<path d="M -30 -192 A 30 30 0 0 1 28 -196 Q 6 -210 -18 -198 Z" fill="${hair}" stroke="${inkColor}" stroke-width="2.6" />`;
+    headwearSvg = `<path d="M -30 ${headCenterY - 10} A 29 29 0 0 1 28 ${headCenterY - 14} Q 10 ${headCenterY - 24} -18 ${headCenterY - 12} Z" fill="${hair}" stroke="${inkColor}" stroke-width="2.6" stroke-linejoin="round" />`;
     if (actor.headwear === 'long') {
-      headwearSvg += `<ellipse cx="-25" cy="-184" rx="8" ry="22" fill="${hair}" stroke="${inkColor}" stroke-width="2.4" />`;
+      headwearSvg += `<ellipse cx="${(-25 - hairBounce * 0.4).toFixed(1)}" cy="${headCenterY + 8}" rx="9" ry="25" transform="rotate(9 ${(-25 - hairBounce * 0.4).toFixed(1)} ${headCenterY + 8})" fill="${hair}" stroke="${inkColor}" stroke-width="2.4" />`;
     } else if (actor.headwear === 'bun') {
-      headwearSvg += `<circle cx="-26" cy="-210" r="10" fill="${hair}" stroke="${inkColor}" stroke-width="2.4" />`;
+      headwearSvg += `<circle cx="-26" cy="${headCenterY - 22}" r="11" fill="${hair}" stroke="${inkColor}" stroke-width="2.4" />`;
     }
   }
 
-  const eyeMarkup = isBlinking
-    ? `<line x1="2" y1="-192" x2="10" y2="-192" stroke="${inkColor}" stroke-width="2.8" stroke-linecap="round" /><line x1="16" y1="-192" x2="24" y2="-192" stroke="${inkColor}" stroke-width="2.8" stroke-linecap="round" />`
-    : `<circle cx="7" cy="-192" r="3.2" fill="#1E1A17" /><circle cx="20" cy="-192" r="3.2" fill="#1E1A17" /><circle cx="8" cy="-193" r="1" fill="#FFFFFF" /><circle cx="21" cy="-193" r="1" fill="#FFFFFF" />`;
-
-  const mouthMarkup = mouthOpen
-    ? `<ellipse cx="13" cy="-176" rx="6" ry="5.5" fill="#7F1D1D" stroke="${inkColor}" stroke-width="2.2" />`
-    : `<path d="M 7 -177 Q 13 -172 19 -177" fill="none" stroke="${inkColor}" stroke-width="2.4" stroke-linecap="round" />`;
-
   const bubbleSvg = actor.speechCue
-    ? `<g transform="translate(${(x + walkDx).toFixed(1)}, ${(groundY - 245 * scale + bobY).toFixed(1)})">
-        <rect x="-78" y="-16" width="156" height="30" rx="14" fill="#FFFDF7" stroke="${inkColor}" stroke-width="2.4" />
-        <text x="0" y="4" text-anchor="middle" fill="#1E1A17" font-family="Noto Sans Malayalam, Liberation Sans, sans-serif" font-size="13" font-weight="700">${escapeXml(actor.speechCue.slice(0, 24))}</text>
+    ? `<g transform="translate(${(x + walkDx).toFixed(1)}, ${(groundY - 246 * scale + bobY).toFixed(1)})">
+        <rect x="-80" y="-16" width="160" height="31" rx="14" fill="#FFFDF7" stroke="${inkColor}" stroke-width="2.2" />
+        <text x="0" y="4" text-anchor="middle" fill="#1E1A17" font-family="Noto Sans Malayalam, Liberation Sans, sans-serif" font-size="13" font-weight="700">${escapeXml(actor.speechCue.slice(0, 26))}</text>
       </g>`
     : '';
 
   return `
-    <g transform="translate(${(x + walkDx).toFixed(1)}, ${groundY.toFixed(1)}) scale(${(scale * dir).toFixed(3)}, ${scale.toFixed(3)})">
-      <ellipse cx="0" cy="4" rx="40" ry="10" fill="#000000" fill-opacity="0.22" />
-      <g transform="translate(0, ${bobY.toFixed(1)})">
-        <line x1="-10" y1="-72" x2="${(-10 - legStride).toFixed(1)}" y2="0" stroke="${inkColor}" stroke-width="11" stroke-linecap="round" />
-        <line x1="-10" y1="-72" x2="${(-10 - legStride).toFixed(1)}" y2="0" stroke="#334155" stroke-width="6" stroke-linecap="round" />
-        <ellipse cx="${(-4 - legStride).toFixed(1)}" cy="0" rx="11" ry="5.5" fill="#1E1B18" stroke="${inkColor}" stroke-width="2.4" />
+    <g transform="translate(${(x + walkDx).toFixed(1)}, ${groundY.toFixed(1)}) scale(${scale.toFixed(3)})">
+      <ellipse cx="0" cy="4" rx="${(44 - Math.abs(bobY) * 0.5).toFixed(1)}" ry="11" fill="#000000" fill-opacity="0.25" />
+      <g transform="translate(0, ${bobY.toFixed(1)}) scale(${dir}, 1)">
+        ${buildArticulatedLegSvg(-9, -stridePhase, legLiftB, true)}
+        ${buildArticulatedLegSvg(9, stridePhase, legLiftA, false)}
 
-        <line x1="10" y1="-72" x2="${(10 + legStride).toFixed(1)}" y2="0" stroke="${inkColor}" stroke-width="11" stroke-linecap="round" />
-        <line x1="10" y1="-72" x2="${(10 + legStride).toFixed(1)}" y2="0" stroke="#334155" stroke-width="6" stroke-linecap="round" />
-        <ellipse cx="${(16 + legStride).toFixed(1)}" cy="0" rx="11" ry="5.5" fill="#1E1B18" stroke="${inkColor}" stroke-width="2.4" />
+        <g transform="translate(0, ${hipY}) rotate(${torsoLeanDeg.toFixed(2)}) scale(1, ${breathScaleY.toFixed(4)})">
+          ${capeSvg}
+          ${buildArticulatedArmSvg(-17, shoulderLocalY + 6, leftUpperDeg, leftElbowDeg, true, false)}
 
-        <g transform="translate(-16, -142) rotate(${armLeftDeg.toFixed(1)})">
-          <line x1="0" y1="0" x2="12" y2="36" stroke="${inkColor}" stroke-width="10" stroke-linecap="round" />
-          <line x1="0" y1="0" x2="12" y2="36" stroke="${outfit}" stroke-width="5.5" stroke-linecap="round" />
-          <circle cx="14" cy="40" r="7" fill="${skin}" stroke="${inkColor}" stroke-width="2.4" />
-        </g>
+          <path d="M -22 ${shoulderLocalY + 2} Q 0 ${shoulderLocalY - 5} 22 ${shoulderLocalY + 2} L 25 4 Q 0 10 -25 4 Z" fill="${outfit}" stroke="${inkColor}" stroke-width="3" stroke-linejoin="round" />
+          <polygon points="-22,${shoulderLocalY + 2} -6,${shoulderLocalY} -9,6 -24,4" fill="${outfitShadow}" />
+          <path d="M -12 ${shoulderLocalY - 1} Q 0 ${shoulderLocalY + 12} 12 ${shoulderLocalY - 1} L 8 ${shoulderLocalY + 8} L -8 ${shoulderLocalY + 8} Z" fill="${accent}" stroke="${inkColor}" stroke-width="2" stroke-linejoin="round" />
+          <rect x="-24" y="-10" width="48" height="8" fill="#78350F" stroke="${inkColor}" stroke-width="2.2" />
+          <rect x="0" y="-11" width="9" height="10" fill="#FBBF24" stroke="${inkColor}" stroke-width="2" />
 
-        <polygon points="-22,-146 22,-146 26,-64 -26,-64" fill="${outfit}" stroke="${inkColor}" stroke-width="3" stroke-linejoin="round" />
-        <rect x="-24" y="-82" width="48" height="8" fill="#78350F" stroke="${inkColor}" stroke-width="2.4" />
-        <rect x="-8" y="-160" width="16" height="16" fill="${skin}" stroke="${inkColor}" stroke-width="2.4" />
+          <g transform="translate(0, ${shoulderLocalY - 2}) rotate(${headTiltDeg.toFixed(2)})">
+            <rect x="-7.5" y="-16" width="15" height="18" fill="${skin}" stroke="${inkColor}" stroke-width="2.4" />
+            <rect x="-7.5" y="-16" width="15" height="6" fill="${skinShadow}" />
+            <path d="M -26 ${headCenterY - 4} C -28 ${headCenterY - 34} 24 ${headCenterY - 36} 26 ${headCenterY - 6} C 28 ${headCenterY + 12} 20 ${headCenterY + 26} 6 ${headCenterY + 27} C -12 ${headCenterY + 28} -24 ${headCenterY + 16} -26 ${headCenterY - 4} Z" fill="${skin}" stroke="${inkColor}" stroke-width="2.8" stroke-linejoin="round" />
+            <ellipse cx="-25" cy="${headCenterY + 2}" rx="5.5" ry="8.5" transform="rotate(-6 -25 ${headCenterY + 2})" fill="${skinShadow}" stroke="${inkColor}" stroke-width="2.2" />
+            <ellipse cx="12" cy="${headCenterY + 6}" rx="6.5" ry="3.6" fill="#F472B6" fill-opacity="0.28" />
+            <path d="M 15 ${headCenterY - 6} Q 22 ${headCenterY + 2} 16 ${headCenterY + 5}" fill="none" stroke="${inkColor}" stroke-opacity="0.65" stroke-width="2" stroke-linecap="round" />
+            ${eyeMarkup}
+            ${browMarkup}
+            ${mouthMarkup}
+            ${headwearSvg}
+          </g>
 
-        <circle cx="0" cy="-188" r="29" fill="${skin}" stroke="${inkColor}" stroke-width="3" />
-        <ellipse cx="12" cy="-182" rx="6" ry="3.5" fill="#F472B6" fill-opacity="0.34" />
-        ${eyeMarkup}
-        ${mouthMarkup}
-        ${headwearSvg}
-
-        <g transform="translate(14, -140) rotate(${armRightDeg.toFixed(1)})">
-          <line x1="0" y1="0" x2="12" y2="36" stroke="${inkColor}" stroke-width="10" stroke-linecap="round" />
-          <line x1="0" y1="0" x2="12" y2="36" stroke="${outfit}" stroke-width="5.5" stroke-linecap="round" />
-          <circle cx="14" cy="40" r="7" fill="${skin}" stroke="${inkColor}" stroke-width="2.4" />
-          ${propSvg}
+          ${buildArticulatedArmSvg(15, shoulderLocalY + 7, rightUpperDeg, rightElbowDeg, false, true)}
         </g>
       </g>
     </g>
@@ -529,55 +716,257 @@ export function buildCharacter2dSceneSvg(params: KeyframeSvgParams): string {
   const plan = sanitizeCharacterScene(characterScene, colorPalette[2] || '#F59E0B', scene.sceneNumber);
 
   const isChalk = plan.drawingStyle === 'chalk-sketch';
+  const isWatercolor = plan.drawingStyle === 'watercolor-2d';
   const isNight = plan.timeOfDay === 'night';
-  const isGolden = plan.timeOfDay === 'golden-hour' || plan.timeOfDay === 'dawn';
+  const isDawn = plan.timeOfDay === 'dawn';
+  const isGolden = plan.timeOfDay === 'golden-hour';
 
-  const skyTop = isChalk ? '#18212D' : isNight ? '#0D1326' : isGolden ? '#FDE68A' : '#DBEAFE';
-  const skyBottom = isChalk ? '#253142' : isNight ? '#1E293B' : isGolden ? '#FDBA74' : '#FEF3C7';
-  const ink = isChalk ? '#E2E8F0' : '#1E1A17';
+  const skyTop = isChalk ? '#16202C' : isNight ? '#090F24' : isGolden ? '#F97316' : isDawn ? '#6366F1' : '#38BDF8';
+  const skyMid = isChalk ? '#212E3E' : isNight ? '#162241' : isGolden ? '#FDBA74' : isDawn ? '#F9A8D4' : '#BAE6FD';
+  const skyBottom = isChalk ? '#2A394D' : isNight ? '#253558' : isGolden ? '#FEF08A' : isDawn ? '#FDE68A' : '#FEF9C3';
+  const ink = isChalk ? '#E2E8F0' : '#1E1815';
   const accent = sanitizeHexColor(colorPalette[2], '#F59E0B');
-  const groundFill = isChalk
-    ? '#1E293B'
-    : isNight
-      ? '#1A2436'
-      : plan.setting === 'harbor'
-        ? '#BAE6FD'
-        : plan.setting === 'cosmos'
-          ? '#0B1020'
-          : '#E7DEC8';
-  const hillBack = isChalk ? '#2D3B4E' : isNight ? '#24324B' : '#94A3B8';
 
-  const horizonY = Math.round(height * 0.66);
-  const orbX = Math.round(width * (0.76 - animPhase * 0.04));
-  const orbY = Math.round(height * 0.22);
-  const cloudShift = Math.round(animPhase * 45);
+  const theta = animPhase * Math.PI * 2;
+  const horizonY = Math.round(height * 0.65);
+  const orbX = Math.round(width * 0.75 + Math.sin(theta) * 14);
+  const orbY = Math.round(height * (isGolden ? 0.42 : 0.24));
+  const orbR = Math.round(Math.min(width, height) * (isGolden ? 0.11 : 0.075));
+
+  const groundTop =
+    plan.setting === 'harbor'
+      ? isNight ? '#0C4A6E' : isGolden ? '#0369A1' : '#0284C7'
+      : plan.setting === 'cosmos'
+        ? '#1E293B'
+        : isChalk
+          ? '#243247'
+          : isNight
+            ? '#1E293B'
+            : '#D6C7A3';
+  const groundBot =
+    plan.setting === 'harbor'
+      ? isNight ? '#082F49' : '#0369A1'
+      : plan.setting === 'cosmos'
+        ? '#0B1020'
+        : isChalk
+          ? '#161F2E'
+          : isNight
+            ? '#0F172A'
+            : '#B8A67D';
+
+  const hillFar = isChalk ? '#283649' : isNight ? '#1E2B48' : isGolden ? '#B45309' : '#64748B';
+  const hillMidTop = isChalk ? '#33455C' : isNight ? '#1D2942' : '#4D7C0F';
+  const hillMidBot = isChalk ? '#1E293B' : isNight ? '#0F172A' : '#365314';
+
   const groundY = height * (aspectRatio === '16:9' ? 0.84 : 0.78);
   const actorScale = aspectRatio === '16:9' ? 1.05 : 0.92;
+
+  // Volumetric sun/moon beams (periodic sway)
+  const beamsSvg = Array.from({ length: 4 }, (_, b) => {
+    const beamShift = Math.round(Math.sin(theta + b * 1.4) * 24);
+    const bx1 = orbX - 18 + b * 14;
+    const bx2 = orbX + 26 + b * 14;
+    const bx3 = Math.round(orbX - width * 0.42 + b * 145 + beamShift);
+    const bx4 = Math.round(orbX - width * 0.56 + b * 145 + beamShift);
+    const beamFill = isNight ? '#E2E8F0' : '#FFFBEB';
+    const beamOp = isNight ? '0.04' : '0.09';
+    return `<polygon points="${bx1},${orbY} ${bx2},${orbY} ${bx3},${Math.round(height * 0.85)} ${bx4},${Math.round(height * 0.85)}" fill="${beamFill}" fill-opacity="${beamOp}" />`;
+  }).join('');
+
+  // Seamless periodic sky details (stars/planet or evenly tiled drifting clouds + birds)
+  let skyDetailsSvg = '';
+  if (isNight || plan.setting === 'cosmos') {
+    const starSpacing = Math.ceil((width + 60) / 36);
+    const stars = Array.from({ length: 36 }, (_, i) => {
+      const sx = Math.round((i * 173 + animPhase * starSpacing) % width);
+      const sy = Math.round((i * 97) % (height * 0.6));
+      const r = (1.2 + (i % 3) * 1.0).toFixed(1);
+      const tw = (0.35 + 0.65 * Math.abs(Math.sin(theta * 2 + i))).toFixed(2);
+      return `<circle cx="${sx}" cy="${sy}" r="${r}" fill="#FEF9C3" fill-opacity="${tw}" />`;
+    }).join('');
+    const planet =
+      plan.setting === 'cosmos'
+        ? `<circle cx="${Math.round(width * 0.24)}" cy="${Math.round(height * 0.28)}" r="46" fill="${accent}" fill-opacity="0.88" stroke="${ink}" stroke-width="2.5" />
+           <ellipse cx="${Math.round(width * 0.24)}" cy="${Math.round(height * 0.28) + 4}" rx="86" ry="18" transform="rotate(-12 ${Math.round(width * 0.24)} ${Math.round(height * 0.28) + 4})" fill="none" stroke="#FDE68A" stroke-width="5" />`
+        : '';
+    skyDetailsSvg = stars + planet;
+  } else {
+    const cloudFill = isChalk ? '#E2E8F0' : isGolden ? '#FFF7ED' : '#FFFFFF';
+    const cloudOp = isChalk ? '0.2' : isGolden ? '0.78' : '0.88';
+    const cloudStroke = isWatercolor ? '' : `stroke="${ink}" stroke-opacity="0.42" stroke-width="1.8"`;
+    const cloudSpacing = (width + 260) / 4;
+    const clouds = Array.from({ length: 4 }, (_, c) => {
+      const cx = Math.round(((c + animPhase) * cloudSpacing) % (width + 260)) - 130;
+      const cy = Math.round(height * (0.14 + (c % 2) * 0.085));
+      return `<g opacity="${cloudOp}">
+        <ellipse cx="${cx + 28}" cy="${cy + 8}" rx="52" ry="18" fill="${cloudFill}" ${cloudStroke} />
+        <circle cx="${cx + 6}" cy="${cy}" r="22" fill="${cloudFill}" ${cloudStroke} />
+        <circle cx="${cx + 30}" cy="${cy - 8}" r="28" fill="${cloudFill}" ${cloudStroke} />
+        <circle cx="${cx + 54}" cy="${cy + 1}" r="21" fill="${cloudFill}" ${cloudStroke} />
+      </g>`;
+    }).join('');
+
+    const birds = Array.from({ length: 3 }, (_, b) => {
+      const bx = Math.round(width * (0.28 + b * 0.07) + Math.sin(theta) * 28);
+      const by = Math.round(height * (0.22 + (b % 2) * 0.05) + Math.sin(theta * 2 + b) * 6);
+      const wing = Math.sin(theta * 5 + b * 1.3) * 6;
+      return `<path d="M ${bx - 10} ${(by - wing).toFixed(1)} Q ${bx - 4} ${by - 4} ${bx} ${by} Q ${bx + 4} ${by - 4} ${bx + 10} ${(by - wing).toFixed(1)}" fill="none" stroke="${ink}" stroke-opacity="0.68" stroke-width="2" stroke-linecap="round" />`;
+    }).join('');
+    skyDetailsSvg = clouds + birds;
+  }
+
+  // Setting-specific richly detailed landmarks
+  let landmarkSvg = '';
+  if (plan.setting === 'harbor') {
+    const palms = [0, 1]
+      .map((pIdx) => {
+        const px = Math.round(width * (0.14 + pIdx * 0.08));
+        const py = horizonY - 2;
+        const sway = Math.sin(theta + pIdx) * 6;
+        const leafColor = isNight ? '#14532D' : '#16A34A';
+        const fronds = [-2, -1, 0, 1, 2]
+          .map(
+            (f) =>
+              `<path d="M ${(px + sway).toFixed(1)} ${py - 88} Q ${(px + sway + f * 18).toFixed(1)} ${py - 102} ${(px + sway + f * 28).toFixed(1)} ${py - 74 + Math.abs(f) * 6}" fill="none" stroke="${leafColor}" stroke-width="4" stroke-linecap="round" />`
+          )
+          .join('');
+        return `<path d="M ${px} ${py} Q ${px - 10} ${py - 48} ${(px + sway).toFixed(1)} ${py - 88}" fill="none" stroke="#78350F" stroke-width="7" stroke-linecap="round" />${fronds}`;
+      })
+      .join('');
+
+    const boatX = Math.round(width * 0.72 + Math.sin(theta) * 24);
+    const boatY = Math.round(horizonY + 4 + Math.sin(theta * 2) * 5);
+    const boatTilt = (Math.cos(theta * 2) * 2.1).toFixed(2);
+    const sailBulge = 14 + Math.sin(theta * 3) * 4;
+    const flagWave = Math.sin(theta * 4) * 5;
+
+    landmarkSvg = `
+      ${palms}
+      <g transform="translate(${boatX}, ${boatY}) rotate(${boatTilt})">
+        <line x1="0" y1="-108" x2="0" y2="6" stroke="${ink}" stroke-width="3.5" stroke-linecap="round" />
+        <path d="M 2 -100 Q ${(38 + sailBulge).toFixed(1)} -54 48 -8 L 2 -12 Z" fill="${isNight ? '#CBD5E1' : '#FFFBEB'}" stroke="${ink}" stroke-width="2.4" stroke-linejoin="round" />
+        <path d="M -2 -88 Q ${(-28 - sailBulge * 0.4).toFixed(1)} -48 -36 -12 L -2 -12 Z" fill="${accent}" fill-opacity="0.9" stroke="${ink}" stroke-width="2.4" stroke-linejoin="round" />
+        <path d="M 0 -108 Q 14 ${(-112 + flagWave).toFixed(1)} 28 ${(-105 - flagWave * 0.6).toFixed(1)} L 0 -100 Z" fill="${accent}" />
+        <polygon points="-64,-2 66,-2 44,24 -42,24" fill="#78350F" stroke="${ink}" stroke-width="2.8" stroke-linejoin="round" />
+        <rect x="-44" y="12" width="88" height="9" fill="#451A03" />
+      </g>
+    `;
+  } else if (plan.setting === 'palace' || plan.setting === 'temple' || plan.setting === 'city') {
+    const bx = Math.round(width * 0.61);
+    const by = horizonY + 2;
+    const bw = Math.round(width * 0.31);
+    const wallFill = isChalk ? '#334155' : '#EDE0C8';
+    const roofFill = plan.setting === 'city' ? '#475569' : '#9A3412';
+    const winFill = isNight || isGolden ? '#FDE047' : '#334155';
+    const windows = [0, 1, 2]
+      .map((w) => {
+        const wx = Math.round(bx + 22 + w * (bw * 0.3));
+        const wy = by - 74;
+        const flicker = isNight || isGolden ? (0.24 + 0.14 * Math.sin(theta * 4 + w)).toFixed(2) : '0';
+        const glow =
+          isNight || isGolden
+            ? `<circle cx="${wx + 13}" cy="${wy + 24}" r="34" fill="#FDE047" fill-opacity="${flicker}" />`
+            : '';
+        return `${glow}<rect x="${wx}" y="${wy}" width="26" height="46" rx="13" fill="${winFill}" stroke="${ink}" stroke-width="2.4" />`;
+      })
+      .join('');
+
+    landmarkSvg = `
+      <rect x="${bx}" y="${by - 108}" width="${bw}" height="114" fill="${wallFill}" stroke="${ink}" stroke-width="2.8" />
+      <polygon points="${bx - 22},${by - 108} ${Math.round(bx + bw * 0.5)},${by - 166} ${bx + bw + 22},${by - 108}" fill="${roofFill}" stroke="${ink}" stroke-width="2.8" stroke-linejoin="round" />
+      <polygon points="${Math.round(bx + bw * 0.28)},${by - 134} ${Math.round(bx + bw * 0.5)},${by - 178} ${Math.round(bx + bw * 0.72)},${by - 134}" fill="${accent}" stroke="${ink}" stroke-width="2.8" stroke-linejoin="round" />
+      ${windows}
+    `;
+  } else if (plan.setting === 'forest') {
+    const leafMain = isChalk ? '#059669' : isNight ? '#14532D' : '#16A34A';
+    const leafLight = isChalk ? '#34D399' : isNight ? '#166534' : '#4ADE80';
+    landmarkSvg = Array.from({ length: 5 }, (_, t) => {
+      const tx = Math.round(width * (0.08 + t * 0.22));
+      const sway = Math.sin(theta + t * 1.1) * 7;
+      return `
+        <polygon points="${tx - 9},${horizonY + 8} ${tx - 5},${horizonY - 82} ${tx + 5},${horizonY - 82} ${tx + 9},${horizonY + 8}" fill="#5C3A21" stroke="${ink}" stroke-width="2.4" />
+        <circle cx="${(tx + sway - 16).toFixed(1)}" cy="${horizonY - 82}" r="26" fill="${leafMain}" stroke="${ink}" stroke-width="2.4" />
+        <circle cx="${(tx + sway + 18).toFixed(1)}" cy="${horizonY - 80}" r="24" fill="${leafMain}" stroke="${ink}" stroke-width="2.4" />
+        <circle cx="${(tx + sway).toFixed(1)}" cy="${horizonY - 102}" r="30" fill="${leafMain}" stroke="${ink}" stroke-width="2.4" />
+        <circle cx="${(tx + sway + 4).toFixed(1)}" cy="${horizonY - 108}" r="17" fill="${leafLight}" fill-opacity="0.45" />
+      `;
+    }).join('');
+  } else if (plan.setting === 'workshop' || plan.setting === 'classroom') {
+    const boardX = Math.round(width * 0.54);
+    const boardY = Math.round(height * 0.22);
+    const boardW = Math.round(width * 0.36);
+    const boardH = Math.round(height * 0.3);
+    const swingDeg = (Math.sin(theta) * 3.5).toFixed(2);
+    const gearX = Math.round(boardX + boardW * 0.28);
+    const gearY = Math.round(boardY + boardH * 0.5);
+    const gearRot = (animPhase * 360).toFixed(1);
+    const teeth = Array.from({ length: 6 }, (_, g) => {
+      const a = (g * Math.PI) / 3;
+      return `<line x1="${(Math.cos(a) * 20).toFixed(1)}" y1="${(Math.sin(a) * 20).toFixed(1)}" x2="${(Math.cos(a) * 32).toFixed(1)}" y2="${(Math.sin(a) * 32).toFixed(1)}" stroke="#F8FAFC" stroke-opacity="0.65" stroke-width="2.4" />`;
+    }).join('');
+
+    landmarkSvg = `
+      <g transform="translate(${Math.round(boardX + boardW * 0.5)}, 0) rotate(${swingDeg})">
+        <line x1="0" y1="0" x2="0" y2="${boardY - 24}" stroke="${ink}" stroke-width="3" />
+        <polygon points="-22,${boardY - 6} 22,${boardY - 6} 10,${boardY - 24} -10,${boardY - 24}" fill="${accent}" stroke="${ink}" stroke-width="2.6" />
+        <circle cx="0" cy="${boardY + 40}" r="160" fill="#FDE047" fill-opacity="0.14" />
+      </g>
+      <rect x="${boardX}" y="${boardY}" width="${boardW}" height="${boardH}" fill="#1E293B" stroke="#78350F" stroke-width="6" />
+      <g transform="translate(${gearX}, ${gearY}) rotate(${gearRot})">
+        <circle cx="0" cy="0" r="26" fill="none" stroke="#F8FAFC" stroke-opacity="0.65" stroke-width="2.4" />
+        ${teeth}
+      </g>
+      <line x1="${Math.round(boardX + boardW * 0.52)}" y1="${Math.round(boardY + boardH * 0.34)}" x2="${Math.round(boardX + boardW * 0.86)}" y2="${Math.round(boardY + boardH * 0.34)}" stroke="#F8FAFC" stroke-opacity="0.5" stroke-width="2.2" />
+      <line x1="${Math.round(boardX + boardW * 0.52)}" y1="${Math.round(boardY + boardH * 0.54)}" x2="${Math.round(boardX + boardW * 0.8)}" y2="${Math.round(boardY + boardH * 0.54)}" stroke="#F8FAFC" stroke-opacity="0.5" stroke-width="2.2" />
+      <line x1="${Math.round(boardX + boardW * 0.52)}" y1="${Math.round(boardY + boardH * 0.72)}" x2="${Math.round(boardX + boardW * 0.74)}" y2="${Math.round(boardY + boardH * 0.72)}" stroke="#F8FAFC" stroke-opacity="0.5" stroke-width="2.2" />
+    `;
+  }
+
+  // Terrain details: water specular + seamless rolling wave crests OR swaying grass tufts + atmospheric motes
+  let terrainDetailSvg = '';
+  if (plan.setting === 'harbor') {
+    const specColor = isNight ? '#FEF9C3' : '#FDE047';
+    const specs = Array.from({ length: 5 }, (_, s) => {
+      const sy = Math.round(height * (0.74 + s * 0.045));
+      const sw = Math.round(80 - s * 8 + Math.sin(theta * 3 + s) * 14);
+      return `<ellipse cx="${orbX}" cy="${sy}" rx="${sw}" ry="3.5" fill="${specColor}" fill-opacity="${isNight ? '0.22' : '0.34'}" />`;
+    }).join('');
+    const waveSpacing = (width + 140) / 8;
+    const waves = Array.from({ length: 8 }, (_, w) => {
+      const wx = Math.round(((w + animPhase) * waveSpacing) % (width + 140)) - 70;
+      const wy = Math.round(height * (0.77 + (w % 3) * 0.055));
+      return `<path d="M ${wx} ${wy} Q ${wx + 24} ${wy - 7} ${wx + 52} ${wy}" fill="none" stroke="#E0F2FE" stroke-opacity="0.55" stroke-width="2.2" stroke-linecap="round" />`;
+    }).join('');
+    terrainDetailSvg = specs + waves;
+  } else {
+    terrainDetailSvg = Array.from({ length: 12 }, (_, g) => {
+      const gx = Math.round(width * (0.05 + g * 0.085));
+      const gy = Math.round(height * (0.78 + (g % 3) * 0.055));
+      const gSway = Math.sin(theta * 2 + g) * 4;
+      return `<path d="M ${gx} ${gy} Q ${(gx - 3 + gSway).toFixed(1)} ${gy - 8} ${(gx - 5 + gSway).toFixed(1)} ${gy - 16} M ${gx + 5} ${gy} Q ${(gx + 7 + gSway).toFixed(1)} ${gy - 7} ${(gx + 10 + gSway).toFixed(1)} ${gy - 14}" fill="none" stroke="${ink}" stroke-opacity="0.55" stroke-width="2" stroke-linecap="round" />`;
+    }).join('');
+  }
+
+  const moteSpacing = (width + 40) / 14;
+  const motesSvg = Array.from({ length: 14 }, (_, m) => {
+    const mx = Math.round(((m + animPhase) * moteSpacing) % (width + 40)) - 20;
+    const my = Math.round(height * (0.35 + ((m * 0.13) % 0.52)) + Math.sin(theta * 2 + m) * 16);
+    const ma = (0.25 + 0.5 * Math.abs(Math.sin(theta + m * 1.7))).toFixed(2);
+    const mColor = isNight || isGolden ? '#FDE047' : '#FFFFFF';
+    return `<circle cx="${mx}" cy="${my}" r="${(1.8 + (m % 2) * 1.3).toFixed(1)}" fill="${mColor}" fill-opacity="${ma}" />`;
+  }).join('');
 
   const actorsMarkup = plan.characters
     .slice(0, 2)
     .map((actor, idx) => {
       const x = width * (actor.poseX || (idx === 0 ? 0.34 : 0.66));
-      return renderCharacterSvgActor(actor, x, groundY, actorScale, animPhase, ink, accent);
+      return renderCharacterSvgActor(actor, x, groundY, actorScale, animPhase, ink, accent, idx);
     })
     .join('\n');
 
   const safeBadge = escapeXml(`SCENE ${String(scene.sceneNumber).padStart(2, '0')} · ${scene.title.slice(0, 40)}`);
   const safeStatVal = escapeXml((scene.keyStatValue || '').slice(0, 18));
   const safeStatLbl = escapeXml((scene.keyStatLabel || '').slice(0, 24).toUpperCase());
-
-  const landmarkSvg =
-    plan.setting === 'harbor'
-      ? `<g transform="translate(${Math.round(width * 0.72 - animPhase * 32)}, ${horizonY - 8 + Math.round(Math.sin(animPhase * Math.PI * 2) * 4)})">
-           <polygon points="-54,0 54,0 36,24 -36,24" fill="#92400E" stroke="${ink}" stroke-width="2.8" />
-           <polygon points="0,-84 46,-8 0,-8" fill="#FEF3C7" stroke="${ink}" stroke-width="2.8" />
-         </g>`
-      : plan.setting === 'palace' || plan.setting === 'temple' || plan.setting === 'city'
-        ? `<g transform="translate(${Math.round(width * 0.66)}, ${horizonY - 26})">
-             <rect x="0" y="-95" width="${Math.round(width * 0.24)}" height="110" fill="${isChalk ? '#334155' : '#E2D4B7'}" stroke="${ink}" stroke-width="2.8" />
-             <polygon points="-14,-95 ${Math.round(width * 0.12)},-145 ${Math.round(width * 0.24) + 14},-95" fill="${accent}" stroke="${ink}" stroke-width="2.8" />
-           </g>`
-        : '';
 
   const statCardSvg =
     safeStatVal && safeStatLbl && aspectRatio === '16:9'
@@ -591,24 +980,44 @@ export function buildCharacter2dSceneSvg(params: KeyframeSvgParams): string {
   <defs>
     <linearGradient id="skyGrad" x1="0%" y1="0%" x2="0%" y2="100%">
       <stop offset="0%" stop-color="${skyTop}" />
+      <stop offset="55%" stop-color="${skyMid}" />
       <stop offset="100%" stop-color="${skyBottom}" />
     </linearGradient>
+    <linearGradient id="midHillGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="${hillMidTop}" />
+      <stop offset="100%" stop-color="${hillMidBot}" />
+    </linearGradient>
+    <linearGradient id="groundGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="${groundTop}" />
+      <stop offset="100%" stop-color="${groundBot}" />
+    </linearGradient>
+    <radialGradient id="orbHalo" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="${isNight ? '#FEF9C3' : accent}" stop-opacity="0.45" />
+      <stop offset="50%" stop-color="${isNight ? '#94A3B8' : accent}" stop-opacity="0.12" />
+      <stop offset="100%" stop-color="${accent}" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="sceneVig" cx="50%" cy="50%" r="72%">
+      <stop offset="45%" stop-color="#0F172A" stop-opacity="0" />
+      <stop offset="100%" stop-color="#0F172A" stop-opacity="0.32" />
+    </radialGradient>
   </defs>
   <rect width="${width}" height="${height}" fill="url(#skyGrad)" />
-  <circle cx="${orbX}" cy="${orbY}" r="${Math.round(Math.min(width, height) * 0.085)}" fill="${isNight ? '#FEF9C3' : accent}" fill-opacity="${isChalk ? '0.45' : '0.85'}" stroke="${ink}" stroke-width="3" />
-  <g transform="translate(${cloudShift}, 0)" opacity="${isNight ? '0.2' : '0.88'}">
-    <circle cx="${Math.round(width * 0.22)}" cy="${Math.round(height * 0.17)}" r="24" fill="#FFFFFF" stroke="${ink}" stroke-width="2.2" />
-    <circle cx="${Math.round(width * 0.22) + 26}" cy="${Math.round(height * 0.17) - 6}" r="28" fill="#FFFFFF" stroke="${ink}" stroke-width="2.2" />
-    <circle cx="${Math.round(width * 0.22) + 52}" cy="${Math.round(height * 0.17)}" r="22" fill="#FFFFFF" stroke="${ink}" stroke-width="2.2" />
-  </g>
-  <path d="M 0 ${horizonY} Q ${Math.round(width * 0.25)} ${horizonY - 82} ${Math.round(width * 0.52)} ${horizonY - 22} Q ${Math.round(width * 0.78)} ${horizonY + 26} ${width} ${horizonY - 60} L ${width} ${height} L 0 ${height} Z" fill="${hillBack}" stroke="${ink}" stroke-width="3" />
+  <circle cx="${orbX}" cy="${orbY}" r="${Math.round(orbR * 4)}" fill="url(#orbHalo)" />
+  ${beamsSvg}
+  <circle cx="${orbX}" cy="${orbY}" r="${orbR}" fill="${isNight ? '#FEF9C3' : isGolden ? '#FDE047' : '#FFFBEB'}" ${isWatercolor ? '' : `stroke="${ink}" stroke-opacity="0.65" stroke-width="2.4"`} />
+  ${skyDetailsSvg}
+  <path d="M 0 ${horizonY} Q ${Math.round(width * 0.18)} ${horizonY - 120} ${Math.round(width * 0.44)} ${horizonY - 40} Q ${Math.round(width * 0.72)} ${horizonY - 130} ${width} ${horizonY - 50} L ${width} ${height} L 0 ${height} Z" fill="${hillFar}" />
+  <path d="M 0 ${horizonY + 8} Q ${Math.round(width * 0.28)} ${horizonY - 68} ${Math.round(width * 0.54)} ${horizonY - 12} Q ${Math.round(width * 0.8)} ${horizonY + 26} ${width} ${horizonY - 46} L ${width} ${height} L 0 ${height} Z" fill="url(#midHillGrad)" ${isWatercolor ? '' : `stroke="${ink}" stroke-width="2.6"`} />
   ${landmarkSvg}
-  <path d="M 0 ${Math.round(height * 0.72)} Q ${Math.round(width * 0.5)} ${Math.round(height * 0.69)} ${width} ${Math.round(height * 0.73)} L ${width} ${height} L 0 ${height} Z" fill="${groundFill}" stroke="${ink}" stroke-width="3" />
+  <path d="M 0 ${Math.round(height * 0.71)} Q ${Math.round(width * 0.5)} ${Math.round(height * 0.68)} ${width} ${Math.round(height * 0.72)} L ${width} ${height} L 0 ${height} Z" fill="url(#groundGrad)" ${isWatercolor ? '' : `stroke="${ink}" stroke-width="3"`} />
+  ${terrainDetailSvg}
+  ${motesSvg}
   ${actorsMarkup}
+  <rect width="${width}" height="${height}" fill="url(#sceneVig)" />
   <rect x="24" y="22" width="${Math.min(width - 310, Math.max(220, safeBadge.length * 9 + 40))}" height="34" rx="8" fill="#FFFBEB" fill-opacity="0.92" stroke="${ink}" stroke-width="2.4" />
   <text x="40" y="44" fill="#1E1A17" font-family="Noto Sans Malayalam, Liberation Sans, sans-serif" font-size="14" font-weight="700">${safeBadge}</text>
   ${statCardSvg}
-  <rect x="10" y="10" width="${width - 20}" height="${height - 20}" fill="none" stroke="${ink}" stroke-opacity="0.38" stroke-width="3" />
+  <rect x="10" y="10" width="${width - 20}" height="${height - 20}" fill="none" stroke="${ink}" stroke-opacity="0.35" stroke-width="3" />
 </svg>`;
 }
 

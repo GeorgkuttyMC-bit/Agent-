@@ -690,7 +690,7 @@ export async function synthesizeSceneClipInBrowser(params: {
           });
         }
         if (elapsed < totalMs) {
-          setTimeout(tick, 33);
+          setTimeout(tick, 28);
         } else {
           resolve();
         }
@@ -833,7 +833,7 @@ export async function assembleFinalVideoInBrowser(params: {
         backdropImg: prepared[0]?.keyframeImg,
       });
       if (elapsed < posterTotalMs) {
-        setTimeout(tickPoster, 33);
+        setTimeout(tickPoster, 28);
       } else {
         resolve();
       }
@@ -900,7 +900,7 @@ export async function assembleFinalVideoInBrowser(params: {
             });
           }
           if (elapsed < totalMs) {
-            setTimeout(tick, 33);
+            setTimeout(tick, 28);
           } else {
             resolve();
           }

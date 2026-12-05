@@ -37,7 +37,7 @@ export async function renderCharacter2dCelFrames(params: {
   frameCount?: number;
   keyframeParams: KeyframeSvgParams;
 }): Promise<number> {
-  const { frameDir, frameCount = 8, keyframeParams } = params;
+  const { frameDir, frameCount = 16, keyframeParams } = params;
   const width = keyframeParams.aspectRatio === '16:9' ? 1280 : 720;
   const { Resvg } = await import('@resvg/resvg-js');
   await fs.mkdir(frameDir, { recursive: true });

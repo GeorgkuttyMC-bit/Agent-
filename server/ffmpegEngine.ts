@@ -163,11 +163,34 @@ export async function renderCharacterCelClip(params: {
   durationSec: number;
   width: number;
   height: number;
+  cameraMotion?: CameraMotion;
 }): Promise<void> {
-  const { frameDir, outputPath, durationSec, width, height } = params;
+  const { frameDir, outputPath, durationSec, width, height, cameraMotion = 'zoom-in' } = params;
   const clampedDur = Math.max(2.0, Math.min(20.0, durationSec));
+  const durStr = clampedDur.toFixed(3);
   const fadeOutStart = Math.max(0.5, clampedDur - 0.28).toFixed(2);
-  const vf = `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=#0B0D11,setsar=1,fps=30,fade=t=in:st=0:d=0.25,fade=t=out:st=${fadeOutStart}:d=0.25,format=yuv420p`;
+
+  let motionFilter = '';
+  switch (cameraMotion) {
+    case 'zoom-out':
+      motionFilter = `scale=w='trunc(${width}*(1.07-0.07*min(1,t/${durStr}))/2)*2':h='trunc(${height}*(1.07-0.07*min(1,t/${durStr}))/2)*2':eval=frame,crop=${width}:${height}:'(iw-${width})/2':'(ih-${height})/2'`;
+      break;
+    case 'pan-right':
+      motionFilter = `scale=${Math.round(width * 1.07)}:${Math.round(height * 1.07)},crop=${width}:${height}:'(iw-${width})*min(1,t/${durStr})':'(ih-${height})/2'`;
+      break;
+    case 'pan-left':
+      motionFilter = `scale=${Math.round(width * 1.07)}:${Math.round(height * 1.07)},crop=${width}:${height}:'(iw-${width})*(1-min(1,t/${durStr}))':'(ih-${height})/2'`;
+      break;
+    case 'drift':
+      motionFilter = `scale=${Math.round(width * 1.06)}:${Math.round(height * 1.06)},crop=${width}:${height}:'(iw-${width})*0.5*(1+sin(t*1.2))':'(ih-${height})*0.5*(1+cos(t*0.9))'`;
+      break;
+    case 'zoom-in':
+    default:
+      motionFilter = `scale=w='trunc(${width}*(1+0.07*min(1,t/${durStr}))/2)*2':h='trunc(${height}*(1+0.07*min(1,t/${durStr}))/2)*2':eval=frame,crop=${width}:${height}:'(iw-${width})/2':'(ih-${height})/2'`;
+      break;
+  }
+
+  const vf = `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=#0B0D11,setsar=1,fps=30,${motionFilter},fade=t=in:st=0:d=0.25,fade=t=out:st=${fadeOutStart}:d=0.25,format=yuv420p`;
 
   await fs.mkdir(path.dirname(outputPath), { recursive: true });
   await execFileAsync(
@@ -175,13 +198,13 @@ export async function renderCharacterCelClip(params: {
     [
       '-y',
       '-framerate',
-      '8',
+      '10',
       '-stream_loop',
       '-1',
       '-i',
       path.join(frameDir, 'frame_%03d.png'),
       '-t',
-      clampedDur.toFixed(3),
+      durStr,
       '-vf',
       vf,
       '-c:v',
@@ -189,7 +212,7 @@ export async function renderCharacterCelClip(params: {
       '-preset',
       'veryfast',
       '-crf',
-      '21',
+      '20',
       '-pix_fmt',
       'yuv420p',
       '-an',

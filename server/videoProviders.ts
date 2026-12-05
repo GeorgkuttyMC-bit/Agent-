@@ -212,7 +212,7 @@ export async function generateSceneVideoClip(
     try {
       await renderCharacter2dCelFrames({
         frameDir,
-        frameCount: 8,
+        frameCount: 16,
         keyframeParams: {
           scene,
           projectTitle: projectTitle || 'SceneFlow Production',
@@ -229,6 +229,7 @@ export async function generateSceneVideoClip(
         durationSec,
         width,
         height,
+        cameraMotion: asset.cameraMotion,
       });
       usedCharacter2d = true;
     } catch {
