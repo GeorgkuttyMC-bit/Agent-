@@ -233,16 +233,19 @@ function buildFallbackArtisticBackdrop(
   sceneNumber: number
 ): string {
   const sunX = Math.round(width * (sceneNumber % 2 === 0 ? 0.72 : 0.3));
-  const sunY = Math.round(height * 0.34);
-  const h1 = Math.round(height * 0.62);
-  const h2 = Math.round(height * 0.74);
+  const sunY = Math.round(height * 0.32);
+  const h1 = Math.round(height * 0.58);
+  const h2 = Math.round(height * 0.72);
+  const flareY = Math.round(height * 0.36);
 
   return `
-    <circle cx="${sunX}" cy="${sunY}" r="${Math.round(Math.min(width, height) * 0.22)}" fill="${accent}" fill-opacity="0.16" />
-    <circle cx="${sunX}" cy="${sunY}" r="${Math.round(Math.min(width, height) * 0.11)}" fill="${accent}" fill-opacity="0.28" />
-    <path d="M 0 ${h1} Q ${Math.round(width * 0.25)} ${h1 - 75}, ${Math.round(width * 0.54)} ${h1 - 18} T ${width} ${h1 - 45} L ${width} ${height} L 0 ${height} Z" fill="${bgSecondary}" fill-opacity="0.72" />
-    <path d="M 0 ${h2} Q ${Math.round(width * 0.35)} ${h2 - 55}, ${Math.round(width * 0.68)} ${h2 + 12} T ${width} ${h2 - 30} L ${width} ${height} L 0 ${height} Z" fill="#07090E" fill-opacity="0.78" />
-    <path d="M ${Math.round(width * 0.08)} ${Math.round(height * 0.42)} Q ${Math.round(width * 0.48)} ${Math.round(height * 0.26)}, ${Math.round(width * 0.92)} ${Math.round(height * 0.46)}" fill="none" stroke="${accent}" stroke-opacity="0.32" stroke-width="2" stroke-dasharray="6 10" />
+    <circle cx="${sunX}" cy="${sunY}" r="${Math.round(Math.min(width, height) * 0.32)}" fill="${accent}" fill-opacity="0.14" />
+    <circle cx="${sunX}" cy="${sunY}" r="${Math.round(Math.min(width, height) * 0.16)}" fill="${accent}" fill-opacity="0.24" />
+    <ellipse cx="${sunX}" cy="${flareY}" rx="${Math.round(width * 0.44)}" ry="6" fill="${accent}" fill-opacity="0.16" />
+    <polygon points="${sunX - 40},${sunY} ${sunX + 40},${sunY} ${sunX + 260},${height} ${sunX - 180},${height}" fill="${accent}" fill-opacity="0.06" />
+    <path d="M 0 ${h1} Q ${Math.round(width * 0.25)} ${h1 - 85}, ${Math.round(width * 0.54)} ${h1 - 18} T ${width} ${h1 - 50} L ${width} ${height} L 0 ${height} Z" fill="${bgSecondary}" fill-opacity="0.78" />
+    <path d="M 0 ${h2} Q ${Math.round(width * 0.35)} ${h2 - 60}, ${Math.round(width * 0.68)} ${h2 + 12} T ${width} ${h2 - 35} L ${width} ${height} L 0 ${height} Z" fill="#07090E" fill-opacity="0.82" />
+    <path d="M ${Math.round(width * 0.08)} ${Math.round(height * 0.42)} Q ${Math.round(width * 0.48)} ${Math.round(height * 0.26)}, ${Math.round(width * 0.92)} ${Math.round(height * 0.46)}" fill="none" stroke="${accent}" stroke-opacity="0.28" stroke-width="2" stroke-dasharray="6 10" />
   `;
 }
 
@@ -1708,7 +1711,7 @@ export function buildCinematicPosterSvg(params: {
     .join('\n');
 
   const eyebrow = escapeXml(`SCENEFLOW STUDIO PRESENTS  ·  ${languageLabel.toUpperCase()}`);
-  const billing = escapeXml(`${sceneCount} SCENES  ·  ${visualTone.slice(0, 36).toUpperCase()}  ·  3D CHARACTER PRODUCTION`);
+  const billing = escapeXml(`${sceneCount} SCENES  ·  ${visualTone.slice(0, 36).toUpperCase()}  ·  AI GENERATED VIDEO`);
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">

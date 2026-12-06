@@ -22,7 +22,7 @@ const DEFAULT_STAGES: Record<AgentStageId, AgentStageState> = {
   video: {
     id: 'video',
     label: 'Video Agent',
-    subtitle: 'Haiper · PixVerse · LTX · Pika · Hailuo · Kling',
+    subtitle: 'AI Video · Stock Footage · Motion FX',
     status: 'idle',
   },
   editing: { id: 'editing', label: 'Editing Agent', subtitle: 'FFmpeg', status: 'idle' },

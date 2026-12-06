@@ -56,101 +56,107 @@ export async function getServerCapabilities(): Promise<ServerCapabilities> {
   const ffmpegAvailable = isVercel ? false : await checkFfmpegAvailable();
   const serverlessMode = isVercel || !ffmpegAvailable;
   const videoPipelineAvailable = ffmpegAvailable || serverlessMode;
-  const fallbackEngineLabel = ffmpegAvailable ? 'FFmpeg 3D' : 'Three.js 3D Canvas';
+  const fallbackEngineLabel = ffmpegAvailable ? 'FFmpeg AI Cinema' : 'AI Video Canvas';
 
   return {
     geminiConfigured: Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim()),
     ffmpegAvailable,
     serverlessMode,
     providers: {
-      'character-3d': {
+      'ai-generated': {
         available: videoPipelineAvailable,
-        label: '3D Character & Scene Animation',
+        label: 'AI Generated Video',
         freeTier: 'Free · Built-in',
-        note: `Automatic procedural 3D PBR character animation + video + still images (${fallbackEngineLabel})`,
-      },
-      'motion-synthesis': {
-        available: videoPipelineAvailable,
-        label: ffmpegAvailable ? 'Free Stock Video + Stills + FFmpeg' : 'Free Stock Video + Stills + AI Canvas',
-        freeTier: 'Free · Built-in',
-        note: 'Automatic free Wikimedia/NASA stock video + still photos + 3D motion',
-      },
-      blender: {
-        available: videoPipelineAvailable,
-        label: 'Blender 3D',
-        freeTier: '100% Free · App',
-        webUrl: 'https://www.blender.org',
-        note: `Open-source 3D character animation & Cycles/EEVEE studio · Prompts + ${fallbackEngineLabel} fallback`,
-      },
-      blockbench: {
-        available: videoPipelineAvailable,
-        label: 'Blockbench 3D',
-        freeTier: '100% Free · Browser/App',
-        webUrl: 'https://www.blockbench.net',
-        note: `Free low-poly 3D modeler & animator in browser · Prompts + ${fallbackEngineLabel} fallback`,
-      },
-      spline: {
-        available: videoPipelineAvailable,
-        label: 'Spline 3D',
-        freeTier: 'Free Tier · Web',
-        webUrl: 'https://spline.design',
-        note: `Browser 3D scene design & interactive animation · Prompts + ${fallbackEngineLabel} fallback`,
-      },
-      mixamo: {
-        available: videoPipelineAvailable,
-        label: 'Adobe Mixamo',
-        freeTier: '100% Free · Web',
-        webUrl: 'https://www.mixamo.com',
-        note: `Free 3D character auto-rigging & motion-capture animations · Prompts + ${fallbackEngineLabel}`,
-      },
-      threejs: {
-        available: videoPipelineAvailable,
-        label: 'Three.js Editor',
-        freeTier: '100% Free · Browser',
-        webUrl: 'https://threejs.org/editor/',
-        note: `Open-source WebGL 3D scene editor · Prompts + ${fallbackEngineLabel}`,
+        note: `Automatic AI cinematic video + free Wikimedia/NASA stock footage + photographic stills (${fallbackEngineLabel})`,
       },
       haiper: {
         available: videoPipelineAvailable,
         label: 'Haiper AI',
         freeTier: 'Free',
         webUrl: 'https://haiper.ai',
-        note: `Free web tool · Prompt Pack + instant ${fallbackEngineLabel} fallback or clip import`,
+        note: `Free AI video studio · Prompt Pack + instant ${fallbackEngineLabel} synthesis or clip import`,
       },
       pixverse: {
         available: videoPipelineAvailable,
         label: 'PixVerse',
         freeTier: 'Free',
         webUrl: 'https://app.pixverse.ai',
-        note: `Free web tool · Prompt Pack + instant ${fallbackEngineLabel} fallback or clip import`,
+        note: `Free AI video studio · Prompt Pack + instant ${fallbackEngineLabel} synthesis or clip import`,
       },
       ltx: {
         available: videoPipelineAvailable,
         label: 'LTX Studio',
         freeTier: 'Free',
         webUrl: 'https://ltx.studio',
-        note: `Free web tool · Prompt Pack + instant ${fallbackEngineLabel} fallback or clip import`,
+        note: `Free AI video studio · Prompt Pack + instant ${fallbackEngineLabel} synthesis or clip import`,
       },
       pika: {
         available: videoPipelineAvailable,
         label: 'Pika',
         freeTier: 'Free · Limited',
         webUrl: 'https://pika.art',
-        note: `Free web tier · Prompt Pack + instant ${fallbackEngineLabel} fallback or clip import`,
+        note: `Free AI video tier · Prompt Pack + instant ${fallbackEngineLabel} synthesis or clip import`,
       },
       hailuo: {
         available: videoPipelineAvailable,
         label: 'Hailuo AI',
         freeTier: 'Free · Limited',
         webUrl: 'https://hailuoai.video',
-        note: `Free web tier · Prompt Pack + instant ${fallbackEngineLabel} fallback or clip import`,
+        note: `Free AI video tier · Prompt Pack + instant ${fallbackEngineLabel} synthesis or clip import`,
       },
       kling: {
         available: videoPipelineAvailable,
         label: 'Kling AI',
         freeTier: 'Free · Limited credits',
         webUrl: 'https://klingai.com',
-        note: `Free credit tier · Prompt Pack + instant ${fallbackEngineLabel} fallback or clip import`,
+        note: `Free credit tier · Prompt Pack + instant ${fallbackEngineLabel} synthesis or clip import`,
+      },
+      'motion-synthesis': {
+        available: videoPipelineAvailable,
+        label: ffmpegAvailable ? 'Free Stock Video + Stills + FFmpeg' : 'Free Stock Video + Stills + AI Canvas',
+        freeTier: 'Free · Built-in',
+        note: 'Automatic free Wikimedia/NASA stock video + still photos + AI camera motion',
+      },
+      'character-3d': {
+        available: videoPipelineAvailable,
+        label: '3D Character & Scene Animation',
+        freeTier: 'Free · Built-in',
+        note: 'Automatic procedural 3D PBR character animation + video + still images',
+      },
+      blender: {
+        available: videoPipelineAvailable,
+        label: 'Blender 3D',
+        freeTier: '100% Free · App',
+        webUrl: 'https://www.blender.org',
+        note: 'Open-source 3D character animation & Cycles/EEVEE studio · Prompts + 3D fallback',
+      },
+      blockbench: {
+        available: videoPipelineAvailable,
+        label: 'Blockbench 3D',
+        freeTier: '100% Free · Browser/App',
+        webUrl: 'https://www.blockbench.net',
+        note: 'Free low-poly 3D modeler & animator in browser · Prompts + 3D fallback',
+      },
+      spline: {
+        available: videoPipelineAvailable,
+        label: 'Spline 3D',
+        freeTier: 'Free Tier · Web',
+        webUrl: 'https://spline.design',
+        note: 'Browser 3D scene design & interactive animation · Prompts + 3D fallback',
+      },
+      mixamo: {
+        available: videoPipelineAvailable,
+        label: 'Adobe Mixamo',
+        freeTier: '100% Free · Web',
+        webUrl: 'https://www.mixamo.com',
+        note: 'Free 3D character auto-rigging & motion-capture animations · Prompts + 3D fallback',
+      },
+      threejs: {
+        available: videoPipelineAvailable,
+        label: 'Three.js Editor',
+        freeTier: '100% Free · Browser',
+        webUrl: 'https://threejs.org/editor/',
+        note: 'Open-source WebGL 3D scene editor · Prompts + 3D fallback',
       },
     },
   };
@@ -351,7 +357,9 @@ export async function generateSceneVideoClip(
         ? '3d-character'
         : renderedParts[0]?.kind === 'video'
           ? 'stock-video'
-          : 'ffmpeg-motion';
+          : has3d
+            ? 'ffmpeg-motion'
+            : 'ai-animation';
 
   return {
     videoFile,

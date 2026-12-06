@@ -13,17 +13,17 @@ interface AgentOutputsViewProps {
 
 const PROMPT_ENGINES = [
   'master',
+  'ltx',
+  'haiper',
+  'pixverse',
+  'pika',
+  'hailuo',
+  'kling',
   'blender',
   'blockbench',
   'spline',
   'mixamo',
   'threejs',
-  'haiper',
-  'pixverse',
-  'ltx',
-  'pika',
-  'hailuo',
-  'kling',
 ] as const;
 type PromptEngine = (typeof PROMPT_ENGINES)[number];
 
@@ -45,7 +45,10 @@ const ENGINE_LABELS: Record<PromptEngine, string> = {
 export function AgentOutputsView({ run, initialTab = 'research', onUpdateScene }: AgentOutputsViewProps) {
   const [subTab, setSubTab] = useState<'research' | 'script' | 'asset'>(initialTab);
   const [factFilter, setFactFilter] = useState('');
-  const [promptEngine, setPromptEngine] = useState<PromptEngine>('blender');
+  const is3dRun = ['character-3d', 'blender', 'blockbench', 'spline', 'mixamo', 'threejs'].includes(
+    run.input.videoProvider
+  );
+  const [promptEngine, setPromptEngine] = useState<PromptEngine>(is3dRun ? 'blender' : 'ltx');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const [editingScene, setEditingScene] = useState<number | null>(null);

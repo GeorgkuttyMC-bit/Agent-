@@ -124,7 +124,7 @@ function buildInitialStages(): Record<AgentStageId, AgentStageState> {
     video: {
       id: 'video',
       label: 'Video Agent',
-      subtitle: '3D Animation · Blender · Three.js · AI Video',
+      subtitle: 'AI Video · Stock Footage · Motion FX',
       status: 'idle',
     },
     editing: { id: 'editing', label: 'Editing Agent', subtitle: 'FFmpeg / Composer', status: 'idle' },
@@ -421,7 +421,7 @@ export default function App() {
       }
       const assets = assetData.assets;
       updateLocalRun((r) => ({ ...r, assets }));
-      markStage('asset', 'completed', `Built Prompt Pack & ${assets.length} animated scenes.`);
+      markStage('asset', 'completed', `Built Prompt Pack & ${assets.length} AI video scenes.`);
 
       // 4. Voiceover Agent (Gemini 3.8 TTS per scene, alternating lite/flash with pacing)
       await pace(1000);
@@ -471,21 +471,21 @@ export default function App() {
       }
       markStage('voiceover', 'completed', `Generated ${voiceovers.length} Gemini TTS WAV tracks.`);
 
-      // 5. Video Agent (Free Stock Videos + 30fps AI Layered Animation)
-      markStage('video', 'running', 'Rendering animated scene video clips...');
+      // 5. Video Agent (AI Generated Cinema + Stock Footage + 30fps Optical FX)
+      markStage('video', 'running', 'Rendering AI generated video clips...');
       const videoClips: VideoClipAsset[] = [];
       for (const scene of storyboard) {
         const asset = assets.find((a) => a.sceneNumber === scene.sceneNumber) || assets[0];
         const vo = voiceovers.find((v) => v.sceneNumber === scene.sceneNumber);
         const mediaParts = [
-          asset.characterScene ? '3D' : null,
-          asset.stockVideoUrl ? 'video' : null,
-          asset.stockImageUrl ? 'still' : null,
+          asset.characterScene ? '3D' : 'AI video',
+          asset.stockVideoUrl ? 'footage' : null,
+          asset.stockImageUrl || !asset.characterScene ? 'still' : null,
         ].filter(Boolean);
         markStage(
           'video',
           'running',
-          `Animating scene ${scene.sceneNumber}/${storyboard.length} (${mediaParts.length > 0 ? mediaParts.join(' + ') : 'AI layers'})...`
+          `Rendering scene ${scene.sceneNumber}/${storyboard.length} (${mediaParts.join(' + ')})...`
         );
         const clip = await synthesizeSceneClipInBrowser({
           scene,
@@ -500,10 +500,17 @@ export default function App() {
       const stockCount = videoClips.filter((c) => c.sourceType === 'stock-video').length;
       const char3dCount = videoClips.filter((c) => c.sourceType === '3d-character').length;
       const animCount = Math.max(0, videoClips.length - mixedCount - stockCount - char3dCount);
+      const is3dMode =
+        char3dCount > 0 ||
+        ['character-3d', 'blender', 'blockbench', 'spline', 'mixamo', 'threejs'].includes(
+          payload.videoProvider
+        );
       markStage(
         'video',
         'completed',
-        `Rendered ${videoClips.length} animated clips (${mixedCount} 3D+video+still mix, ${char3dCount} 3D character, ${stockCount} stock video, ${animCount} AI layered).`
+        is3dMode
+          ? `Rendered ${videoClips.length} animated clips (${mixedCount} 3D+video+still mix, ${char3dCount} 3D character, ${stockCount} stock video, ${animCount} AI layered).`
+          : `Rendered ${videoClips.length} AI video clips (${mixedCount} AI cinema+footage mix, ${stockCount} stock video, ${animCount} AI cinema).`
       );
 
       // 6. Editing Agent & Final Video Assembly

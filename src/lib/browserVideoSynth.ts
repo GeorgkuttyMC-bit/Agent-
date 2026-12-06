@@ -12,6 +12,7 @@ import type {
   VoiceoverClip,
 } from '../types/pipeline';
 import {
+  drawAiCinemaEffects,
   drawAnimatedMotifs,
   drawCinematicPosterCanvas,
   drawEnvironmentEffect,
@@ -359,6 +360,17 @@ function drawAnimatedSceneFrame(params: {
     );
   }
 
+  if (!asset.characterScene) {
+    drawAiCinemaEffects({
+      ctx,
+      width,
+      height,
+      progress,
+      accentColor,
+      seed: scene.sceneNumber,
+    });
+  }
+
   drawFrameOverlays(
     ctx,
     width,
@@ -367,7 +379,7 @@ function drawAnimatedSceneFrame(params: {
     accentColor,
     scene.title,
     scene.sceneNumber,
-    hasLiveVideo ? 'VIDEO' : asset.characterScene ? 'STILL PHOTO' : undefined,
+    hasLiveVideo ? 'AI VIDEO · FOOTAGE' : asset.characterScene ? 'STILL PHOTO' : 'AI GENERATED VIDEO',
     caption,
     disableEdgeFade
   );
@@ -631,7 +643,7 @@ export async function synthesizeSceneClipInBrowser(params: {
 
     return {
       sceneNumber: scene.sceneNumber,
-      provider: has3d ? 'character-3d' : 'motion-synthesis',
+      provider: has3d ? 'character-3d' : 'ai-generated',
       sourceType:
         mediaLayersCount >= 2
           ? 'mixed-media'
@@ -640,7 +652,7 @@ export async function synthesizeSceneClipInBrowser(params: {
             : has3d
               ? '3d-character'
               : 'ai-animation',
-      sourceTool: has3d ? 'character-3d' : 'motion-synthesis',
+      sourceTool: has3d ? 'character-3d' : 'ai-generated',
       durationSec: Number(clampedDur.toFixed(2)),
       width,
       height,
@@ -882,7 +894,9 @@ export async function assembleFinalVideoInBrowser(params: {
     codec: ext === 'mp4' ? 'H.264 / AAC' : 'VP9 / Opus (Browser Composite)',
     ffmpegSteps: [
       'Prepended 1.0s cinematic title poster intro (00:00–00:01) with fade transition.',
-      `Composited ${character3dCount} 3D animation(s), ${stockSceneCount} video clip(s), and ${stillSceneCount} still image(s) (${width}x${height} @ 30fps).`,
+      character3dCount > 0
+        ? `Composited ${character3dCount} 3D animation(s), ${stockSceneCount} video clip(s), and ${stillSceneCount} still image(s) (${width}x${height} @ 30fps).`
+        : `Composited ${prepared.length} AI generated cinema scenes (${stockSceneCount} live footage blend(s), ${stillSceneCount} AI visual plate(s) @ ${width}x${height} 30fps).`,
       'Mixed Gemini TTS WAV narration tracks with Web Audio API synchronization.',
       burnSubtitles
         ? 'Composited time-aligned scene captions and encoded final video stream.'

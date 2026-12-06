@@ -29,19 +29,20 @@ export const VIDEO_LANGUAGES: Record<
 export type VoicePersona = 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr';
 
 export type VideoProvider =
-  | 'character-3d'
-  | 'motion-synthesis'
-  | 'blender'
-  | 'blockbench'
-  | 'spline'
-  | 'mixamo'
-  | 'threejs'
+  | 'ai-generated'
   | 'haiper'
   | 'pixverse'
   | 'ltx'
   | 'pika'
   | 'hailuo'
-  | 'kling';
+  | 'kling'
+  | 'motion-synthesis'
+  | 'character-3d'
+  | 'blender'
+  | 'blockbench'
+  | 'spline'
+  | 'mixamo'
+  | 'threejs';
 
 export type CameraMotion = 'zoom-in' | 'zoom-out' | 'pan-left' | 'pan-right' | 'drift';
 

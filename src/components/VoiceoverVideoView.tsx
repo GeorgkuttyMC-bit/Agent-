@@ -12,26 +12,29 @@ interface VoiceoverVideoViewProps {
 }
 
 const FREE_TOOL_LINKS: { id: VideoProvider; label: string; url: string }[] = [
+  { id: 'ltx', label: 'LTX Studio', url: 'https://ltx.studio' },
+  { id: 'haiper', label: 'Haiper AI', url: 'https://haiper.ai' },
+  { id: 'pixverse', label: 'PixVerse', url: 'https://app.pixverse.ai' },
+  { id: 'pika', label: 'Pika', url: 'https://pika.art' },
+  { id: 'hailuo', label: 'Hailuo AI', url: 'https://hailuoai.video' },
+  { id: 'kling', label: 'Kling AI', url: 'https://klingai.com' },
   { id: 'blender', label: 'Blender 3D (Free App)', url: 'https://www.blender.org' },
   { id: 'blockbench', label: 'Blockbench 3D (Free Web)', url: 'https://www.blockbench.net' },
   { id: 'spline', label: 'Spline 3D (Free Web)', url: 'https://spline.design' },
   { id: 'mixamo', label: 'Adobe Mixamo (Free 3D Mocap)', url: 'https://www.mixamo.com' },
   { id: 'threejs', label: 'Three.js Editor (Free WebGL)', url: 'https://threejs.org/editor/' },
-  { id: 'haiper', label: 'Haiper AI', url: 'https://haiper.ai' },
-  { id: 'pixverse', label: 'PixVerse', url: 'https://app.pixverse.ai' },
-  { id: 'ltx', label: 'LTX Studio', url: 'https://ltx.studio' },
-  { id: 'pika', label: 'Pika', url: 'https://pika.art' },
-  { id: 'hailuo', label: 'Hailuo AI', url: 'https://hailuoai.video' },
-  { id: 'kling', label: 'Kling AI', url: 'https://klingai.com' },
 ];
 
 export function VoiceoverVideoView({ run, onUploadSceneClip }: VoiceoverVideoViewProps) {
   const scenes = run.storyboard;
+  const is3dRun = ['character-3d', 'blender', 'blockbench', 'spline', 'mixamo', 'threejs'].includes(
+    run.input.videoProvider
+  );
   const initialTool: VideoProvider =
     run.input.videoProvider === 'character-3d'
       ? 'blender'
-      : run.input.videoProvider === 'motion-synthesis'
-        ? 'haiper'
+      : run.input.videoProvider === 'ai-generated' || run.input.videoProvider === 'motion-synthesis'
+        ? 'ltx'
         : run.input.videoProvider;
   const [selectedTool, setSelectedTool] = useState<VideoProvider>(initialTool);
   const [uploadingScene, setUploadingScene] = useState<number | null>(null);
@@ -56,8 +59,8 @@ export function VoiceoverVideoView({ run, onUploadSceneClip }: VoiceoverVideoVie
     const toolKey =
       selectedTool === 'character-3d'
         ? 'blender'
-        : selectedTool === 'motion-synthesis'
-          ? 'haiper'
+        : selectedTool === 'ai-generated' || selectedTool === 'motion-synthesis'
+          ? 'ltx'
           : selectedTool;
     const text = asset.providerPrompts[toolKey] || asset.masterPrompt;
     try {
@@ -89,9 +92,13 @@ export function VoiceoverVideoView({ run, onUploadSceneClip }: VoiceoverVideoVie
       <div className="rounded-xl border border-[#222632] bg-[#13161D] p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h2 className="text-lg font-semibold text-slate-100">Voiceover & Free 3D Animation Engine</h2>
+            <h2 className="text-lg font-semibold text-slate-100">
+              {is3dRun ? 'Voiceover & Free 3D Animation Engine' : 'Voiceover & AI Generated Video Engine'}
+            </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              Scenes automatically animate procedural 3D characters woven with stock videos and still images (with a 1s cinematic poster intro). Optionally open free 3D animation apps/sites below to customize and import clips into any scene.
+              {is3dRun
+                ? 'Scenes automatically animate procedural 3D characters woven with stock videos and still images (with a 1s cinematic poster intro). Optionally open free 3D animation apps/sites below to customize and import clips into any scene.'
+                : 'Scenes automatically render AI generated cinema plates woven with stock videos, still photography, and optical motion FX (with a 1s cinematic poster intro). Optionally open free AI video studios below to render and import custom clips.'}
             </p>
           </div>
           <div className="flex items-center gap-3 text-xs text-slate-400 font-mono tabular-nums">
@@ -217,13 +224,15 @@ export function VoiceoverVideoView({ run, onUploadSceneClip }: VoiceoverVideoVie
                         {clip?.sourceType === 'uploaded-clip'
                           ? `${clip.sourceTool} Import`
                           : clip?.sourceType === 'mixed-media'
-                            ? '3D Animation + Video + Still'
+                            ? asset?.characterScene
+                              ? '3D Animation + Video + Still'
+                              : 'AI Video + Footage Mix'
                             : clip?.sourceType === '3d-character'
                               ? '3D Character Animation'
                               : clip?.sourceType === 'stock-video'
                                 ? 'Free Stock Video'
                                 : clip?.sourceType === 'ai-animation'
-                                  ? 'AI Layered Animation'
+                                  ? 'AI Generated Video'
                                   : 'FFmpeg Motion'}
                         )
                       </span>
@@ -293,7 +302,7 @@ export function VoiceoverVideoView({ run, onUploadSceneClip }: VoiceoverVideoVie
                           )}
                         </div>
                       )}
-                      {asset?.stockSourceTitle && (asset?.stockImageUrl || asset?.stillImageFile) && (
+                      {asset?.stockSourceTitle && (!asset?.characterScene || asset?.stockImageUrl || asset?.stillImageFile) && (
                         <div className="text-[11px] text-slate-400 flex items-center gap-1.5 flex-wrap">
                           <span>{asset.stockCredit || 'Still Image'}:</span>
                           {asset.stockSourceUrl && asset.stockSourceUrl.startsWith('http') ? (

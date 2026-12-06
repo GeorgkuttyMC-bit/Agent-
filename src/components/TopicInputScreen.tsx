@@ -56,17 +56,17 @@ const FREE_VIDEO_TOOLS: {
   tier: string;
   url: string;
 }[] = [
+  { id: 'ltx', name: 'LTX Studio (AI Video Generator)', tier: 'Free · Browser', url: 'https://ltx.studio' },
+  { id: 'haiper', name: 'Haiper AI (AI Video Studio)', tier: 'Free · Browser', url: 'https://haiper.ai' },
+  { id: 'pixverse', name: 'PixVerse (AI Video Generator)', tier: 'Free · Browser', url: 'https://app.pixverse.ai' },
+  { id: 'pika', name: 'Pika (AI Cinema Effects)', tier: 'Free · Limited', url: 'https://pika.art' },
+  { id: 'hailuo', name: 'Hailuo AI (Minimax Video)', tier: 'Free · Limited', url: 'https://hailuoai.video' },
+  { id: 'kling', name: 'Kling AI (Realistic AI Video)', tier: 'Free · Limited credits', url: 'https://klingai.com' },
   { id: 'blender', name: 'Blender 3D (Cycles / EEVEE App)', tier: '100% Free · Desktop', url: 'https://www.blender.org' },
   { id: 'blockbench', name: 'Blockbench 3D (3D Modeler & Animator)', tier: '100% Free · Browser/App', url: 'https://www.blockbench.net' },
   { id: 'spline', name: 'Spline 3D (Web 3D Scene Studio)', tier: 'Free Tier · Browser', url: 'https://spline.design' },
   { id: 'mixamo', name: 'Adobe Mixamo (3D Auto-Rig & Mocap)', tier: '100% Free · Web', url: 'https://www.mixamo.com' },
   { id: 'threejs', name: 'Three.js Editor (WebGL 3D Studio)', tier: '100% Free · Browser', url: 'https://threejs.org/editor/' },
-  { id: 'haiper', name: 'Haiper AI', tier: 'Free', url: 'https://haiper.ai' },
-  { id: 'pixverse', name: 'PixVerse', tier: 'Free', url: 'https://app.pixverse.ai' },
-  { id: 'ltx', name: 'LTX Studio', tier: 'Free', url: 'https://ltx.studio' },
-  { id: 'pika', name: 'Pika', tier: 'Free · Limited', url: 'https://pika.art' },
-  { id: 'hailuo', name: 'Hailuo AI', tier: 'Free · Limited', url: 'https://hailuoai.video' },
-  { id: 'kling', name: 'Kling AI', tier: 'Free · Limited credits', url: 'https://klingai.com' },
 ];
 
 const VOICE_OPTIONS: { value: VoicePersona; label: string; character: string }[] = [
@@ -99,7 +99,7 @@ export function TopicInputScreen({
   const [sceneCount, setSceneCount] = useState<number>(4);
   const [voiceName, setVoiceName] = useState<VoicePersona>('Kore');
   const [voiceStyle, setVoiceStyle] = useState<string>(VOICE_STYLES[0]);
-  const [videoProvider, setVideoProvider] = useState<VideoProvider>('character-3d');
+  const [videoProvider, setVideoProvider] = useState<VideoProvider>('ai-generated');
   const [burnSubtitles, setBurnSubtitles] = useState<boolean>(true);
   const [localError, setLocalError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -169,7 +169,7 @@ export function TopicInputScreen({
               Topic Input & Source Ingestion
             </h1>
             <p className="text-sm text-slate-400 mt-1">
-              Creates a 1-second cinematic poster intro followed by procedural 3D animated character scenes woven with stock videos and still images using free AI models and free 3D apps/sites.
+              Creates a 1-second cinematic poster intro followed by photorealistic AI-generated video scenes blended with stock footage, motion FX, and still photography using free AI models and free AI video studios.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -385,7 +385,7 @@ export function TopicInputScreen({
 
           <div className="space-y-1.5">
             <label htmlFor="video-provider" className="block text-xs font-medium text-slate-400">
-              3D Animation / Video Mode
+              Video Style / Engine
             </label>
             <select
               id="video-provider"
@@ -393,25 +393,26 @@ export function TopicInputScreen({
               onChange={(e) => setVideoProvider(e.target.value as VideoProvider)}
               className="w-full rounded-lg border border-[#232836] bg-[#0D1016] px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-blue-500"
             >
-              <option value="character-3d">
-                3D Character Animation + Video + Stills + 1s Poster (Auto)
+              <option value="ai-generated">
+                AI Generated Video + Stock Footage + 1s Poster (Auto · Free)
               </option>
+              <option value="ltx">LTX Studio (Free AI Video + Auto Cinema)</option>
+              <option value="haiper">Haiper AI (Free AI Video + Auto Cinema)</option>
+              <option value="pixverse">PixVerse (Free AI Video + Auto Cinema)</option>
+              <option value="pika">Pika (Free · Limited + Auto Cinema)</option>
+              <option value="hailuo">Hailuo AI (Free · Limited + Auto Cinema)</option>
+              <option value="kling">Kling AI (Free · Limited credits + Auto Cinema)</option>
+              <option value="motion-synthesis">
+                {capabilities?.serverlessMode
+                  ? 'Free Stock Video + AI Motion Synthesis'
+                  : 'Free Stock Video + FFmpeg Motion Synthesis'}
+              </option>
+              <option value="character-3d">3D Character Animation + Video + Stills</option>
               <option value="blender">Blender 3D (100% Free App + Auto 3D)</option>
               <option value="blockbench">Blockbench 3D (100% Free Web/App + Auto 3D)</option>
               <option value="spline">Spline 3D (Free Web 3D + Auto 3D)</option>
               <option value="mixamo">Adobe Mixamo (Free 3D Mocap + Auto 3D)</option>
               <option value="threejs">Three.js Editor (Free WebGL 3D + Auto 3D)</option>
-              <option value="motion-synthesis">
-                {capabilities?.serverlessMode
-                  ? 'Free Stock Video + AI Animation'
-                  : 'Free Stock Video + FFmpeg Animation'}
-              </option>
-              <option value="haiper">Haiper AI (Free + Auto 3D)</option>
-              <option value="pixverse">PixVerse (Free + Auto 3D)</option>
-              <option value="ltx">LTX Studio (Free + Auto 3D)</option>
-              <option value="pika">Pika (Free · Limited + Auto 3D)</option>
-              <option value="hailuo">Hailuo AI (Free · Limited + Auto 3D)</option>
-              <option value="kling">Kling AI (Free · Limited credits + Auto 3D)</option>
             </select>
           </div>
         </div>
@@ -453,10 +454,10 @@ export function TopicInputScreen({
         <div className="pt-4 border-t border-[#1E222E] space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-medium text-slate-300">
-              Free 3D Animation Sites, Desktop Apps & AI Video Studios (Zero API Keys)
+              Free AI Video Studios & Animation Apps (Zero API Keys)
             </span>
             <span className="text-xs text-slate-500">
-              3D scene keyframe plates & tailored 3D animation instructions auto-built; upload clips into any scene
+              Scene keyframe plates & tailored AI video prompts auto-built; upload clips into any scene
             </span>
           </div>
           <div className="overflow-x-auto">

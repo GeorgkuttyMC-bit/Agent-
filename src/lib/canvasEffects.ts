@@ -94,7 +94,7 @@ export function drawCinematicPosterCanvas(params: {
   const accent = colorPalette?.[2] || '#F59E0B';
   const projectTitle = (masterPlan?.projectTitle || fallbackTitle || 'SceneFlow Production').trim();
   const thesis = (masterPlan?.thesis || '').trim();
-  const visualTone = (masterPlan?.visualTone || '3D Animated Documentary').trim();
+  const visualTone = (masterPlan?.visualTone || 'AI Cinematic Documentary').trim();
   const langLabel = VIDEO_LANGUAGES[language]?.label || 'English';
 
   ctx.save();
@@ -250,7 +250,7 @@ export function drawCinematicPosterCanvas(params: {
   // Bottom billing block
   ctx.font = `600 12px "JetBrains Mono", "Plus Jakarta Sans", sans-serif`;
   ctx.fillStyle = 'rgba(203, 213, 225, 0.72)';
-  const billing = `${sceneCount} SCENES  ·  ${visualTone.slice(0, 36).toUpperCase()}  ·  FREE 3D AI PRODUCTION`;
+  const billing = `${sceneCount} SCENES  ·  ${visualTone.slice(0, 36).toUpperCase()}  ·  AI GENERATED VIDEO`;
   ctx.fillText(billing, width / 2, height - padY - 30, width - padX * 3);
 
   // Smooth fade-in (0..0.18) and fade-out (0.82..1.0)
@@ -260,6 +260,47 @@ export function drawCinematicPosterCanvas(params: {
   if (fadeAlpha > 0) {
     ctx.fillStyle = `rgba(4, 5, 8, ${Math.min(0.96, fadeAlpha).toFixed(2)})`;
     ctx.fillRect(0, 0, width, height);
+  }
+
+  ctx.restore();
+}
+
+export function drawAiCinemaEffects(params: {
+  ctx: CanvasRenderingContext2D;
+  width: number;
+  height: number;
+  progress: number;
+  accentColor: string;
+  seed: number;
+}) {
+  const { ctx, width, height, progress, accentColor, seed } = params;
+  const p = clamp(progress, 0, 1);
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'screen';
+
+  // Anamorphic light sweep across upper frame
+  const sweepX = lerp(-width * 0.2, width * 1.2, easeInOutSine(p));
+  const beam = ctx.createLinearGradient(sweepX - width * 0.22, 0, sweepX + width * 0.22, height);
+  beam.addColorStop(0, 'rgba(255, 255, 255, 0)');
+  beam.addColorStop(0.5, hexToRgba(accentColor, 0.12));
+  beam.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = beam;
+  ctx.fillRect(0, 0, width, height);
+
+  // Shallow depth-of-field bokeh orbs drifting with optical parallax
+  for (let i = 0; i < 8; i++) {
+    const bx = ((i * 199 + seed * 61 + p * (48 + (i % 3) * 26)) % (width + 120)) - 60;
+    const by = ((i * 137 + Math.sin(p * Math.PI * 2 + i) * 24) % (height * 0.72)) + height * 0.08;
+    const r = 18 + (i % 4) * 14;
+    const alpha = 0.06 + 0.08 * Math.abs(Math.sin(p * Math.PI * 2 + i * 0.8));
+    const g = ctx.createRadialGradient(bx, by, 0, bx, by, r);
+    g.addColorStop(0, hexToRgba(accentColor, alpha));
+    g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(bx, by, r, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   ctx.restore();

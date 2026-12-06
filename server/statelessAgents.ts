@@ -402,12 +402,15 @@ export async function statelessAssets(params: {
   aspectRatio: AspectRatio;
   videoProvider?: string;
 }): Promise<{ assets: ScenePromptAsset[] }> {
-  const { masterPlan, storyboard, aspectRatio, videoProvider = 'character-3d' } = params;
-  const is3dCharacterMode = videoProvider !== 'motion-synthesis';
+  const { masterPlan, storyboard, aspectRatio, videoProvider = 'ai-generated' } = params;
+  const is3dCharacterMode = ['character-3d', 'blender', 'blockbench', 'spline', 'mixamo', 'threejs'].includes(
+    videoProvider
+  );
   let resp;
   try {
-    resp = await generateLiteContentWithFreeFallback({
-      contents: `You are a 3D Animation Director & Character Rigger.
+    if (is3dCharacterMode) {
+      resp = await generateLiteContentWithFreeFallback({
+        contents: `You are a 3D Animation Director & Character Rigger.
 Design ${storyboard.length} stylized 3D animated scenes that match the EXACT story, setting, characters, clothing, props, weather, and action of each scene below.
 Do NOT repeat generic defaults — every scene must visually depict what happens in its Narration and Visual Description in 3D space!
 
@@ -440,7 +443,7 @@ For each scene, return JSON matching the schema:
   - setting: exact scene place ("harbor" | "forest" | "palace" | "workshop" | "cosmos" | "classroom" | "city" | "temple" | "church" | "village" | "mountain" | "laboratory")
   - timeOfDay: "dawn" | "day" | "golden-hour" | "night"
   - storyObjects: 2 to 3 key background/foreground props matching the exact scene content from ["oil-lamp","church-altar","temple-gopuram","magic-aura","spirit-wisp","coconut-palm","houseboat","campfire","mountain-peak","rocket","planet-ringed","dna-helix","microscope","gear-machine","bookshelf","royal-throne","bridge-arch","banyan-tree","lightning-storm","spice-vessel"] with xNorm (0.12..0.88), yNorm (0.25..0.78), scale (0.75..1.35)
-  - characters: 1-2 specific story characters (not generic narrators unless the scene has a narrator) with:
+  - characters: 1-2 specific story characters with:
     - name, archetype ("narrator"|"explorer"|"scholar"|"artisan"|"monarch"|"scientist"|"astronaut"|"guide"|"priest"|"mystic"|"warrior")
     - action ("speaking"|"walking"|"pointing"|"thinking"|"celebrating"|"rowing"|"observing"|"blessing"|"casting"|"working")
     - facing ("left"|"right"), poseX (0.22..0.78)
@@ -448,105 +451,196 @@ For each scene, return JSON matching the schema:
     - headwear ("short"|"long"|"turban"|"crown"|"helmet"|"hat"|"bun"|"hood"|"mitre"|"veil")
     - prop ("none"|"scroll"|"lantern"|"book"|"telescope"|"staff"|"tools"|"ship-wheel"|"cross"|"lamp-oil"|"wand"|"flask"|"sword"|"document")
     - speechCue (2-4 word crisp phrase reflecting this scene's narration)
-- videoQueries: 3 concise English Wikimedia Commons / NASA video search phrases matching this scene's subject and atmosphere (include both exact topic terms and broad visual terms like "Kerala backwaters", "church candle", "forest mist", "oil lamp flame")
+- videoQueries: 3 concise English Wikimedia Commons / NASA video search phrases matching this scene's subject and atmosphere
 - stockQueries: 3 concise English Wikimedia Commons / Wikipedia still-image search phrases matching this scene's subject, place, or artifact
 - masterPrompt, negativePrompt, lightingMood`,
-      config: {
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.ARRAY,
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              sceneNumber: { type: Type.INTEGER },
-              masterPrompt: { type: Type.STRING },
-              negativePrompt: { type: Type.STRING },
-              cameraMotion: { type: Type.STRING },
-              lightingMood: { type: Type.STRING },
-              colorPalette: { type: Type.ARRAY, items: { type: Type.STRING } },
-              layoutVariant: { type: Type.STRING },
-              artStyle: { type: Type.STRING },
-              environmentEffect: { type: Type.STRING },
-              animatedMotifs: {
-                type: Type.ARRAY,
-                items: {
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                sceneNumber: { type: Type.INTEGER },
+                masterPrompt: { type: Type.STRING },
+                negativePrompt: { type: Type.STRING },
+                cameraMotion: { type: Type.STRING },
+                lightingMood: { type: Type.STRING },
+                colorPalette: { type: Type.ARRAY, items: { type: Type.STRING } },
+                layoutVariant: { type: Type.STRING },
+                artStyle: { type: Type.STRING },
+                environmentEffect: { type: Type.STRING },
+                animatedMotifs: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      shape: { type: Type.STRING },
+                      cx: { type: Type.NUMBER },
+                      cy: { type: Type.NUMBER },
+                      r: { type: Type.NUMBER },
+                      rx: { type: Type.NUMBER },
+                      ry: { type: Type.NUMBER },
+                      fill: { type: Type.STRING },
+                      opacity: { type: Type.NUMBER },
+                      motion: { type: Type.STRING },
+                      amplitude: { type: Type.NUMBER },
+                    },
+                    required: ['shape', 'cx', 'cy', 'motion'],
+                  },
+                },
+                characterScene: {
                   type: Type.OBJECT,
                   properties: {
-                    shape: { type: Type.STRING },
-                    cx: { type: Type.NUMBER },
-                    cy: { type: Type.NUMBER },
-                    r: { type: Type.NUMBER },
-                    rx: { type: Type.NUMBER },
-                    ry: { type: Type.NUMBER },
-                    fill: { type: Type.STRING },
-                    opacity: { type: Type.NUMBER },
-                    motion: { type: Type.STRING },
-                    amplitude: { type: Type.NUMBER },
-                  },
-                  required: ['shape', 'cx', 'cy', 'motion'],
-                },
-              },
-              characterScene: {
-                type: Type.OBJECT,
-                properties: {
-                  drawingStyle: { type: Type.STRING },
-                  setting: { type: Type.STRING },
-                  timeOfDay: { type: Type.STRING },
-                  storyObjects: {
-                    type: Type.ARRAY,
-                    items: {
-                      type: Type.OBJECT,
-                      properties: {
-                        kind: { type: Type.STRING },
-                        xNorm: { type: Type.NUMBER },
-                        yNorm: { type: Type.NUMBER },
-                        scale: { type: Type.NUMBER },
+                    drawingStyle: { type: Type.STRING },
+                    setting: { type: Type.STRING },
+                    timeOfDay: { type: Type.STRING },
+                    storyObjects: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          kind: { type: Type.STRING },
+                          xNorm: { type: Type.NUMBER },
+                          yNorm: { type: Type.NUMBER },
+                          scale: { type: Type.NUMBER },
+                        },
+                        required: ['kind', 'xNorm', 'yNorm'],
                       },
-                      required: ['kind', 'xNorm', 'yNorm'],
+                    },
+                    characters: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          name: { type: Type.STRING },
+                          archetype: { type: Type.STRING },
+                          action: { type: Type.STRING },
+                          facing: { type: Type.STRING },
+                          poseX: { type: Type.NUMBER },
+                          outfitColor: { type: Type.STRING },
+                          outfitStyle: { type: Type.STRING },
+                          facialHair: { type: Type.STRING },
+                          headwear: { type: Type.STRING },
+                          prop: { type: Type.STRING },
+                          speechCue: { type: Type.STRING },
+                        },
+                        required: ['name', 'archetype', 'action'],
+                      },
                     },
                   },
-                  characters: {
-                    type: Type.ARRAY,
-                    items: {
-                      type: Type.OBJECT,
-                      properties: {
-                        name: { type: Type.STRING },
-                        archetype: { type: Type.STRING },
-                        action: { type: Type.STRING },
-                        facing: { type: Type.STRING },
-                        poseX: { type: Type.NUMBER },
-                        outfitColor: { type: Type.STRING },
-                        outfitStyle: { type: Type.STRING },
-                        facialHair: { type: Type.STRING },
-                        headwear: { type: Type.STRING },
-                        prop: { type: Type.STRING },
-                        speechCue: { type: Type.STRING },
-                      },
-                      required: ['name', 'archetype', 'action'],
-                    },
-                  },
+                  required: ['drawingStyle', 'setting', 'timeOfDay', 'storyObjects', 'characters'],
                 },
-                required: ['drawingStyle', 'setting', 'timeOfDay', 'storyObjects', 'characters'],
+                videoQueries: { type: Type.ARRAY, items: { type: Type.STRING } },
+                stockQueries: { type: Type.ARRAY, items: { type: Type.STRING } },
               },
-              videoQueries: { type: Type.ARRAY, items: { type: Type.STRING } },
-              stockQueries: { type: Type.ARRAY, items: { type: Type.STRING } },
+              required: [
+                'sceneNumber',
+                'masterPrompt',
+                'negativePrompt',
+                'cameraMotion',
+                'lightingMood',
+                'colorPalette',
+                'layoutVariant',
+                'artStyle',
+                'environmentEffect',
+                'characterScene',
+              ],
             },
-            required: [
-              'sceneNumber',
-              'masterPrompt',
-              'negativePrompt',
-              'cameraMotion',
-              'lightingMood',
-              'colorPalette',
-              'layoutVariant',
-              'artStyle',
-              'environmentEffect',
-              'characterScene',
-            ],
           },
         },
-      },
-    });
+      });
+    } else {
+      resp = await generateLiteContentWithFreeFallback({
+        contents: `You are an AI Film Director & Generative Video Cinematographer.
+Design ${storyboard.length} photorealistic, cinematic AI-generated video shots matching the EXACT content, subject, era, location, atmosphere, lighting, and camera motion of each scene below.
+Do NOT design cartoons or 3D puppets — craft live-action cinematic AI video direction, optical lens details, atmospheric motion, and exact visual stock-media queries!
+
+Project: ${masterPlan.projectTitle}
+Thesis: ${masterPlan.thesis}
+Visual Tone: ${masterPlan.visualTone}
+Asset Style: ${masterPlan.agentDirectives.assetStyle}
+Aspect Ratio: ${aspectRatio}
+
+Scenes:
+${storyboard
+  .map(
+    (s) =>
+      `Scene ${s.sceneNumber} (${s.title}):
+  Visual: ${s.visualDescription}
+  Narration: ${s.narration}
+  Camera: ${s.cameraDirection}`
+  )
+  .join('\n\n')}
+
+For each scene, return JSON matching the schema:
+- masterPrompt: hyper-detailed cinematic AI video generation prompt (lens mm, lighting, physical motion, environment texture, color grade, subject action matching this exact scene)
+- negativePrompt: clean AI video negative prompt (e.g. "blurry, watermark, low-res, distorted faces, jitter, text artifacts")
+- cameraMotion: "zoom-in" | "zoom-out" | "pan-left" | "pan-right" | "drift"
+- lightingMood: concise cinematic lighting description (e.g. "Golden hour anamorphic backlight", "Cool volumetric moonlight")
+- colorPalette: exactly 3 hex colors [deepBackgroundHex, secondarySurfaceHex, vibrantAccentHex] matching this scene's cinematic color grade
+- layoutVariant: "editorial-split" | "metric-spotlight" | "timeline-frame" | "quote-card" | "diagram-grid"
+- artStyle: "cinematic-film" | "oil-painting" | "watercolor-wash" | "mythic-glow" | "editorial-duo" | "noir-etching"
+- environmentEffect: choose the exact atmospheric particles matching the scene ("mist-drift" | "rain-streaks" | "ember-sparks" | "fireflies" | "starfield" | "water-ripples" | "sunbeams" | "circuit-pulses")
+- animatedMotifs: 2 to 4 subtle atmospheric bokeh/glow accents in 1280x720 coordinates matching the scene (shape: "circle"|"ellipse", cx: 0..1280, cy: 0..720, r, rx, ry, fill hex, opacity 0.12..0.45, motion: "float"|"sway"|"orbit"|"rise"|"glide-x"|"pulse", amplitude: 12..50)
+- videoQueries: 3 concise English Wikimedia Commons / NASA video search phrases matching this scene's subject and motion
+- stockQueries: 3 concise English Wikimedia Commons / Wikipedia photography or archival image search phrases matching this exact scene`,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                sceneNumber: { type: Type.INTEGER },
+                masterPrompt: { type: Type.STRING },
+                negativePrompt: { type: Type.STRING },
+                cameraMotion: { type: Type.STRING },
+                lightingMood: { type: Type.STRING },
+                colorPalette: { type: Type.ARRAY, items: { type: Type.STRING } },
+                layoutVariant: { type: Type.STRING },
+                artStyle: { type: Type.STRING },
+                environmentEffect: { type: Type.STRING },
+                animatedMotifs: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      shape: { type: Type.STRING },
+                      cx: { type: Type.NUMBER },
+                      cy: { type: Type.NUMBER },
+                      r: { type: Type.NUMBER },
+                      rx: { type: Type.NUMBER },
+                      ry: { type: Type.NUMBER },
+                      fill: { type: Type.STRING },
+                      opacity: { type: Type.NUMBER },
+                      motion: { type: Type.STRING },
+                      amplitude: { type: Type.NUMBER },
+                    },
+                    required: ['shape', 'cx', 'cy', 'motion'],
+                  },
+                },
+                videoQueries: { type: Type.ARRAY, items: { type: Type.STRING } },
+                stockQueries: { type: Type.ARRAY, items: { type: Type.STRING } },
+              },
+              required: [
+                'sceneNumber',
+                'masterPrompt',
+                'negativePrompt',
+                'cameraMotion',
+                'lightingMood',
+                'colorPalette',
+                'layoutVariant',
+                'artStyle',
+                'environmentEffect',
+                'videoQueries',
+                'stockQueries',
+              ],
+            },
+          },
+        },
+      });
+    }
   } catch (err) {
     throw new Error(formatGeminiError(err));
   }
@@ -592,7 +686,9 @@ For each scene, return JSON matching the schema:
       const artStyle: ArtStyle =
         spec?.artStyle && validArtStyles.has(spec.artStyle)
           ? spec.artStyle
-          : (['cinematic-film', 'oil-painting', 'mythic-glow', 'watercolor-wash'][i % 4] as ArtStyle);
+          : (is3dCharacterMode
+              ? (['cinematic-film', 'oil-painting', 'mythic-glow', 'watercolor-wash'][i % 4] as ArtStyle)
+              : 'cinematic-film');
 
       const preferFineArt =
         artStyle === 'oil-painting' || artStyle === 'watercolor-wash' || artStyle === 'noir-etching';
@@ -666,7 +762,7 @@ For each scene, return JSON matching the schema:
             : '3D Animated Character Scene'
           : stockVideo
             ? stockVideo.credit
-            : stockMatch?.credit || 'AI Animated Scene',
+            : stockMatch?.credit || 'AI Generated Video',
         characterScene,
         animationPlan,
       });
@@ -676,28 +772,45 @@ For each scene, return JSON matching the schema:
         characterScene?.characters.map((c) => `${c.name} (${c.action})`).join(', ') || 'narrator character';
       const corePrompt = spec?.masterPrompt || scene.visualDescription;
       const styleLabel = characterScene?.drawingStyle || 'stylized-pbr';
-      const settingLabel = characterScene?.setting || 'storybook';
+      const settingLabel = characterScene?.setting || 'cinematic';
+      const lighting = spec?.lightingMood || 'Cinematic anamorphic golden-hour lighting';
+
+      const providerPrompts = is3dCharacterMode
+        ? {
+            blender: `Blender 3D animation (${scene.targetDurationSec}s): rig & animate ${castNames} inside a ${settingLabel} 3D environment (${styleLabel}, EEVEE/Cycles PBR lighting, ${cameraMotion} camera). Scene cue: ${corePrompt}`,
+            blockbench: `Blockbench 3D low-poly scene: model stylized ${castNames} with 3D props in ${settingLabel}, keyframe bone rigs for ${scene.cameraDirection} (${styleLabel}).`,
+            spline: `Spline 3D interactive scene: compose 3D characters (${castNames}) and glowing volumetric landmarks in ${settingLabel} backdrop with smooth ${cameraMotion} camera orbit.`,
+            mixamo: `Adobe Mixamo 3D auto-rig: apply stylized humanoid animations matching ${castNames} onto your 3D character mesh and import FBX into Blender/Three.js (${settingLabel}).`,
+            threejs: `Three.js WebGL 3D Editor: stage articulated 3D character meshes (${castNames}) with ACES Filmic lighting and procedural materials in ${settingLabel} for "${scene.title}".`,
+            haiper: `Stylized 3D CGI animation, Pixar-grade PBR materials, ${corePrompt}, expressive 3D animated characters (${castNames}), ${lighting}`,
+            pixverse: `3D CGI animated film shot, ${corePrompt}, soft subsurface scattering, dynamic 3D character motion`,
+            ltx: `3D animated diorama scene, ${corePrompt}, smooth 3D camera dolly (${cameraMotion})`,
+            pika: `Stylized 3D clay/CGI character animation, ${corePrompt} -camera ${cameraMotion}`,
+            hailuo: `Cinematic 3D animated short film, ${corePrompt}, expressive 3D character performance`,
+            kling: `3D animated documentary film shot, ${corePrompt}, ${scene.cameraDirection}`,
+          }
+        : {
+            ltx: `LTX Studio AI Video (${scene.targetDurationSec}s, ${aspectRatio}): ${corePrompt}. Camera: ${cameraMotion} (${scene.cameraDirection}). Lighting: ${lighting}. Ultra-clean 24fps film motion, shallow depth of field.`,
+            haiper: `Cinematic photorealistic AI video, 35mm anamorphic lens, ${corePrompt}, natural physical motion, ${lighting}, smooth ${cameraMotion} camera`,
+            pixverse: `High-realism AI film sequence, ${corePrompt}, rich atmospheric depth, ${lighting}, fluid camera movement (${scene.cameraDirection})`,
+            pika: `Photorealistic cinematic AI video shot, ${corePrompt}, ${lighting} -camera ${cameraMotion}`,
+            hailuo: `Cinematic AI documentary film shot (${scene.targetDurationSec}s), ${corePrompt}, realistic textures, ${lighting}, ${scene.cameraDirection}`,
+            kling: `Realistic live-action AI video generation, ${corePrompt}, natural motion physics, 50mm f/1.4 shallow depth of field, ${lighting}, ${scene.cameraDirection}`,
+            blender: `Blender photorealistic Cycles film shot (${scene.targetDurationSec}s): ${corePrompt}, ${lighting}, ${cameraMotion}`,
+            blockbench: `Low-poly cinematic scene: ${corePrompt}`,
+            spline: `Interactive 3D backdrop: ${corePrompt}`,
+            mixamo: `Character motion reference: ${corePrompt}`,
+            threejs: `WebGL cinematic scene: ${corePrompt}`,
+          };
 
       return {
         sceneNumber: scene.sceneNumber,
         masterPrompt: corePrompt,
-        negativePrompt: spec?.negativePrompt || 'flat 2d, sketch, blurry, distorted anatomy, watermark',
+        negativePrompt: spec?.negativePrompt || 'blurry, distorted anatomy, jitter, text artifacts, watermark',
         cameraMotion,
-        lightingMood: spec?.lightingMood || 'Warm volumetric 3D studio lighting',
+        lightingMood: lighting,
         colorPalette: palette,
-        providerPrompts: {
-          blender: `Blender 3D animation (${scene.targetDurationSec}s): rig & animate ${castNames} inside a ${settingLabel} 3D environment (${styleLabel}, EEVEE/Cycles PBR lighting, ${cameraMotion} camera). Scene cue: ${corePrompt}`,
-          blockbench: `Blockbench 3D low-poly scene: model stylized ${castNames} with 3D props in ${settingLabel}, keyframe bone rigs for ${scene.cameraDirection} (${styleLabel}).`,
-          spline: `Spline 3D interactive scene: compose 3D characters (${castNames}) and glowing volumetric landmarks in ${settingLabel} backdrop with smooth ${cameraMotion} camera orbit.`,
-          mixamo: `Adobe Mixamo 3D auto-rig: apply stylized humanoid animations matching ${castNames} onto your 3D character mesh and import FBX into Blender/Three.js (${settingLabel}).`,
-          threejs: `Three.js WebGL 3D Editor: stage articulated 3D character meshes (${castNames}) with ACES Filmic lighting and procedural materials in ${settingLabel} for "${scene.title}".`,
-          haiper: `Stylized 3D CGI animation, Pixar-grade PBR materials, ${corePrompt}, expressive 3D animated characters (${castNames}), ${spec?.lightingMood || 'volumetric lighting'}`,
-          pixverse: `3D CGI animated film shot, ${corePrompt}, soft subsurface scattering, dynamic 3D character motion`,
-          ltx: `3D animated diorama scene, ${corePrompt}, smooth 3D camera dolly (${cameraMotion})`,
-          pika: `Stylized 3D clay/CGI character animation, ${corePrompt} -camera ${cameraMotion}`,
-          hailuo: `Cinematic 3D animated short film, ${corePrompt}, expressive 3D character performance`,
-          kling: `3D animated documentary film shot, ${corePrompt}, ${scene.cameraDirection}`,
-        },
+        providerPrompts,
         layoutVariant,
         artStyle,
         characterScene,
@@ -706,7 +819,7 @@ For each scene, return JSON matching the schema:
           ? stockMatch?.credit
             ? `3D Characters + ${stockMatch.credit}`
             : '3D Animated Character Scene'
-          : stockMatch?.credit || 'AI Animated Illustration',
+          : stockMatch?.credit || 'AI Generated Video',
         stockSourceTitle: stockMatch?.title,
         stockSourceUrl: stockMatch?.sourceUrl,
         stockImageUrl: is3dCharacterMode ? stockMatch?.dataUrl : undefined,

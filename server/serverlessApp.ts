@@ -30,17 +30,65 @@ export function getServerlessCapabilities(): ServerCapabilities {
     ffmpegAvailable: false,
     serverlessMode: true,
     providers: {
-      'character-3d': {
+      'ai-generated': {
         available: true,
-        label: '3D Character & Scene Animation',
+        label: 'AI Generated Video',
         freeTier: 'Free · Built-in',
-        note: 'Automatic Three.js PBR 3D character animation + 1s cinematic poster intro',
+        note: 'Automatic AI cinematic video synthesis + free stock video + photographic stills + 1s poster intro',
+      },
+      haiper: {
+        available: true,
+        label: 'Haiper AI',
+        freeTier: 'Free',
+        webUrl: 'https://haiper.ai',
+        note: 'Free AI video studio · Prompt Pack + instant AI Video Canvas fallback or clip import',
+      },
+      pixverse: {
+        available: true,
+        label: 'PixVerse',
+        freeTier: 'Free',
+        webUrl: 'https://app.pixverse.ai',
+        note: 'Free AI video studio · Prompt Pack + instant AI Video Canvas fallback or clip import',
+      },
+      ltx: {
+        available: true,
+        label: 'LTX Studio',
+        freeTier: 'Free',
+        webUrl: 'https://ltx.studio',
+        note: 'Free AI video studio · Prompt Pack + instant AI Video Canvas fallback or clip import',
+      },
+      pika: {
+        available: true,
+        label: 'Pika',
+        freeTier: 'Free · Limited',
+        webUrl: 'https://pika.art',
+        note: 'Free AI video tier · Prompt Pack + instant AI Video Canvas fallback or clip import',
+      },
+      hailuo: {
+        available: true,
+        label: 'Hailuo AI',
+        freeTier: 'Free · Limited',
+        webUrl: 'https://hailuoai.video',
+        note: 'Free AI video tier · Prompt Pack + instant AI Video Canvas fallback or clip import',
+      },
+      kling: {
+        available: true,
+        label: 'Kling AI',
+        freeTier: 'Free · Limited credits',
+        webUrl: 'https://klingai.com',
+        note: 'Free credit tier · Prompt Pack + instant AI Video Canvas fallback or clip import',
       },
       'motion-synthesis': {
         available: true,
         label: 'Free Stock Video + AI Canvas Animation',
         freeTier: 'Free · Built-in',
         note: 'Automatic free Wikimedia/NASA stock video + 30fps AI Canvas animation',
+      },
+      'character-3d': {
+        available: true,
+        label: '3D Character & Scene Animation',
+        freeTier: 'Free · Built-in',
+        note: 'Automatic Three.js PBR 3D character animation + 1s cinematic poster intro',
       },
       blender: {
         available: true,
@@ -76,48 +124,6 @@ export function getServerlessCapabilities(): ServerCapabilities {
         freeTier: '100% Free · Browser',
         webUrl: 'https://threejs.org/editor/',
         note: 'Open-source WebGL 3D scene editor · Prompts + Three.js 3D Canvas',
-      },
-      haiper: {
-        available: true,
-        label: 'Haiper AI',
-        freeTier: 'Free',
-        webUrl: 'https://haiper.ai',
-        note: 'Free web tool · Prompt Pack + instant Three.js 3D Canvas fallback or clip import',
-      },
-      pixverse: {
-        available: true,
-        label: 'PixVerse',
-        freeTier: 'Free',
-        webUrl: 'https://app.pixverse.ai',
-        note: 'Free web tool · Prompt Pack + instant Three.js 3D Canvas fallback or clip import',
-      },
-      ltx: {
-        available: true,
-        label: 'LTX Studio',
-        freeTier: 'Free',
-        webUrl: 'https://ltx.studio',
-        note: 'Free web tool · Prompt Pack + instant Three.js 3D Canvas fallback or clip import',
-      },
-      pika: {
-        available: true,
-        label: 'Pika',
-        freeTier: 'Free · Limited',
-        webUrl: 'https://pika.art',
-        note: 'Free web tier · Prompt Pack + instant Three.js 3D Canvas fallback or clip import',
-      },
-      hailuo: {
-        available: true,
-        label: 'Hailuo AI',
-        freeTier: 'Free · Limited',
-        webUrl: 'https://hailuoai.video',
-        note: 'Free web tier · Prompt Pack + instant Three.js 3D Canvas fallback or clip import',
-      },
-      kling: {
-        available: true,
-        label: 'Kling AI',
-        freeTier: 'Free · Limited credits',
-        webUrl: 'https://klingai.com',
-        note: 'Free credit tier · Prompt Pack + instant Three.js 3D Canvas fallback or clip import',
       },
     },
   };
@@ -247,7 +253,7 @@ export function mountStatelessAgentRoutes(app: Express): void {
           ? videoProvider === 'character-2d'
             ? 'character-3d'
             : videoProvider
-          : 'character-3d';
+          : 'ai-generated';
       const result = await statelessAssets({
         masterPlan,
         storyboard,

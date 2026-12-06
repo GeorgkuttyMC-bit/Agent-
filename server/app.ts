@@ -148,24 +148,25 @@ export function createApiApp(): Express {
           : 'Clear, authoritative documentary narrator';
 
       const allowedProviders: VideoProvider[] = [
-        'character-3d',
-        'motion-synthesis',
-        'blender',
-        'blockbench',
-        'spline',
-        'mixamo',
-        'threejs',
+        'ai-generated',
         'haiper',
         'pixverse',
         'ltx',
         'pika',
         'hailuo',
         'kling',
+        'motion-synthesis',
+        'character-3d',
+        'blender',
+        'blockbench',
+        'spline',
+        'mixamo',
+        'threejs',
       ];
       const requestedProvider = req.body.videoProvider === 'character-2d' ? 'character-3d' : req.body.videoProvider;
       const videoProvider: VideoProvider = allowedProviders.includes(requestedProvider)
         ? requestedProvider
-        : 'character-3d';
+        : 'ai-generated';
 
       const burnSubtitles = req.body.burnSubtitles !== 'false' && req.body.burnSubtitles !== false;
       const language = sanitizeVideoLanguage(req.body.language);
@@ -239,24 +240,25 @@ export function createApiApp(): Express {
       }
 
       const allowedTools: VideoProvider[] = [
+        'ai-generated',
+        'ltx',
+        'haiper',
+        'pixverse',
+        'pika',
+        'hailuo',
+        'kling',
+        'motion-synthesis',
         'character-3d',
         'blender',
         'blockbench',
         'spline',
         'mixamo',
         'threejs',
-        'haiper',
-        'pixverse',
-        'ltx',
-        'pika',
-        'hailuo',
-        'kling',
-        'motion-synthesis',
       ];
       const requestedTool = req.body?.sourceTool === 'character-2d' ? 'character-3d' : req.body?.sourceTool;
       const sourceTool: VideoProvider = allowedTools.includes(requestedTool)
         ? requestedTool
-        : 'blender';
+        : 'ltx';
 
       const run = await replaceSceneClipAndReassemble({
         runId,
