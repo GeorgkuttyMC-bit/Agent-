@@ -6,11 +6,18 @@ import {
   type CharacterScenePlan,
   type FactEntry,
   type MasterPlan,
+  type PresentationDeck,
+  type PresentationSlide,
+  type PresentationThemeId,
   type SceneAnimationPlan,
   type ScenePromptAsset,
+  type SlideElementAnimKind,
+  type SlideLayoutKind,
+  type SlideTransitionKind,
   type StoryboardScene,
   type VideoLanguage,
   type VoicePersona,
+  type VoiceoverClip,
 } from '../src/types/pipeline.js';
 import {
   formatGeminiError,
@@ -1025,4 +1032,488 @@ export async function statelessVoiceover(params: {
   } catch (err) {
     throw new Error(formatGeminiError(err));
   }
+}
+
+const PRESENTATION_THEME_PALETTES: Record<PresentationThemeId, [string, string, string]> = {
+  'obsidian-gold': ['#0B0E14', '#161C28', '#F59E0B'],
+  'editorial-ivory': ['#F5F1E8', '#E6DEC8', '#B45309'],
+  'cobalt-kinetic': ['#091224', '#12244D', '#38BDF8'],
+  'emerald-atlas': ['#071713', '#102F25', '#10B981'],
+  'crimson-editorial': ['#150A0E', '#2B131B', '#F43F5E'],
+};
+
+interface RawPresentationSlideSpec {
+  sceneNumber?: number;
+  layout?: string;
+  kicker?: string;
+  title?: string;
+  subtitle?: string;
+  bullets?: string[];
+  keyMetricValue?: string;
+  keyMetricLabel?: string;
+  secondaryMetricValue?: string;
+  secondaryMetricLabel?: string;
+  timelineSteps?: { stepLabel?: string; title?: string; detail?: string }[];
+  pillarCards?: { label?: string; headline?: string; detail?: string; metric?: string }[];
+  quoteText?: string;
+  quoteAttribution?: string;
+  takeaway?: string;
+  speakerNotes?: string;
+  transition?: string;
+  elementAnimation?: string;
+  stockQuery?: string;
+  artisticSvgElements?: string;
+}
+
+export async function statelessPresentation(params: {
+  topic?: string;
+  masterPlan?: MasterPlan;
+  factDb?: FactEntry[];
+  storyboard?: StoryboardScene[];
+  assets?: ScenePromptAsset[];
+  voiceovers?: VoiceoverClip[];
+  themeId?: PresentationThemeId;
+  slideCount?: number;
+  language?: VideoLanguage;
+}): Promise<{ deck: PresentationDeck }> {
+  const language = params.language || 'en';
+  const langInfo = VIDEO_LANGUAGES[language];
+  const themeId: PresentationThemeId =
+    params.themeId && params.themeId in PRESENTATION_THEME_PALETTES
+      ? params.themeId
+      : 'obsidian-gold';
+  const palette = PRESENTATION_THEME_PALETTES[themeId];
+
+  const hasRunContent = Boolean(
+    params.masterPlan && Array.isArray(params.storyboard) && params.storyboard.length > 0
+  );
+  const sourceMode: PresentationDeck['sourceMode'] = hasRunContent ? 'from-run' : 'standalone';
+
+  const targetSlides = Math.max(
+    4,
+    Math.min(
+      8,
+      Number(params.slideCount) || (hasRunContent ? Math.min(8, (params.storyboard?.length || 4) + 2) : 6)
+    )
+  );
+
+  const subjectContext = hasRunContent
+    ? `EXISTING PRODUCTION CONTENT (USE THIS EXACT CONTENT, FACTS, AND SCENES):
+Project Title: ${params.masterPlan!.projectTitle}
+Thesis: ${params.masterPlan!.thesis}
+Target Audience: ${params.masterPlan!.targetAudience}
+Subject Keywords: ${(params.masterPlan!.subjectKeywords || []).join(', ')}
+
+Verified Fact DB:
+${(params.factDb || [])
+  .slice(0, 8)
+  .map((f) => `- [${f.id}] ${f.claim} (${f.metricOrDetail})`)
+  .join('\n')}
+
+Storyboard Scenes:
+${(params.storyboard || [])
+  .map(
+    (s) =>
+      `Scene ${s.sceneNumber}: "${s.title}"
+   Caption: ${s.onScreenCaption}
+   Stat: ${s.keyStatValue || 'N/A'} (${s.keyStatLabel || 'N/A'})
+   Narration: ${s.narration}
+   Visual: ${s.visualDescription}`
+  )
+  .join('\n\n')}`
+    : `USER PRESENTATION TOPIC / BRIEF:
+${(params.topic || '').trim()}`;
+
+  const prompt = `You are an elite Keynote Presentation Architect & Visual Director.
+Design an ultra-creative, executive-grade ${targetSlides}-slide animated PowerPoint deck strictly centered on the provided subject.
+TARGET LANGUAGE: ${langInfo.promptName}. Write ALL visible text (deck title, subtitle, kicker, slide titles, bullets, metrics, timelineSteps, pillarCards, quoteText, takeaway, speakerNotes) strictly in ${langInfo.promptName}. Keep subjectKeywords and stockQuery in concise English for visual search accuracy.
+
+${subjectContext}
+
+DESIGN & LAYOUT RULES FOR ULTRA-CREATIVE VARIETY:
+1. Slide 1 MUST use layout "cover-hero" (bold opening thesis, subtitle, subject hook).
+2. Final slide (${targetSlides}) MUST use layout "closing-synthesis" (core synthesis, 3 decisive bullets, closing takeaway).
+3. Middle slides MUST vary rhythm across at least 3 distinct architectural layouts:
+   - "split-visual": crisp headline + 3 punchy bullets on left + framed visual on right.
+   - "metric-spotlight": monumental KPI number (keyMetricValue, e.g. "99.8%" or "1,400 km") + keyMetricLabel + secondaryMetricValue/Label + context bullets. Populate keyMetricValue & keyMetricLabel!
+   - "timeline-arc": 3 to 4 sequential phases in timelineSteps (each with stepLabel like "01", title, and 1-line detail). Populate timelineSteps!
+   - "comparison-grid": 3 distinct architectural pillarCards (label, headline, 1-line detail, metric). Populate pillarCards!
+   - "quote-impact": striking memorable quote or core principle in quoteText + quoteAttribution + takeaway. Populate quoteText & quoteAttribution!
+4. NEVER put walls of text on slides: keep bullets to 2-4 crisp lines (max 14 words each) and titles punchy (4-9 words).
+5. ${
+    hasRunContent
+      ? 'Set sceneNumber on content slides to the matching Scene number (1..N) from Storyboard Scenes so visuals and audio align with the exact video scenes. Preserve every verified fact, metric, and narrative point accurately.'
+      : 'Ensure every slide fact, timeline, and metric is strictly accurate and tailored to this exact topic.'
+  }
+6. Assign a diverse transition per slide ("morph-fade" | "kinetic-push" | "curtain-wipe" | "zoom-reveal" | "split-unveil") and elementAnimation ("stagger-rise" | "slide-cascade" | "scale-pop" | "parallax-drift").
+7. For each slide, generate "artisticSvgElements": 8 to 14 crisp layered SVG geometric/illustrative primitives (<path>, <circle>, <ellipse>, <rect>, <polygon>, <polyline>, <line>) in 1280x720 viewBox coordinates using palette colors (${palette[2]} accent, #FFFFFF subtle strokes/fills) that artistically reinforce the slide's subject without any text or <text> tags.`;
+
+  let resp;
+  try {
+    resp = await generateLiteContentWithFreeFallback({
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            title: { type: Type.STRING },
+            subtitle: { type: Type.STRING },
+            subjectKeywords: { type: Type.ARRAY, items: { type: Type.STRING } },
+            slides: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  sceneNumber: { type: Type.INTEGER },
+                  layout: { type: Type.STRING },
+                  kicker: { type: Type.STRING },
+                  title: { type: Type.STRING },
+                  subtitle: { type: Type.STRING },
+                  bullets: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  keyMetricValue: { type: Type.STRING },
+                  keyMetricLabel: { type: Type.STRING },
+                  secondaryMetricValue: { type: Type.STRING },
+                  secondaryMetricLabel: { type: Type.STRING },
+                  timelineSteps: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        stepLabel: { type: Type.STRING },
+                        title: { type: Type.STRING },
+                        detail: { type: Type.STRING },
+                      },
+                      required: ['stepLabel', 'title', 'detail'],
+                    },
+                  },
+                  pillarCards: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        label: { type: Type.STRING },
+                        headline: { type: Type.STRING },
+                        detail: { type: Type.STRING },
+                        metric: { type: Type.STRING },
+                      },
+                      required: ['label', 'headline', 'detail'],
+                    },
+                  },
+                  quoteText: { type: Type.STRING },
+                  quoteAttribution: { type: Type.STRING },
+                  takeaway: { type: Type.STRING },
+                  speakerNotes: { type: Type.STRING },
+                  transition: { type: Type.STRING },
+                  elementAnimation: { type: Type.STRING },
+                  stockQuery: { type: Type.STRING },
+                  artisticSvgElements: { type: Type.STRING },
+                },
+                required: [
+                  'layout',
+                  'kicker',
+                  'title',
+                  'subtitle',
+                  'bullets',
+                  'takeaway',
+                  'speakerNotes',
+                  'transition',
+                  'elementAnimation',
+                  'stockQuery',
+                ],
+              },
+            },
+          },
+          required: ['title', 'subtitle', 'subjectKeywords', 'slides'],
+        },
+      },
+    });
+  } catch (err) {
+    throw new Error(formatGeminiError(err));
+  }
+
+  const parsed = safeJsonParse<{
+    title?: string;
+    subtitle?: string;
+    subjectKeywords?: string[];
+    slides?: RawPresentationSlideSpec[];
+  }>(resp.text, {});
+
+  const validLayouts = new Set<SlideLayoutKind>([
+    'cover-hero',
+    'split-visual',
+    'metric-spotlight',
+    'timeline-arc',
+    'comparison-grid',
+    'quote-impact',
+    'closing-synthesis',
+  ]);
+  const validTransitions = new Set<SlideTransitionKind>([
+    'morph-fade',
+    'kinetic-push',
+    'curtain-wipe',
+    'zoom-reveal',
+    'split-unveil',
+  ]);
+  const validAnims = new Set<SlideElementAnimKind>([
+    'stagger-rise',
+    'slide-cascade',
+    'scale-pop',
+    'parallax-drift',
+  ]);
+
+  const rawSlides = Array.isArray(parsed.slides) ? parsed.slides.slice(0, 8) : [];
+  const fallbackSlides: RawPresentationSlideSpec[] =
+    rawSlides.length > 0
+      ? rawSlides
+      : [
+          {
+            layout: 'cover-hero',
+            kicker: 'KEYNOTE OVERVIEW',
+            title: params.masterPlan?.projectTitle || params.topic || 'Subject Presentation',
+            subtitle: params.masterPlan?.thesis || 'Structured visual synthesis powered by free AI.',
+            bullets: (params.factDb || []).slice(0, 3).map((f) => f.claim),
+            takeaway: params.masterPlan?.thesis || 'Core subject synthesis.',
+            speakerNotes: params.masterPlan?.thesis || params.topic || '',
+            transition: 'morph-fade',
+            elementAnimation: 'stagger-rise',
+            stockQuery: (params.masterPlan?.subjectKeywords || [params.topic || 'editorial']).slice(0, 2).join(' '),
+          },
+          ...(params.storyboard || []).slice(0, 4).map((sc, idx) => ({
+            sceneNumber: sc.sceneNumber,
+            layout: (['split-visual', 'metric-spotlight', 'timeline-arc', 'comparison-grid'][idx % 4] as SlideLayoutKind),
+            kicker: `CHAPTER ${String(sc.sceneNumber).padStart(2, '0')}`,
+            title: sc.title,
+            subtitle: sc.onScreenCaption,
+            bullets: [sc.narration.slice(0, 120)],
+            keyMetricValue: sc.keyStatValue,
+            keyMetricLabel: sc.keyStatLabel,
+            takeaway: sc.onScreenCaption,
+            speakerNotes: sc.narration,
+            transition: 'kinetic-push',
+            elementAnimation: 'slide-cascade',
+            stockQuery: sc.title,
+          })),
+          {
+            layout: 'closing-synthesis',
+            kicker: 'SYNTHESIS',
+            title: 'Key Takeaways',
+            subtitle: params.masterPlan?.projectTitle || params.topic || 'Summary',
+            bullets: (params.factDb || []).slice(0, 3).map((f) => `${f.category}: ${f.metricOrDetail}`),
+            takeaway: params.masterPlan?.thesis || 'Conclusion',
+            speakerNotes: params.masterPlan?.thesis || 'Closing summary.',
+            transition: 'zoom-reveal',
+            elementAnimation: 'scale-pop',
+            stockQuery: params.masterPlan?.projectTitle || params.topic || 'architecture',
+          },
+        ];
+
+  const subjectKeywords = (
+    Array.isArray(parsed.subjectKeywords) && parsed.subjectKeywords.length > 0
+      ? parsed.subjectKeywords
+      : params.masterPlan?.subjectKeywords || (params.topic ? [params.topic] : [])
+  )
+    .map((k) => String(k).trim())
+    .filter(Boolean)
+    .slice(0, 8);
+
+  const usedImageUrls = new Set<string>();
+  const assetByScene = new Map<number, ScenePromptAsset>();
+  for (const a of params.assets || []) {
+    assetByScene.set(a.sceneNumber, a);
+  }
+  const voByScene = new Map<number, VoiceoverClip>();
+  for (const v of params.voiceovers || []) {
+    voByScene.set(v.sceneNumber, v);
+  }
+
+  const defaultLayoutOrder: SlideLayoutKind[] = [
+    'cover-hero',
+    'split-visual',
+    'metric-spotlight',
+    'timeline-arc',
+    'comparison-grid',
+    'quote-impact',
+    'split-visual',
+    'closing-synthesis',
+  ];
+  const transitionPool: SlideTransitionKind[] = [
+    'morph-fade',
+    'kinetic-push',
+    'curtain-wipe',
+    'zoom-reveal',
+    'split-unveil',
+  ];
+  const animPool: SlideElementAnimKind[] = [
+    'stagger-rise',
+    'slide-cascade',
+    'scale-pop',
+    'parallax-drift',
+  ];
+
+  const slides: PresentationSlide[] = await Promise.all(
+    fallbackSlides.map(async (raw, idx) => {
+      const slideNumber = idx + 1;
+      const isFirst = idx === 0;
+      const isLast = idx === fallbackSlides.length - 1;
+      const rawLayout = raw.layout as SlideLayoutKind;
+      const layout: SlideLayoutKind = isFirst
+        ? 'cover-hero'
+        : isLast
+          ? 'closing-synthesis'
+          : validLayouts.has(rawLayout)
+            ? rawLayout
+            : defaultLayoutOrder[idx % defaultLayoutOrder.length];
+
+      const transition: SlideTransitionKind = validTransitions.has(raw.transition as SlideTransitionKind)
+        ? (raw.transition as SlideTransitionKind)
+        : transitionPool[idx % transitionPool.length];
+      const elementAnimation: SlideElementAnimKind = validAnims.has(
+        raw.elementAnimation as SlideElementAnimKind
+      )
+        ? (raw.elementAnimation as SlideElementAnimKind)
+        : animPool[idx % animPool.length];
+
+      const matchedSceneNum =
+        typeof raw.sceneNumber === 'number' && raw.sceneNumber > 0
+          ? raw.sceneNumber
+          : hasRunContent && params.storyboard && params.storyboard.length > 0
+            ? params.storyboard[Math.min(idx, params.storyboard.length - 1)].sceneNumber
+            : undefined;
+      const matchedAsset = matchedSceneNum ? assetByScene.get(matchedSceneNum) : undefined;
+      const matchedVo = matchedSceneNum ? voByScene.get(matchedSceneNum) : undefined;
+
+      let stockImageUrl = matchedAsset?.stockImageUrl;
+      let secondaryStockImageUrl = matchedAsset?.secondaryStockImageUrl;
+      let stockCredit = matchedAsset?.stockCredit;
+
+      if (!stockImageUrl) {
+        const subjectAnchors = [
+          parsed.title || params.masterPlan?.projectTitle || params.topic || '',
+          ...subjectKeywords,
+          raw.title || '',
+        ].filter(Boolean);
+        const fetched = await findSubjectStockImages({
+          queries: [
+            raw.stockQuery || '',
+            ...subjectKeywords.slice(0, 2),
+            raw.title || '',
+          ].filter(Boolean),
+          subjectAnchors,
+          usedUrls: usedImageUrls,
+          maxResults: 1,
+        });
+        if (fetched[0]) {
+          stockImageUrl = fetched[0].dataUrl;
+          stockCredit = fetched[0].credit;
+        }
+      } else {
+        usedImageUrls.add(stockImageUrl);
+      }
+
+      const syntheticScene: StoryboardScene = {
+        sceneNumber: slideNumber,
+        title: (raw.title || `Slide ${slideNumber}`).slice(0, 80),
+        narration: raw.speakerNotes || raw.subtitle || '',
+        visualDescription: raw.subtitle || raw.title || '',
+        onScreenCaption: raw.takeaway || raw.subtitle || '',
+        cameraDirection: 'editorial presentation frame',
+        targetDurationSec: matchedVo?.durationSec || 6,
+        keyStatLabel: raw.keyMetricLabel || '',
+        keyStatValue: raw.keyMetricValue || '',
+      };
+
+      const svgArtwork = buildSceneKeyframeSvg({
+        scene: syntheticScene,
+        projectTitle: parsed.title || params.masterPlan?.projectTitle || params.topic || 'Presentation',
+        aspectRatio: '16:9',
+        colorPalette: palette,
+        layoutVariant: 'editorial-split',
+        artStyle: 'cinematic-film',
+        stockImageDataUrl: stockImageUrl,
+        artisticSvgElements: raw.artisticSvgElements,
+        cleanPlateOnly: true,
+      });
+      const aiArtworkUrl = `data:image/svg+xml;base64,${Buffer.from(svgArtwork, 'utf8').toString('base64')}`;
+
+      const bullets = Array.isArray(raw.bullets)
+        ? raw.bullets.map((b) => String(b).trim()).filter(Boolean).slice(0, 4)
+        : [];
+
+      const timelineSteps =
+        Array.isArray(raw.timelineSteps) && raw.timelineSteps.length > 0
+          ? raw.timelineSteps.slice(0, 4).map((t, tIdx) => ({
+              stepLabel: (t.stepLabel || `0${tIdx + 1}`).trim(),
+              title: (t.title || `Phase ${tIdx + 1}`).trim(),
+              detail: (t.detail || '').trim(),
+            }))
+          : layout === 'timeline-arc'
+            ? bullets.slice(0, 3).map((b, tIdx) => ({
+                stepLabel: `0${tIdx + 1}`,
+                title: `Stage ${tIdx + 1}`,
+                detail: b,
+              }))
+            : undefined;
+
+      const pillarCards =
+        Array.isArray(raw.pillarCards) && raw.pillarCards.length > 0
+          ? raw.pillarCards.slice(0, 3).map((p, pIdx) => ({
+              label: (p.label || `PILLAR 0${pIdx + 1}`).trim(),
+              headline: (p.headline || `Insight ${pIdx + 1}`).trim(),
+              detail: (p.detail || '').trim(),
+              metric: p.metric?.trim() || undefined,
+            }))
+          : layout === 'comparison-grid'
+            ? bullets.slice(0, 3).map((b, pIdx) => ({
+                label: `PILLAR 0${pIdx + 1}`,
+                headline: b.split(':')[0]?.slice(0, 36) || `Pillar ${pIdx + 1}`,
+                detail: b,
+              }))
+            : undefined;
+
+      return {
+        slideNumber,
+        sceneNumber: matchedSceneNum,
+        layout,
+        kicker: (raw.kicker || `SLIDE ${String(slideNumber).padStart(2, '0')}`).trim().toUpperCase(),
+        title: (raw.title || `Slide ${slideNumber}`).trim(),
+        subtitle: (raw.subtitle || '').trim(),
+        bullets: bullets.length > 0 ? bullets : [(raw.takeaway || raw.subtitle || '').trim()].filter(Boolean),
+        keyMetricValue: raw.keyMetricValue?.trim() || undefined,
+        keyMetricLabel: raw.keyMetricLabel?.trim() || undefined,
+        secondaryMetricValue: raw.secondaryMetricValue?.trim() || undefined,
+        secondaryMetricLabel: raw.secondaryMetricLabel?.trim() || undefined,
+        timelineSteps,
+        pillarCards,
+        quoteText: raw.quoteText?.trim() || undefined,
+        quoteAttribution: raw.quoteAttribution?.trim() || undefined,
+        takeaway: (raw.takeaway || raw.subtitle || raw.title || '').trim(),
+        speakerNotes: (raw.speakerNotes || raw.subtitle || '').trim(),
+        transition,
+        elementAnimation,
+        colorPalette: palette,
+        stockImageUrl,
+        secondaryStockImageUrl,
+        stockCredit,
+        aiArtworkUrl,
+        audioUrl: !isFirst && !isLast ? matchedVo?.audioUrl : undefined,
+        durationSec: Math.max(5, Math.round(matchedVo?.durationSec || 6)),
+      };
+    })
+  );
+
+  const deck: PresentationDeck = {
+    deckId: `deck_${Date.now().toString(36)}`,
+    title: (parsed.title || params.masterPlan?.projectTitle || params.topic || 'Creative Presentation').trim(),
+    subtitle: (parsed.subtitle || params.masterPlan?.thesis || '').trim(),
+    themeId,
+    language,
+    sourceMode,
+    subjectKeywords,
+    generatedWithModel: (resp as { modelVersion?: string }).modelVersion || 'gemini-free-tier',
+    createdAt: new Date().toISOString(),
+    slides,
+  };
+
+  return { deck };
 }

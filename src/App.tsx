@@ -2,6 +2,7 @@ import { AlertCircle, CheckCircle2, Film, Loader2, Plus } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AgentOutputsView } from './components/AgentOutputsView';
 import { FinalVideoView } from './components/FinalVideoView';
+import { PresentationStudioView } from './components/PresentationStudioView';
 import { TopicInputScreen, type TopicSubmissionPayload } from './components/TopicInputScreen';
 import { VoiceoverVideoView } from './components/VoiceoverVideoView';
 import { WorkflowTopology } from './components/WorkflowTopology';
@@ -18,15 +19,18 @@ import {
   type FactEntry,
   type MasterPlan,
   type PipelineRun,
+  type PresentationDeck,
+  type PresentationThemeId,
   type ScenePromptAsset,
   type ServerCapabilities,
   type StoryboardScene,
   type VideoClipAsset,
+  type VideoLanguage,
   type VideoProvider,
   type VoiceoverClip,
 } from './types/pipeline';
 
-type WorkspaceTab = 'input' | 'orchestrator' | 'media' | 'final';
+type WorkspaceTab = 'input' | 'orchestrator' | 'media' | 'final' | 'presentation';
 
 async function parseApiJson<T>(res: Response): Promise<T> {
   const raw = await res.text();
@@ -144,6 +148,9 @@ export default function App() {
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [standaloneDeck, setStandaloneDeck] = useState<PresentationDeck | null>(null);
+  const [isGeneratingDeck, setIsGeneratingDeck] = useState(false);
+  const [deckError, setDeckError] = useState<string | null>(null);
 
   const eventSourceRef = useRef<EventSource | null>(null);
 
@@ -749,6 +756,82 @@ export default function App() {
     subscribeToRunStream(data.run.runId);
   };
 
+  const handleGeneratePresentation = async (params: {
+    sourceMode: 'from-run' | 'standalone';
+    topic: string;
+    themeId: PresentationThemeId;
+    slideCount: number;
+    language: VideoLanguage;
+  }) => {
+    setIsGeneratingDeck(true);
+    setDeckError(null);
+    try {
+      const useRun =
+        params.sourceMode === 'from-run' &&
+        Boolean(activeRun?.masterPlan && activeRun.storyboard.length > 0);
+
+      const payload = useRun && activeRun
+        ? {
+            topic: activeRun.input.topic,
+            masterPlan: activeRun.masterPlan,
+            factDb: activeRun.factDb,
+            storyboard: activeRun.storyboard,
+            assets: activeRun.assets,
+            voiceovers: activeRun.voiceovers,
+            themeId: params.themeId,
+            slideCount: params.slideCount,
+            language: params.language,
+          }
+        : {
+            topic: params.topic,
+            themeId: params.themeId,
+            slideCount: params.slideCount,
+            language: params.language,
+          };
+
+      const data = await fetchAgentWithRetry<{ deck?: PresentationDeck; error?: string }>(
+        '/api/agents/presentation',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        },
+        (msg) => setDeckError(msg)
+      );
+
+      if (!data.deck) {
+        throw new Error('Presentation generator returned no slides.');
+      }
+
+      setDeckError(null);
+      if (useRun && activeRun) {
+        setActiveRun((prev) => (prev ? { ...prev, presentationDeck: data.deck } : prev));
+        setRuns((prev) =>
+          prev.map((r) => (r.runId === activeRun.runId ? { ...r, presentationDeck: data.deck } : r))
+        );
+      } else {
+        setStandaloneDeck(data.deck);
+      }
+    } catch (err) {
+      setDeckError(err instanceof Error ? err.message : 'Failed to generate presentation deck.');
+    } finally {
+      setIsGeneratingDeck(false);
+    }
+  };
+
+  const handleChangePresentationTheme = (themeId: PresentationThemeId) => {
+    if (activeRun?.presentationDeck) {
+      setActiveRun((prev) =>
+        prev?.presentationDeck
+          ? { ...prev, presentationDeck: { ...prev.presentationDeck, themeId } }
+          : prev
+      );
+    }
+    if (standaloneDeck) {
+      setStandaloneDeck((prev) => (prev ? { ...prev, themeId } : prev));
+    }
+  };
+
   const handleSelectStageNode = (stageId: AgentStageId) => {
     setSelectedStage(stageId);
     if (stageId === 'input') {
@@ -871,6 +954,19 @@ export default function App() {
             >
               Final Video
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('presentation');
+              }}
+              className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                activeTab === 'presentation'
+                  ? 'border-blue-500 text-white'
+                  : 'border-transparent text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Presentations
+            </button>
           </nav>
 
           <div className="shrink-0">
@@ -954,17 +1050,27 @@ export default function App() {
                     <span>Open Final Video</span>
                   </button>
                 )}
+                {activeRun.storyboard.length > 0 && activeTab !== 'presentation' && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('presentation')}
+                    className="inline-flex items-center gap-1.5 ml-1 px-3 py-1 rounded-md bg-blue-600/20 border border-blue-500/40 text-blue-300 hover:bg-blue-600/30 text-xs font-medium transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <span>Create Presentation</span>
+                  </button>
+                )}
               </div>
             )}
           </div>
 
-          <div className="flex md:hidden items-center gap-1 p-1 rounded-lg bg-[#13161D] border border-[#222632]">
+          <div className="flex md:hidden items-center gap-1 p-1 rounded-lg bg-[#13161D] border border-[#222632] overflow-x-auto">
             {(
               [
                 ['input', 'Input'],
                 ['orchestrator', 'Agents'],
                 ['media', 'Audio/Clip'],
                 ['final', 'Final Video'],
+                ['presentation', 'Slides'],
               ] as const
             ).map(([id, label]) => (
               <button
@@ -995,8 +1101,8 @@ export default function App() {
       {/* Main 1440px Studio Grid */}
       <main className="flex-1 max-w-[1440px] w-full mx-auto px-6 py-6">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          <div className="lg:col-span-8 min-w-0">
-            {activeRun?.status === 'error' && activeTab !== 'input' && (
+          <div className={activeTab === 'presentation' ? 'lg:col-span-12 min-w-0' : 'lg:col-span-8 min-w-0'}>
+            {activeRun?.status === 'error' && activeTab !== 'input' && activeTab !== 'presentation' && (
               <div
                 role="alert"
                 className="mb-5 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3.5 text-sm text-red-300"
@@ -1058,15 +1164,28 @@ export default function App() {
                   Start a pipeline run from Topic Input to assemble and download the Final Video.
                 </div>
               ))}
+
+            {activeTab === 'presentation' && (
+              <PresentationStudioView
+                activeRun={activeRun}
+                deck={activeRun?.presentationDeck || standaloneDeck}
+                isGenerating={isGeneratingDeck}
+                errorMessage={deckError}
+                onGenerateDeck={handleGeneratePresentation}
+                onChangeTheme={handleChangePresentationTheme}
+              />
+            )}
           </div>
 
-          <aside className="lg:col-span-4 lg:sticky lg:top-6">
-            <WorkflowTopology
-              stages={activeRun?.stages}
-              activeStage={selectedStage}
-              onSelectStage={handleSelectStageNode}
-            />
-          </aside>
+          {activeTab !== 'presentation' && (
+            <aside className="lg:col-span-4 lg:sticky lg:top-6">
+              <WorkflowTopology
+                stages={activeRun?.stages}
+                activeStage={selectedStage}
+                onSelectStage={handleSelectStageNode}
+              />
+            </aside>
+          )}
         </div>
       </main>
     </div>

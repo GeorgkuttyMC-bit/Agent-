@@ -3,14 +3,19 @@ import express, { type Express } from 'express';
 import multer from 'multer';
 import type {
   AspectRatio,
+  FactEntry,
   MasterPlan,
+  PresentationThemeId,
+  ScenePromptAsset,
   ServerCapabilities,
   StoryboardScene,
   VoicePersona,
+  VoiceoverClip,
 } from '../src/types/pipeline.js';
 import {
   statelessAssets,
   statelessOrchestrate,
+  statelessPresentation,
   statelessResearch,
   statelessScript,
   statelessVoiceover,
@@ -303,6 +308,64 @@ export function mountStatelessAgentRoutes(app: Express): void {
       res.json(result);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Voiceover Agent failed';
+      res.status(getAgentErrorStatus(msg)).json({ error: msg });
+    }
+  });
+
+  app.post('/api/agents/presentation', async (req, res) => {
+    try {
+      if (!process.env.GEMINI_API_KEY?.trim()) {
+        res.status(400).json({
+          error: 'GEMINI_API_KEY is not configured in server environment variables.',
+        });
+        return;
+      }
+
+      const {
+        topic,
+        masterPlan,
+        factDb,
+        storyboard,
+        assets,
+        voiceovers,
+        themeId,
+        slideCount,
+        language,
+      } = req.body as {
+        topic?: string;
+        masterPlan?: MasterPlan;
+        factDb?: FactEntry[];
+        storyboard?: StoryboardScene[];
+        assets?: ScenePromptAsset[];
+        voiceovers?: VoiceoverClip[];
+        themeId?: PresentationThemeId;
+        slideCount?: number;
+        language?: unknown;
+      };
+
+      const cleanTopic = typeof topic === 'string' ? topic.trim() : '';
+      const hasRun = Boolean(masterPlan && Array.isArray(storyboard) && storyboard.length > 0);
+      if (!hasRun && !cleanTopic) {
+        res.status(400).json({
+          error: 'Provide a presentation topic or run a video production first to generate slides from its content.',
+        });
+        return;
+      }
+
+      const result = await statelessPresentation({
+        topic: cleanTopic,
+        masterPlan,
+        factDb,
+        storyboard,
+        assets,
+        voiceovers,
+        themeId,
+        slideCount: Math.max(4, Math.min(8, Number(slideCount) || 6)),
+        language: sanitizeVideoLanguage(language),
+      });
+      res.json(result);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Presentation Agent failed';
       res.status(getAgentErrorStatus(msg)).json({ error: msg });
     }
   });

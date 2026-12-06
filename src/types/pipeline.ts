@@ -429,6 +429,90 @@ export interface FinalVideoOutput {
   chapters: VideoChapter[];
 }
 
+export type PresentationThemeId =
+  | 'obsidian-gold'
+  | 'editorial-ivory'
+  | 'cobalt-kinetic'
+  | 'emerald-atlas'
+  | 'crimson-editorial';
+
+export type SlideLayoutKind =
+  | 'cover-hero'
+  | 'split-visual'
+  | 'metric-spotlight'
+  | 'timeline-arc'
+  | 'comparison-grid'
+  | 'quote-impact'
+  | 'closing-synthesis';
+
+export type SlideTransitionKind =
+  | 'morph-fade'
+  | 'kinetic-push'
+  | 'curtain-wipe'
+  | 'zoom-reveal'
+  | 'split-unveil';
+
+export type SlideElementAnimKind =
+  | 'stagger-rise'
+  | 'slide-cascade'
+  | 'scale-pop'
+  | 'parallax-drift';
+
+export interface PresentationTimelineItem {
+  stepLabel: string;
+  title: string;
+  detail: string;
+}
+
+export interface PresentationPillarCard {
+  label: string;
+  headline: string;
+  detail: string;
+  metric?: string;
+}
+
+export interface PresentationSlide {
+  slideNumber: number;
+  sceneNumber?: number;
+  layout: SlideLayoutKind;
+  kicker: string;
+  title: string;
+  subtitle: string;
+  bullets: string[];
+  keyMetricValue?: string;
+  keyMetricLabel?: string;
+  secondaryMetricValue?: string;
+  secondaryMetricLabel?: string;
+  timelineSteps?: PresentationTimelineItem[];
+  pillarCards?: PresentationPillarCard[];
+  quoteText?: string;
+  quoteAttribution?: string;
+  takeaway: string;
+  speakerNotes: string;
+  transition: SlideTransitionKind;
+  elementAnimation: SlideElementAnimKind;
+  colorPalette: [string, string, string];
+  stockImageUrl?: string;
+  secondaryStockImageUrl?: string;
+  stockCredit?: string;
+  aiArtworkUrl?: string;
+  audioUrl?: string;
+  durationSec: number;
+}
+
+export interface PresentationDeck {
+  deckId: string;
+  title: string;
+  subtitle: string;
+  themeId: PresentationThemeId;
+  language: VideoLanguage;
+  sourceMode: 'from-run' | 'standalone';
+  subjectKeywords: string[];
+  generatedWithModel: string;
+  createdAt: string;
+  slides: PresentationSlide[];
+}
+
 export interface PipelineRun {
   runId: string;
   createdAt: string;
@@ -445,6 +529,7 @@ export interface PipelineRun {
   voiceovers: VoiceoverClip[];
   videoClips: VideoClipAsset[];
   finalVideo?: FinalVideoOutput;
+  presentationDeck?: PresentationDeck;
 }
 
 export interface VideoToolCapability {
