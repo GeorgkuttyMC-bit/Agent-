@@ -163,6 +163,12 @@ function computeRelevanceScore(
   const matchesTerm = (kw: string): boolean => {
     if (haystackSet.has(kw)) return true;
     if (kw.length >= 5 && haystackStr.includes(` ${kw.slice(0, -1)}`)) return true;
+    if (kw.length >= 6) {
+      const stem = kw.slice(0, 6);
+      for (const hw of haystackWords) {
+        if (hw.length >= 6 && hw.startsWith(stem)) return true;
+      }
+    }
     return false;
   };
 
@@ -176,14 +182,17 @@ function computeRelevanceScore(
     if (matchesTerm(kw)) anchorHits++;
   }
 
-  // Must match at least one meaningful query keyword AND, if subject anchors exist,
-  // either match a subject anchor or match >=2 distinct specific query keywords.
-  if (queryHits === 0 && anchorHits === 0) return 0;
-  if (anchorKeywords.length > 0 && anchorHits === 0 && queryHits < 2) {
+  // Strict subject-relevance gate:
+  // When subject anchors exist, the candidate MUST hit at least one subject anchor
+  // AND at least one query keyword (unless the query itself hits >=2 anchors).
+  if (anchorKeywords.length > 0) {
+    if (anchorHits === 0) return 0;
+    if (queryHits === 0 && anchorHits < 2) return 0;
+  } else if (queryHits === 0) {
     return 0;
   }
 
-  return anchorHits * 3 + queryHits * 2;
+  return anchorHits * 4 + queryHits * 2;
 }
 
 function isSafeImageHost(rawUrl: string): boolean {
@@ -234,7 +243,7 @@ async function downloadImageAsDataUrl(imageUrl: string, timeoutMs = 4000): Promi
     }
     const buf = Buffer.from(await res.arrayBuffer());
     // Keep image size bounded for fast SVG/Canvas rendering and Vercel JSON response limits
-    if (buf.length < 3000 || buf.length > 340_000) {
+    if (buf.length < 3000 || buf.length > 420_000) {
       return null;
     }
     const mime = ct.split(';')[0].trim();
@@ -249,7 +258,7 @@ async function downloadImageAsDataUrl(imageUrl: string, timeoutMs = 4000): Promi
 async function searchWikimediaCommons(query: string): Promise<CandidateImage[]> {
   const endpoint = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
     query
-  )}&gsrnamespace=6&gsrlimit=8&prop=imageinfo&iiprop=url|mime|size|extmetadata&iiurlwidth=640&format=json`;
+  )}&gsrnamespace=6&gsrlimit=12&prop=imageinfo&iiprop=url|mime|size|extmetadata&iiurlwidth=800&format=json`;
 
   interface WmResponse {
     query?: {
@@ -316,13 +325,14 @@ async function searchWikimediaCommons(query: string): Promise<CandidateImage[]> 
 async function searchWikipediaImages(query: string): Promise<CandidateImage[]> {
   const endpoint = `https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
     query
-  )}&gsrlimit=6&prop=pageimages|extracts|info&exintro=1&explaintext=1&exchars=260&inprop=url&pithumbsize=640&format=json&origin=*`;
+  )}&gsrlimit=6&prop=pageimages|extracts|info&exintro=1&explaintext=1&exchars=260&inprop=url&pithumbsize=800&format=json&origin=*`;
 
   interface WpResponse {
     query?: {
       pages?: Record<
         string,
         {
+          pageid?: number;
           title?: string;
           index?: number;
           fullurl?: string;
@@ -357,6 +367,58 @@ async function searchWikipediaImages(query: string): Promise<CandidateImage[]> {
       searchContext: `${cleanTitle} ${page.extract || ''}`,
     });
   }
+
+  // Pull additional in-article photos from the top matching Wikipedia page
+  const topPage = pages[0];
+  if (topPage?.title) {
+    const galleryEndpoint = `https://en.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(
+      topPage.title
+    )}&generator=images&gimlimit=10&prop=imageinfo&iiprop=url|mime|size|extmetadata&iiurlwidth=800&format=json&origin=*`;
+    interface WpGalleryResp {
+      query?: {
+        pages?: Record<
+          string,
+          {
+            title?: string;
+            imageinfo?: Array<{
+              thumburl?: string;
+              url?: string;
+              descriptionurl?: string;
+              mime?: string;
+              width?: number;
+              height?: number;
+              extmetadata?: {
+                ObjectName?: { value?: string };
+                ImageDescription?: { value?: string };
+              };
+            }>;
+          }
+        >;
+      };
+    }
+    const gData = await fetchJsonWithTimeout<WpGalleryResp>(galleryEndpoint, 3000);
+    for (const gPage of Object.values(gData?.query?.pages || {})) {
+      const rawTitle = (gPage.title || '').replace(/^File:/i, '');
+      if (!rawTitle || NOISE_TITLE_PATTERN.test(rawTitle)) continue;
+      const ii = gPage.imageinfo?.[0];
+      if (!ii) continue;
+      const mime = (ii.mime || '').toLowerCase();
+      if (mime !== 'image/jpeg' && mime !== 'image/png' && mime !== 'image/webp') continue;
+      if ((ii.width || 0) < 420 || (ii.height || 0) < 280) continue;
+      const dl = ii.thumburl || ii.url;
+      if (!dl || !isSafeImageHost(dl)) continue;
+      const cleanTitle = rawTitle.replace(/\.[a-z0-9]+$/i, '').replace(/[_-]+/g, ' ').slice(0, 80);
+      const desc = `${stripHtml(ii.extmetadata?.ObjectName?.value)} ${stripHtml(ii.extmetadata?.ImageDescription?.value).slice(0, 220)}`;
+      candidates.push({
+        downloadUrl: dl,
+        sourceUrl: ii.descriptionurl || topPage.fullurl || 'https://en.wikipedia.org',
+        title: cleanTitle,
+        credit: 'Wikimedia Commons',
+        searchContext: `${topPage.title} ${cleanTitle} ${desc}`,
+      });
+    }
+  }
+
   return candidates;
 }
 
@@ -402,13 +464,15 @@ async function searchMetArtworks(query: string): Promise<CandidateImage[]> {
   return candidates;
 }
 
-export async function findArtisticStockImage(params: {
+export async function findSubjectStockImages(params: {
   queries: string[];
   fallbackQuery?: string;
   subjectAnchors?: string[];
   preferFineArt?: boolean;
   usedUrls?: Set<string>;
-}): Promise<StockImageResult | null> {
+  maxResults?: number;
+}): Promise<StockImageResult[]> {
+  const maxResults = Math.max(1, Math.min(3, params.maxResults ?? 2));
   const anchorKeywords = extractKeywords((params.subjectAnchors || []).join(' '));
   const rawQueries = params.fallbackQuery
     ? [...params.queries, params.fallbackQuery]
@@ -422,7 +486,10 @@ export async function findArtisticStockImage(params: {
     )
   ).slice(0, 4);
 
+  const results: StockImageResult[] = [];
+
   for (const query of uniqueQueries) {
+    if (results.length >= maxResults) break;
     const queryKeywords = extractKeywords(query);
     if (queryKeywords.length === 0) continue;
 
@@ -441,22 +508,34 @@ export async function findArtisticStockImage(params: {
       .sort((a, b) => b.score - a.score);
 
     for (const { candidate } of scoredPool) {
+      if (results.length >= maxResults) break;
       if (params.usedUrls?.has(candidate.downloadUrl)) continue;
       params.usedUrls?.add(candidate.downloadUrl);
       const dataUrl = await downloadImageAsDataUrl(candidate.downloadUrl);
       if (dataUrl) {
-        return {
+        results.push({
           dataUrl,
           credit: candidate.credit,
           title: candidate.title,
           sourceUrl: candidate.sourceUrl,
           queryUsed: query,
-        };
+        });
       }
     }
   }
 
-  return null;
+  return results;
+}
+
+export async function findArtisticStockImage(params: {
+  queries: string[];
+  fallbackQuery?: string;
+  subjectAnchors?: string[];
+  preferFineArt?: boolean;
+  usedUrls?: Set<string>;
+}): Promise<StockImageResult | null> {
+  const matches = await findSubjectStockImages({ ...params, maxResults: 1 });
+  return matches[0] ?? null;
 }
 
 export interface StockVideoResult {

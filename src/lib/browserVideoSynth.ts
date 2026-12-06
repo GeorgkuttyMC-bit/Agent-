@@ -16,6 +16,7 @@ import {
   drawAnimatedMotifs,
   drawCinematicPosterCanvas,
   drawEnvironmentEffect,
+  drawRealisticCinemaPass,
 } from './canvasEffects';
 import { createScene3dController, type Scene3dController } from './scene3dRenderer';
 
@@ -369,6 +370,16 @@ function drawAnimatedSceneFrame(params: {
       accentColor,
       seed: scene.sceneNumber,
     });
+    drawRealisticCinemaPass({
+      ctx,
+      width,
+      height,
+      progress,
+      accentColor,
+      lightingStyle: asset.realisticScene?.lightingStyle,
+      colorGrade: asset.realisticScene?.colorGrade,
+      seed: scene.sceneNumber,
+    });
   }
 
   drawFrameOverlays(
@@ -385,7 +396,7 @@ function drawAnimatedSceneFrame(params: {
   );
 }
 
-type CompositeSegmentKind = '3d' | 'video' | 'still';
+type CompositeSegmentKind = '3d' | 'video' | 'still' | 'still2' | 'ai-plate';
 
 function drawCompositeSceneFrame(params: {
   ctx: CanvasRenderingContext2D;
@@ -397,7 +408,9 @@ function drawCompositeSceneFrame(params: {
   asset: ScenePromptAsset;
   scene3dController: Scene3dController | null;
   keyframeImg: HTMLImageElement;
+  aiArtworkImg: HTMLImageElement | null;
   stillImg: HTMLImageElement | null;
+  secondaryStillImg: HTMLImageElement | null;
   videoEl: HTMLVideoElement | null;
   caption?: string;
 }) {
@@ -411,47 +424,86 @@ function drawCompositeSceneFrame(params: {
     asset,
     scene3dController,
     keyframeImg,
+    aiArtworkImg,
     stillImg,
+    secondaryStillImg,
     videoEl,
     caption,
   } = params;
 
   const p = Math.max(0, Math.min(1, progress));
-  const has3d = Boolean(asset.characterScene && scene3dController);
+  const isChar3d = Boolean(asset.characterScene && scene3dController);
+  const isRealistic3d = Boolean(!asset.characterScene && asset.realisticScene && scene3dController);
   const hasVideo = Boolean(
     videoEl && videoEl.readyState >= 2 && videoEl.videoWidth > 0 && videoEl.videoHeight > 0
   );
-  const stillSource = stillImg && stillImg.naturalWidth > 0 ? stillImg : !has3d ? keyframeImg : null;
-  const hasStill = Boolean(stillSource && stillSource.naturalWidth > 0);
+  const primaryStill = stillImg && stillImg.naturalWidth > 0 ? stillImg : null;
+  const secondaryStill = secondaryStillImg && secondaryStillImg.naturalWidth > 0 ? secondaryStillImg : null;
+  const aiPlate = aiArtworkImg && aiArtworkImg.naturalWidth > 0 ? aiArtworkImg : keyframeImg;
 
   const segments: Array<{ kind: CompositeSegmentKind; start: number; end: number }> = [];
-  if (has3d && hasVideo && hasStill) {
-    segments.push(
-      { kind: '3d', start: 0, end: 0.42 },
-      { kind: 'video', start: 0.42, end: 0.74 },
-      { kind: 'still', start: 0.74, end: 1.0 }
-    );
-  } else if (has3d && hasVideo) {
-    segments.push(
-      { kind: '3d', start: 0, end: 0.54 },
-      { kind: 'video', start: 0.54, end: 1.0 }
-    );
-  } else if (has3d && hasStill) {
-    segments.push(
-      { kind: '3d', start: 0, end: 0.56 },
-      { kind: 'still', start: 0.56, end: 1.0 }
-    );
-  } else if (!has3d && hasVideo && hasStill) {
-    segments.push(
-      { kind: 'video', start: 0, end: 0.56 },
-      { kind: 'still', start: 0.56, end: 1.0 }
-    );
-  } else if (has3d) {
-    segments.push({ kind: '3d', start: 0, end: 1.0 });
-  } else if (hasVideo) {
-    segments.push({ kind: 'video', start: 0, end: 1.0 });
+  if (isChar3d) {
+    if (hasVideo && primaryStill) {
+      segments.push(
+        { kind: '3d', start: 0, end: 0.42 },
+        { kind: 'video', start: 0.42, end: 0.74 },
+        { kind: 'still', start: 0.74, end: 1.0 }
+      );
+    } else if (hasVideo) {
+      segments.push(
+        { kind: '3d', start: 0, end: 0.54 },
+        { kind: 'video', start: 0.54, end: 1.0 }
+      );
+    } else if (primaryStill) {
+      segments.push(
+        { kind: '3d', start: 0, end: 0.56 },
+        { kind: 'still', start: 0.56, end: 1.0 }
+      );
+    } else {
+      segments.push({ kind: '3d', start: 0, end: 1.0 });
+    }
   } else {
-    segments.push({ kind: 'still', start: 0, end: 1.0 });
+    // AI Generated Realistic Video Mode
+    if (hasVideo && primaryStill && secondaryStill) {
+      segments.push(
+        { kind: 'video', start: 0, end: 0.38 },
+        { kind: 'still', start: 0.38, end: 0.70 },
+        { kind: 'still2', start: 0.70, end: 1.0 }
+      );
+    } else if (hasVideo && primaryStill) {
+      segments.push(
+        { kind: 'video', start: 0, end: 0.46 },
+        { kind: 'still', start: 0.46, end: 0.78 },
+        ...(isRealistic3d ? [{ kind: '3d' as const, start: 0.78, end: 1.0 }] : [{ kind: 'ai-plate' as const, start: 0.78, end: 1.0 }])
+      );
+    } else if (hasVideo) {
+      segments.push(
+        { kind: 'video', start: 0, end: 0.62 },
+        ...(isRealistic3d ? [{ kind: '3d' as const, start: 0.62, end: 1.0 }] : [{ kind: 'ai-plate' as const, start: 0.62, end: 1.0 }])
+      );
+    } else if (primaryStill && secondaryStill) {
+      segments.push(
+        { kind: 'still', start: 0, end: 0.44 },
+        ...(isRealistic3d
+          ? [
+              { kind: '3d' as const, start: 0.44, end: 0.72 },
+              { kind: 'still2' as const, start: 0.72, end: 1.0 },
+            ]
+          : [{ kind: 'still2' as const, start: 0.44, end: 1.0 }])
+      );
+    } else if (primaryStill) {
+      segments.push(
+        { kind: 'still', start: 0, end: 0.60 },
+        ...(isRealistic3d ? [{ kind: '3d' as const, start: 0.60, end: 1.0 }] : [{ kind: 'ai-plate' as const, start: 0.60, end: 1.0 }])
+      );
+    } else if (isRealistic3d) {
+      segments.push(
+        { kind: '3d', start: 0, end: 0.58 },
+        { kind: 'ai-plate', start: 0.58, end: 1.0 }
+      );
+    } else {
+      segments.push({ kind: 'ai-plate', start: 0, end: 1.0 });
+    }
   }
 
   const renderSegment = (
@@ -470,9 +522,37 @@ function drawCompositeSceneFrame(params: {
         progress: p,
         scene,
         asset,
-        keyframeImg: stillSource || keyframeImg,
+        keyframeImg: primaryStill || aiPlate,
         videoEl,
         mode: 'video',
+        caption,
+        disableEdgeFade: true,
+      });
+    } else if (seg.kind === 'still2' && secondaryStill) {
+      drawAnimatedSceneFrame({
+        ctx: targetCtx,
+        width,
+        height,
+        progress: localP,
+        scene,
+        asset,
+        keyframeImg: secondaryStill,
+        videoEl: null,
+        mode: 'still',
+        caption,
+        disableEdgeFade: true,
+      });
+    } else if (seg.kind === 'still' && primaryStill) {
+      drawAnimatedSceneFrame({
+        ctx: targetCtx,
+        width,
+        height,
+        progress: localP,
+        scene,
+        asset,
+        keyframeImg: primaryStill,
+        videoEl: null,
+        mode: 'still',
         caption,
         disableEdgeFade: true,
       });
@@ -484,7 +564,7 @@ function drawCompositeSceneFrame(params: {
         progress: localP,
         scene,
         asset,
-        keyframeImg: stillSource || keyframeImg,
+        keyframeImg: aiPlate,
         videoEl: null,
         mode: 'still',
         caption,
@@ -558,15 +638,17 @@ export async function synthesizeSceneClipInBrowser(params: {
   const height = aspectRatio === '16:9' ? 720 : 1280;
   const clampedDur = Math.max(2.5, Math.min(12, durationSec));
 
-  const [keyframeImg, stillImg, videoEl] = await Promise.all([
+  const [keyframeImg, aiArtworkImg, stillImg, secondaryStillImg, videoEl] = await Promise.all([
     loadImage(asset.keyframeUrl),
+    loadImageSafe(asset.aiArtworkUrl),
     loadImageSafe(asset.stockImageUrl),
+    loadImageSafe(asset.secondaryStockImageUrl),
     loadStockVideo(asset.stockVideoUrl, 6000),
   ]);
 
-  const has3d = Boolean(asset.characterScene);
+  const has3d = Boolean(asset.characterScene || asset.realisticScene);
   const hasVideo = Boolean(videoEl);
-  const hasStill = Boolean(stillImg || (!has3d && asset.stockSourceTitle));
+  const hasStill = Boolean(stillImg || secondaryStillImg || (!asset.characterScene && asset.stockSourceTitle));
   const mediaLayersCount = [has3d, hasVideo, hasStill].filter(Boolean).length;
 
   const canvas = document.createElement('canvas');
@@ -625,7 +707,9 @@ export async function synthesizeSceneClipInBrowser(params: {
           asset,
           scene3dController,
           keyframeImg,
+          aiArtworkImg,
           stillImg,
+          secondaryStillImg,
           videoEl,
         });
         if (elapsed < totalMs) {
@@ -703,18 +787,20 @@ export async function assembleFinalVideoInBrowser(params: {
   }
   const dest = audioCtx.createMediaStreamDestination();
 
-  // Preload lightweight keyframe plates, still images, and decoded narration audio buffers
+  // Preload lightweight keyframe plates, AI artwork, still images, and decoded narration audio buffers
   const prepared = await Promise.all(
     storyboard.map(async (scene) => {
       const asset = assets.find((a) => a.sceneNumber === scene.sceneNumber) || assets[0];
       const vo = voiceovers.find((v) => v.sceneNumber === scene.sceneNumber);
-      const [keyframeImg, stillImg, audioBuf] = await Promise.all([
+      const [keyframeImg, aiArtworkImg, stillImg, secondaryStillImg, audioBuf] = await Promise.all([
         loadImage(asset.keyframeUrl),
+        loadImageSafe(asset.aiArtworkUrl),
         loadImageSafe(asset.stockImageUrl),
+        loadImageSafe(asset.secondaryStockImageUrl),
         vo ? decodeWavToBuffer(audioCtx, vo.audioUrl) : Promise.resolve(null),
       ]);
       const dur = Math.max(2.5, audioBuf ? audioBuf.duration + 0.35 : vo?.durationSec || scene.targetDurationSec);
-      return { scene, asset, keyframeImg, stillImg, audioBuf, dur };
+      return { scene, asset, keyframeImg, aiArtworkImg, stillImg, secondaryStillImg, audioBuf, dur };
     })
   );
 
@@ -800,9 +886,9 @@ export async function assembleFinalVideoInBrowser(params: {
     // Sequentially load stock/uploaded video and build 3D scene rig per scene to minimize memory usage
     const videoEl = await loadStockVideo(item.asset.stockVideoUrl, 6000);
     let scene3dController: Scene3dController | null = null;
-    if (item.asset.characterScene) character3dCount++;
+    if (item.asset.characterScene || item.asset.realisticScene) character3dCount++;
     if (videoEl) stockSceneCount++;
-    if (item.stillImg || !item.asset.characterScene) stillSceneCount++;
+    if (item.stillImg || item.secondaryStillImg || !item.asset.characterScene) stillSceneCount++;
 
     const startSec = cursorSec;
     const endSec = cursorSec + item.dur;
@@ -817,7 +903,7 @@ export async function assembleFinalVideoInBrowser(params: {
     const totalMs = item.dur * 1000;
 
     try {
-      if (item.asset.characterScene) {
+      if (item.asset.characterScene || item.asset.realisticScene) {
         scene3dController = createScene3dController({
           scene: item.scene,
           asset: item.asset,
@@ -849,7 +935,9 @@ export async function assembleFinalVideoInBrowser(params: {
             asset: item.asset,
             scene3dController,
             keyframeImg: item.keyframeImg,
+            aiArtworkImg: item.aiArtworkImg,
             stillImg: item.stillImg,
+            secondaryStillImg: item.secondaryStillImg,
             videoEl,
             caption: burnSubtitles ? item.scene.onScreenCaption || item.scene.title : undefined,
           });

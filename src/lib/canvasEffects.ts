@@ -3,6 +3,8 @@ import type {
   AnimationEffectType,
   AspectRatio,
   MasterPlan,
+  RealisticColorGrade,
+  RealisticLightingStyle,
   VideoLanguage,
 } from '../types/pipeline';
 import { VIDEO_LANGUAGES } from '../types/pipeline';
@@ -303,6 +305,143 @@ export function drawAiCinemaEffects(params: {
     ctx.beginPath();
     ctx.arc(bx, by, r, 0, Math.PI * 2);
     ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+let cachedGrainCanvas: HTMLCanvasElement | null = null;
+function getFilmGrainTile(): HTMLCanvasElement {
+  if (cachedGrainCanvas) return cachedGrainCanvas;
+  const tile = document.createElement('canvas');
+  tile.width = 160;
+  tile.height = 160;
+  const gCtx = tile.getContext('2d');
+  if (gCtx) {
+    const img = gCtx.createImageData(160, 160);
+    const data = img.data;
+    let s = 1337;
+    for (let i = 0; i < data.length; i += 4) {
+      s = (s * 16807) % 2147483647;
+      const v = (s & 255);
+      data[i] = v;
+      data[i + 1] = v;
+      data[i + 2] = v;
+      data[i + 3] = v > 128 ? 14 : 9;
+    }
+    gCtx.putImageData(img, 0, 0);
+  }
+  cachedGrainCanvas = tile;
+  return tile;
+}
+
+export function drawRealisticCinemaPass(params: {
+  ctx: CanvasRenderingContext2D;
+  width: number;
+  height: number;
+  progress: number;
+  accentColor: string;
+  lightingStyle?: RealisticLightingStyle;
+  colorGrade?: RealisticColorGrade;
+  seed: number;
+}) {
+  const {
+    ctx,
+    width,
+    height,
+    progress,
+    accentColor,
+    lightingStyle = 'golden-sunbeams',
+    colorGrade = 'teal-amber',
+    seed,
+  } = params;
+  const p = clamp(progress, 0, 1);
+
+  ctx.save();
+
+  // 1. Film color grading LUT wash
+  ctx.globalCompositeOperation = 'soft-light';
+  const gradeGrad = ctx.createLinearGradient(0, 0, width, height);
+  if (colorGrade === 'kodak-warm') {
+    gradeGrad.addColorStop(0, 'rgba(255, 198, 130, 0.14)');
+    gradeGrad.addColorStop(1, 'rgba(28, 18, 14, 0.24)');
+  } else if (colorGrade === 'silver-noir') {
+    gradeGrad.addColorStop(0, 'rgba(203, 213, 225, 0.14)');
+    gradeGrad.addColorStop(1, 'rgba(9, 13, 22, 0.30)');
+  } else if (colorGrade === 'emerald-mist') {
+    gradeGrad.addColorStop(0, 'rgba(52, 211, 153, 0.12)');
+    gradeGrad.addColorStop(1, 'rgba(6, 28, 30, 0.26)');
+  } else {
+    gradeGrad.addColorStop(0, 'rgba(245, 158, 11, 0.13)');
+    gradeGrad.addColorStop(1, 'rgba(13, 52, 74, 0.24)');
+  }
+  ctx.fillStyle = gradeGrad;
+  ctx.fillRect(0, 0, width, height);
+
+  // 2. Volumetric directional light shafts matching scene lightingStyle
+  ctx.globalCompositeOperation = 'screen';
+  if (lightingStyle === 'golden-sunbeams' || lightingStyle === 'candlelit-warm') {
+    const sunX = width * (seed % 2 === 0 ? 0.78 : 0.22) + Math.sin(p * Math.PI * 2) * 28;
+    const sunY = height * 0.14;
+    const glow = ctx.createRadialGradient(sunX, sunY, 10, sunX, sunY, Math.max(width, height) * 0.65);
+    const warm = lightingStyle === 'candlelit-warm' ? 'rgba(251, 146, 60, 0.22)' : 'rgba(253, 224, 132, 0.20)';
+    glow.addColorStop(0, warm);
+    glow.addColorStop(0.5, hexToRgba(accentColor, 0.08));
+    glow.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, width, height);
+
+    for (let r = 0; r < 3; r++) {
+      const spread = (r - 1) * 140 + Math.sin(p * Math.PI * 2 + r) * 30;
+      const beam = ctx.createLinearGradient(sunX, sunY, sunX + spread, height);
+      beam.addColorStop(0, 'rgba(255, 240, 200, 0.11)');
+      beam.addColorStop(1, 'rgba(255, 240, 200, 0)');
+      ctx.fillStyle = beam;
+      ctx.beginPath();
+      ctx.moveTo(sunX - 24, 0);
+      ctx.lineTo(sunX + 24, 0);
+      ctx.lineTo(sunX + spread + 160, height);
+      ctx.lineTo(sunX + spread - 90, height);
+      ctx.closePath();
+      ctx.fill();
+    }
+  } else if (lightingStyle === 'moonlit-mist' || lightingStyle === 'overcast-rain') {
+    const moonX = width * 0.65;
+    const moonGlow = ctx.createRadialGradient(moonX, height * 0.18, 12, moonX, height * 0.18, width * 0.55);
+    moonGlow.addColorStop(0, 'rgba(186, 230, 253, 0.17)');
+    moonGlow.addColorStop(1, 'rgba(15, 23, 42, 0)');
+    ctx.fillStyle = moonGlow;
+    ctx.fillRect(0, 0, width, height);
+  } else if (lightingStyle === 'cosmic-nebula') {
+    const neb = ctx.createRadialGradient(width * 0.45, height * 0.42, 20, width * 0.45, height * 0.42, width * 0.6);
+    neb.addColorStop(0, hexToRgba(accentColor, 0.2));
+    neb.addColorStop(0.55, 'rgba(56, 189, 248, 0.08)');
+    neb.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = neb;
+    ctx.fillRect(0, 0, width, height);
+  } else {
+    const rim = ctx.createLinearGradient(0, 0, width, 0);
+    rim.addColorStop(0, hexToRgba(accentColor, 0.11));
+    rim.addColorStop(0.5, 'rgba(255,255,255,0)');
+    rim.addColorStop(1, hexToRgba(accentColor, 0.11));
+    ctx.fillStyle = rim;
+    ctx.fillRect(0, 0, width, height);
+  }
+
+  // 3. Organic 35mm film grain texture
+  try {
+    const tile = getFilmGrainTile();
+    const ox = -Math.floor((p * 97 + seed * 31) % 160);
+    const oy = -Math.floor((p * 61 + seed * 19) % 160);
+    ctx.globalCompositeOperation = 'overlay';
+    ctx.globalAlpha = 0.24;
+    for (let x = ox; x < width; x += 160) {
+      for (let y = oy; y < height; y += 160) {
+        ctx.drawImage(tile, x, y);
+      }
+    }
+  } catch {
+    // Ignore grain error in constrained environments
   }
 
   ctx.restore();

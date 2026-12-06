@@ -5,6 +5,10 @@ import type {
   AspectRatio,
   LayoutVariant,
   MotifMotionType,
+  RealisticColorGrade,
+  RealisticEnvironmentType,
+  RealisticLightingStyle,
+  RealisticSceneBlueprint,
   SceneAnimationPlan,
   StoryboardScene,
 } from '../src/types/pipeline.js';
@@ -204,7 +208,7 @@ export function sanitizeArtisticSvgElements(raw: string | undefined): string {
 
   const safeElements: string[] = [];
   let match: RegExpExecArray | null;
-  while ((match = tagRegex.exec(cleaned)) !== null && safeElements.length < 36) {
+  while ((match = tagRegex.exec(cleaned)) !== null && safeElements.length < 64) {
     const tag = match[1].toLowerCase();
     if (!SAFE_SVG_TAGS.has(tag)) continue;
     const rawAttrs = match[2] || '';
@@ -232,20 +236,17 @@ function buildFallbackArtisticBackdrop(
   bgSecondary: string,
   sceneNumber: number
 ): string {
-  const sunX = Math.round(width * (sceneNumber % 2 === 0 ? 0.72 : 0.3));
-  const sunY = Math.round(height * 0.32);
-  const h1 = Math.round(height * 0.58);
-  const h2 = Math.round(height * 0.72);
-  const flareY = Math.round(height * 0.36);
+  const sunX = Math.round(width * (sceneNumber % 2 === 0 ? 0.68 : 0.32));
+  const sunY = Math.round(height * 0.3);
+  const h1 = Math.round(height * 0.62);
+  const h2 = Math.round(height * 0.74);
 
   return `
-    <circle cx="${sunX}" cy="${sunY}" r="${Math.round(Math.min(width, height) * 0.32)}" fill="${accent}" fill-opacity="0.14" />
-    <circle cx="${sunX}" cy="${sunY}" r="${Math.round(Math.min(width, height) * 0.16)}" fill="${accent}" fill-opacity="0.24" />
-    <ellipse cx="${sunX}" cy="${flareY}" rx="${Math.round(width * 0.44)}" ry="6" fill="${accent}" fill-opacity="0.16" />
-    <polygon points="${sunX - 40},${sunY} ${sunX + 40},${sunY} ${sunX + 260},${height} ${sunX - 180},${height}" fill="${accent}" fill-opacity="0.06" />
-    <path d="M 0 ${h1} Q ${Math.round(width * 0.25)} ${h1 - 85}, ${Math.round(width * 0.54)} ${h1 - 18} T ${width} ${h1 - 50} L ${width} ${height} L 0 ${height} Z" fill="${bgSecondary}" fill-opacity="0.78" />
-    <path d="M 0 ${h2} Q ${Math.round(width * 0.35)} ${h2 - 60}, ${Math.round(width * 0.68)} ${h2 + 12} T ${width} ${h2 - 35} L ${width} ${height} L 0 ${height} Z" fill="#07090E" fill-opacity="0.82" />
-    <path d="M ${Math.round(width * 0.08)} ${Math.round(height * 0.42)} Q ${Math.round(width * 0.48)} ${Math.round(height * 0.26)}, ${Math.round(width * 0.92)} ${Math.round(height * 0.46)}" fill="none" stroke="${accent}" stroke-opacity="0.28" stroke-width="2" stroke-dasharray="6 10" />
+    <circle cx="${sunX}" cy="${sunY}" r="${Math.round(Math.min(width, height) * 0.34)}" fill="${accent}" fill-opacity="0.11" />
+    <circle cx="${sunX}" cy="${sunY}" r="${Math.round(Math.min(width, height) * 0.14)}" fill="${accent}" fill-opacity="0.2" />
+    <polygon points="${sunX - 35},${sunY} ${sunX + 35},${sunY} ${sunX + 340},${height} ${sunX - 240},${height}" fill="${accent}" fill-opacity="0.06" />
+    <path d="M 0 ${h1} Q ${Math.round(width * 0.25)} ${h1 - 70}, ${Math.round(width * 0.54)} ${h1 - 12} T ${width} ${h1 - 40} L ${width} ${height} L 0 ${height} Z" fill="${bgSecondary}" fill-opacity="0.62" />
+    <path d="M 0 ${h2} Q ${Math.round(width * 0.35)} ${h2 - 48}, ${Math.round(width * 0.68)} ${h2 + 10} T ${width} ${h2 - 28} L ${width} ${height} L 0 ${height} Z" fill="#06080D" fill-opacity="0.72" />
   `;
 }
 
@@ -310,6 +311,143 @@ export interface KeyframeSvgParams {
   characterScene?: import('../src/types/pipeline.js').CharacterScenePlan;
   animationPlan?: SceneAnimationPlan;
   animPhase?: number;
+  cleanPlateOnly?: boolean;
+}
+
+export function sanitizeRealisticScene(
+  raw: Partial<RealisticSceneBlueprint> | undefined,
+  accent: string,
+  sceneIndex = 0
+): RealisticSceneBlueprint {
+  const validEnvs = new Set<RealisticEnvironmentType>([
+    'architecture',
+    'heritage',
+    'cosmos',
+    'interior',
+    'landscape',
+    'laboratory',
+    'maritime',
+    'technology',
+  ]);
+  const validSettings = new Set([
+    'harbor',
+    'forest',
+    'palace',
+    'workshop',
+    'cosmos',
+    'classroom',
+    'city',
+    'temple',
+    'church',
+    'village',
+    'mountain',
+    'laboratory',
+  ]);
+  const validTimes = new Set(['dawn', 'day', 'golden-hour', 'night']);
+  const validLights = new Set<RealisticLightingStyle>([
+    'golden-sunbeams',
+    'candlelit-warm',
+    'moonlit-mist',
+    'studio-rim',
+    'cosmic-nebula',
+    'overcast-rain',
+  ]);
+  const validGrades = new Set<RealisticColorGrade>([
+    'kodak-warm',
+    'teal-amber',
+    'silver-noir',
+    'emerald-mist',
+  ]);
+  const validObjects = new Set([
+    'oil-lamp',
+    'church-altar',
+    'temple-gopuram',
+    'magic-aura',
+    'spirit-wisp',
+    'coconut-palm',
+    'houseboat',
+    'campfire',
+    'mountain-peak',
+    'rocket',
+    'planet-ringed',
+    'dna-helix',
+    'microscope',
+    'gear-machine',
+    'bookshelf',
+    'royal-throne',
+    'bridge-arch',
+    'banyan-tree',
+    'lightning-storm',
+    'spice-vessel',
+  ]);
+
+  const rawEnv = raw?.environmentType as RealisticEnvironmentType;
+  const environmentType: RealisticEnvironmentType = validEnvs.has(rawEnv)
+    ? rawEnv
+    : (['heritage', 'landscape', 'architecture', 'cosmos'][sceneIndex % 4] as RealisticEnvironmentType);
+
+  const rawSetting = raw?.setting as import('../src/types/pipeline.js').CharacterSetting;
+  const setting = validSettings.has(rawSetting || '')
+    ? rawSetting
+    : (environmentType === 'cosmos'
+        ? 'cosmos'
+        : environmentType === 'laboratory' || environmentType === 'technology'
+          ? 'laboratory'
+          : environmentType === 'maritime'
+            ? 'harbor'
+            : environmentType === 'architecture'
+              ? 'palace'
+              : 'forest');
+
+  const timeOfDay = (validTimes.has(raw?.timeOfDay || '') ? raw!.timeOfDay : 'golden-hour') as
+    | 'dawn'
+    | 'day'
+    | 'golden-hour'
+    | 'night';
+
+  const rawLight = raw?.lightingStyle as RealisticLightingStyle;
+  const lightingStyle: RealisticLightingStyle = validLights.has(rawLight)
+    ? rawLight
+    : timeOfDay === 'night'
+      ? setting === 'cosmos'
+        ? 'cosmic-nebula'
+        : 'moonlit-mist'
+      : 'golden-sunbeams';
+
+  const rawGrade = raw?.colorGrade as RealisticColorGrade;
+  const colorGrade: RealisticColorGrade = validGrades.has(rawGrade) ? rawGrade : 'teal-amber';
+
+  const storyObjects: import('../src/types/pipeline.js').SceneStoryObject[] = Array.isArray(raw?.storyObjects)
+    ? raw!.storyObjects
+        .slice(0, 4)
+        .filter((o) => o && typeof o === 'object' && validObjects.has(String(o.kind)))
+        .map((o, idx) => ({
+          kind: o.kind,
+          xNorm:
+            typeof o.xNorm === 'number' && Number.isFinite(o.xNorm)
+              ? Math.max(0.12, Math.min(0.88, o.xNorm))
+              : 0.28 + idx * 0.24,
+          yNorm:
+            typeof o.yNorm === 'number' && Number.isFinite(o.yNorm)
+              ? Math.max(0.24, Math.min(0.78, o.yNorm))
+              : 0.6,
+          scale:
+            typeof o.scale === 'number' && Number.isFinite(o.scale)
+              ? Math.max(0.75, Math.min(1.4, o.scale))
+              : 1.0,
+          color: accent,
+        }))
+    : [];
+
+  return {
+    environmentType,
+    setting,
+    timeOfDay,
+    lightingStyle,
+    colorGrade,
+    storyObjects,
+    focalSubject: typeof raw?.focalSubject === 'string' ? raw.focalSubject.slice(0, 140) : '',
+  };
 }
 
 export function sanitizeCharacterScene(
@@ -1760,8 +1898,8 @@ export function buildSceneKeyframeSvg(params: KeyframeSvgParams): string {
     colorPalette,
     artStyle = 'cinematic-film',
     stockImageDataUrl,
-    stockCredit,
     artisticSvgElements,
+    cleanPlateOnly = false,
   } = params;
 
   const width = aspectRatio === '16:9' ? 1280 : 720;
@@ -1794,7 +1932,7 @@ export function buildSceneKeyframeSvg(params: KeyframeSvgParams): string {
     : buildFallbackArtisticBackdrop(width, height, accent, bgSecondary, scene.sceneNumber);
 
   const aiVectorLayer = sanitizedAiArt
-    ? `<g transform="scale(${scaleX}, ${scaleY})" opacity="${hasPhoto ? '0.45' : '0.9'}">${sanitizedAiArt}</g>`
+    ? `<g transform="scale(${scaleX}, ${scaleY})" opacity="${hasPhoto ? '0.68' : '0.96'}">${sanitizedAiArt}</g>`
     : '';
 
   const styleWashLayer = buildPainterlyStyleOverlay(
@@ -1805,6 +1943,27 @@ export function buildSceneKeyframeSvg(params: KeyframeSvgParams): string {
     bgSecondary,
     accent
   );
+
+  if (cleanPlateOnly) {
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+  <defs>
+    <linearGradient id="baseBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="${bgPrimary}" />
+      <stop offset="100%" stop-color="${bgSecondary}" />
+    </linearGradient>
+    <radialGradient id="artGlow" cx="50%" cy="38%" r="68%">
+      <stop offset="0%" stop-color="${accent}" stop-opacity="0.2" />
+      <stop offset="100%" stop-color="${bgPrimary}" stop-opacity="0.48" />
+    </radialGradient>
+  </defs>
+  <rect width="${width}" height="${height}" fill="url(#baseBg)" />
+  ${photoLayer}
+  ${styleWashLayer}
+  <rect width="${width}" height="${height}" fill="url(#artGlow)" />
+  ${aiVectorLayer}
+</svg>`;
+  }
 
   // Clean lower-third typography
   const titleFontSize = aspectRatio === '16:9' ? 44 : 38;

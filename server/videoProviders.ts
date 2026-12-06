@@ -210,13 +210,25 @@ export async function generateSceneVideoClip(
       resolvedStillPath = null;
     }
   }
+  let resolvedSecondaryStillPath: string | null = null;
+  if (asset.secondaryStillImageFile) {
+    const candidate2 = path.join(runDir, asset.secondaryStillImageFile);
+    try {
+      await fs.access(candidate2);
+      resolvedSecondaryStillPath = candidate2;
+    } catch {
+      resolvedSecondaryStillPath = null;
+    }
+  }
   const hasStill = Boolean(resolvedStillPath);
+  const hasSecondaryStill = Boolean(resolvedSecondaryStillPath);
 
   const tmpStockPath = path.join(runDir, `stock_${nn}.bin`);
   const frameDir = path.join(runDir, `frames_${nn}`);
   const part3dPath = path.join(runDir, `part_${nn}_3d.mp4`);
   const partVidPath = path.join(runDir, `part_${nn}_vid.mp4`);
   const partStillPath = path.join(runDir, `part_${nn}_still.mp4`);
+  const partStill2Path = path.join(runDir, `part_${nn}_still2.mp4`);
 
   const xfade = 0.35;
   const renderedParts: Array<{ kind: '3d' | 'video' | 'still'; path: string; durationSec: number }> = [];
@@ -227,13 +239,14 @@ export async function generateSceneVideoClip(
       downloadedVideo = await downloadStockVideoFile(asset.stockVideoUrl, tmpStockPath);
     }
 
-    const plannedWithVideo = (has3d ? 1 : 0) + (downloadedVideo ? 1 : 0) + (hasStill ? 1 : 0);
+    const plannedWithVideo =
+      (has3d ? 1 : 0) + (downloadedVideo ? 1 : 0) + (hasStill ? 1 : 0) + (hasSecondaryStill ? 1 : 0);
     let vidPart: { kind: 'video'; path: string; durationSec: number } | null = null;
 
     if (downloadedVideo) {
       const targetVidDur =
         plannedWithVideo >= 3
-          ? Math.max(1.2, (durationSec + xfade * 2) * 0.32)
+          ? Math.max(1.2, (durationSec + xfade * 2) * 0.34)
           : plannedWithVideo === 2
             ? Math.max(1.2, (durationSec + xfade) * 0.46)
             : durationSec;
@@ -252,7 +265,7 @@ export async function generateSceneVideoClip(
       }
     }
 
-    const activeCount = (has3d ? 1 : 0) + (vidPart ? 1 : 0) + (hasStill ? 1 : 0);
+    const activeCount = (has3d ? 1 : 0) + (vidPart ? 1 : 0) + (hasStill ? 1 : 0) + (hasSecondaryStill ? 1 : 0);
     let char3dPart: { kind: '3d'; path: string; durationSec: number } | null = null;
     if (has3d && scene) {
       const target3dDur =
@@ -293,15 +306,12 @@ export async function generateSceneVideoClip(
 
     let stillPart: { kind: 'still'; path: string; durationSec: number } | null = null;
     if (hasStill && resolvedStillPath) {
-      const preCount = (char3dPart ? 1 : 0) + (vidPart ? 1 : 0) + 1;
-      let targetStillDur = durationSec;
-      if (preCount >= 3 && char3dPart && vidPart) {
-        targetStillDur = Math.max(1.2, durationSec + xfade * 2 - char3dPart.durationSec - vidPart.durationSec);
-      } else if (preCount === 2 && char3dPart) {
-        targetStillDur = Math.max(1.2, durationSec + xfade - char3dPart.durationSec);
-      } else if (preCount === 2 && vidPart) {
-        targetStillDur = Math.max(1.2, durationSec + xfade - vidPart.durationSec);
-      }
+      const targetStillDur =
+        activeCount >= 3
+          ? Math.max(1.2, (durationSec + xfade * 2) / activeCount)
+          : activeCount === 2
+            ? Math.max(1.2, (durationSec + xfade) * 0.5)
+            : durationSec;
 
       try {
         await renderMotionClip({
@@ -311,7 +321,7 @@ export async function generateSceneVideoClip(
           width,
           height,
           cameraMotion: asset.cameraMotion,
-          skipFade: preCount > 1,
+          skipFade: activeCount > 1,
         });
         stillPart = { kind: 'still', path: partStillPath, durationSec: targetStillDur };
       } catch {
@@ -319,9 +329,29 @@ export async function generateSceneVideoClip(
       }
     }
 
+    let still2Part: { kind: 'still'; path: string; durationSec: number } | null = null;
+    if (hasSecondaryStill && resolvedSecondaryStillPath) {
+      const targetStill2Dur = Math.max(1.2, (durationSec + xfade) / Math.max(2, activeCount));
+      try {
+        await renderMotionClip({
+          imagePath: resolvedSecondaryStillPath,
+          outputPath: partStill2Path,
+          durationSec: targetStill2Dur,
+          width,
+          height,
+          cameraMotion: asset.cameraMotion === 'zoom-in' ? 'pan-right' : 'zoom-in',
+          skipFade: activeCount > 1,
+        });
+        still2Part = { kind: 'still', path: partStill2Path, durationSec: targetStill2Dur };
+      } catch {
+        still2Part = null;
+      }
+    }
+
     if (char3dPart) renderedParts.push(char3dPart);
     if (vidPart) renderedParts.push(vidPart);
     if (stillPart) renderedParts.push(stillPart);
+    if (still2Part) renderedParts.push(still2Part);
 
     if (renderedParts.length >= 2) {
       await stitchSceneSubclipsWithXfade({
@@ -347,6 +377,7 @@ export async function generateSceneVideoClip(
     await fs.unlink(part3dPath).catch(() => {});
     await fs.unlink(partVidPath).catch(() => {});
     await fs.unlink(partStillPath).catch(() => {});
+    await fs.unlink(partStill2Path).catch(() => {});
   }
 
   const actualDuration = await probeMediaDuration(outputPath);

@@ -209,11 +209,12 @@ export function mountStatelessAgentRoutes(app: Express): void {
 
   app.post('/api/agents/script', async (req, res) => {
     try {
-      const { masterPlan, topic, urls, pdfBase64, sceneCount, language } = req.body as {
+      const { masterPlan, topic, urls, pdfBase64, factDb, sceneCount, language } = req.body as {
         masterPlan: MasterPlan;
         topic: string;
         urls: string[];
         pdfBase64?: string;
+        factDb?: import('../src/types/pipeline.js').FactEntry[];
         sceneCount: number;
         language?: unknown;
       };
@@ -226,6 +227,7 @@ export function mountStatelessAgentRoutes(app: Express): void {
         topic: topic || '',
         urls: urls || [],
         pdfBase64,
+        factDb,
         sceneCount: Math.max(2, Math.min(6, Number(sceneCount) || 4)),
         language: sanitizeVideoLanguage(language),
       });
@@ -238,9 +240,10 @@ export function mountStatelessAgentRoutes(app: Express): void {
 
   app.post('/api/agents/assets', async (req, res) => {
     try {
-      const { masterPlan, storyboard, aspectRatio, videoProvider } = req.body as {
+      const { masterPlan, storyboard, factDb, aspectRatio, videoProvider } = req.body as {
         masterPlan: MasterPlan;
         storyboard: StoryboardScene[];
+        factDb?: import('../src/types/pipeline.js').FactEntry[];
         aspectRatio: AspectRatio;
         videoProvider?: unknown;
       };
@@ -257,6 +260,7 @@ export function mountStatelessAgentRoutes(app: Express): void {
       const result = await statelessAssets({
         masterPlan,
         storyboard,
+        factDb,
         aspectRatio: aspectRatio === '9:16' ? '9:16' : '16:9',
         videoProvider: normalizedProvider,
       });

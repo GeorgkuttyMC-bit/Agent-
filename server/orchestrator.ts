@@ -14,6 +14,7 @@ import {
   type MasterPlan,
   type PipelineInputConfig,
   type PipelineRun,
+  type RealisticSceneBlueprint,
   type SceneAnimationPlan,
   type ScenePromptAsset,
   type StoryboardScene,
@@ -28,8 +29,8 @@ import {
   generateLiteContentWithFreeFallback,
   generateSpeechWithFreeFallback,
 } from './geminiClient.js';
-import { findArtisticStockImage, findFreeStockVideo } from './stockImages.js';
-import { sanitizeAnimationPlan, sanitizeCharacterScene } from './svgBuilder.js';
+import { findFreeStockVideo, findSubjectStockImages } from './stockImages.js';
+import { sanitizeAnimationPlan, sanitizeCharacterScene, sanitizeRealisticScene } from './svgBuilder.js';
 import { renderCinematicPosterPng, renderSceneKeyframePng } from './svgRenderer.ts';
 import { sanitizeExternalUrls } from './urlUtils.ts';
 import { generateSceneVideoClip } from './videoProviders.ts';
@@ -292,6 +293,7 @@ ${baseSourceSummary}
 Keep projectTitle, thesis, narrativeArc, and every directive strictly anchored to the user's subject and provided sources. Do not introduce unrelated tangents or meta commentary about AI or video production.
 
 Return JSON strictly matching the schema with clear, concrete directives for:
+- subjectKeywords: 5 to 8 canonical English proper nouns, landmark names, people, artifacts, or technical terms strictly defining this exact subject (even if output language is Malayalam or German, keep subjectKeywords in English so visual searches match accurately)
 - Research Agent (what facts, metrics, and verifiable claims directly about this subject to extract)
 - Script Agent (narrative arc, pacing, voice tone for ${input.voiceStyle} in ${langInfo.promptName})
 - Asset Agent (subject-specific visual art direction, color system, and motion prompt cues).`,
@@ -308,6 +310,10 @@ Return JSON strictly matching the schema with clear, concrete directives for:
               thesis: { type: Type.STRING },
               targetAudience: { type: Type.STRING },
               visualTone: { type: Type.STRING },
+              subjectKeywords: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
               narrativeArc: {
                 type: Type.ARRAY,
                 items: { type: Type.STRING },
@@ -322,7 +328,15 @@ Return JSON strictly matching the schema with clear, concrete directives for:
                 required: ['researchFocus', 'scriptTone', 'assetStyle'],
               },
             },
-            required: ['projectTitle', 'thesis', 'targetAudience', 'visualTone', 'narrativeArc', 'agentDirectives'],
+            required: [
+              'projectTitle',
+              'thesis',
+              'targetAudience',
+              'visualTone',
+              'subjectKeywords',
+              'narrativeArc',
+              'agentDirectives',
+            ],
         },
       },
     });
@@ -332,6 +346,7 @@ Return JSON strictly matching the schema with clear, concrete directives for:
       thesis: input.topic || 'Visual documentary synthesis.',
       targetAudience: 'General curious audience',
       visualTone: 'Clean editorial documentary',
+      subjectKeywords: input.topic ? [input.topic] : [],
       narrativeArc: Array.from({ length: input.sceneCount }, (_, i) => `Beat ${i + 1}`),
       agentDirectives: {
         researchFocus: 'Extract key verified facts and statistics.',
@@ -505,6 +520,14 @@ ${JSON.stringify(sources)}`,
 
     const runScriptAgent = async (): Promise<StoryboardScene[]> => {
       try {
+        const factsSummary =
+          run.factDb.length > 0
+            ? `\nVerified Subject Fact DB (anchor scenes directly to these facts):\n${run.factDb
+                .slice(0, 8)
+                .map((f) => `- [${f.id}] ${f.category}: ${f.claim} (${f.metricOrDetail})`)
+                .join('\n')}`
+            : '';
+        const subjectAnchorList = (masterPlan.subjectKeywords || []).join(', ');
         const scriptParts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
         if (pdfPart) scriptParts.push(pdfPart);
         scriptParts.push({
@@ -513,17 +536,18 @@ TARGET OUTPUT LANGUAGE: ${langInfo.promptName}
 Project Title: ${masterPlan.projectTitle}
 Thesis: ${masterPlan.thesis}
 Audience: ${masterPlan.targetAudience}
+Canonical Subject Entities: ${subjectAnchorList || masterPlan.projectTitle}
 Script Tone: ${masterPlan.agentDirectives.scriptTone}
 Narrative Arc Beats: ${masterPlan.narrativeArc.join(' -> ')}
 
 Source Context:
-${baseSourceSummary}
+${baseSourceSummary}${factsSummary}
 
 Rules for each scene:
-- STRICT SUBJECT FOCUS: Every scene's title, narration, onScreenCaption, keyStatLabel, keyStatValue, and visualDescription must contain ONLY content directly about this exact subject and its verified facts. Never add generic intros ("Welcome to this video", "Today we explore"), subscribe/outro filler, or off-topic metaphors.
+- STRICT SUBJECT FOCUS: Every scene's title, narration, onScreenCaption, keyStatLabel, keyStatValue, and visualDescription must contain ONLY content directly about this exact subject and its verified Fact DB entries. Never add generic intros ("Welcome to this video", "Today we explore"), subscribe/outro filler, or off-topic analogies.
 - Write title, narration, onScreenCaption (<= 65 chars), keyStatLabel, and keyStatValue strictly in ${langInfo.promptName}.
 - Keep narration crisp, natural, and idiomatic for spoken voiceover in ${langInfo.promptName} (~18 to 32 words per scene, 6-11 seconds spoken).
-- Write visualDescription and cameraDirection clearly in English so visual prompt builders depict the exact subject.`,
+- Write visualDescription and cameraDirection clearly in English naming exact places, people, mechanisms, or landmarks of this subject so realistic visual synthesis depicts the exact subject.`,
         });
 
         const scriptResp = await generateLiteContentWithFreeFallback({
@@ -599,6 +623,8 @@ Rules for each scene:
       artStyle?: ArtStyle;
       environmentEffect?: SceneAnimationPlan['environmentEffect'];
       animatedMotifs?: SceneAnimationPlan['animatedMotifs'];
+      artisticSvgElements?: string;
+      realisticScene?: Partial<RealisticSceneBlueprint>;
       videoQueries?: string[];
       stockQueries?: string[];
       characterScene?: Partial<CharacterScenePlan>;
@@ -634,6 +660,15 @@ Rules for each scene:
   Camera: ${s.cameraDirection}`
           )
           .join('\n\n');
+
+        const subjectKeywords = (masterPlan.subjectKeywords || []).filter(Boolean);
+        const factSummary =
+          run.factDb.length > 0
+            ? `\nVerified Subject Facts:\n${run.factDb
+                .slice(0, 8)
+                .map((f) => `- ${f.category}: ${f.claim} (${f.metricOrDetail})`)
+                .join('\n')}`
+            : '';
 
         const assetResp = is3dCharacterMode
           ? await generateLiteContentWithFreeFallback({
@@ -779,31 +814,41 @@ For each scene (1..${scenes.length}), return JSON matching the schema:
               },
             })
           : await generateLiteContentWithFreeFallback({
-              contents: `You are an AI Film Director & Generative Video Cinematographer.
-Design ${scenes.length} photorealistic, cinematic AI-generated video shots matching the EXACT content, subject, era, location, atmosphere, lighting, and camera motion of each scene below.
-Do NOT design cartoons or 3D puppets — craft live-action cinematic AI video direction, optical lens details, atmospheric motion, and exact visual stock-media queries!
+              contents: `You are an AI Film Director, Matte Painter & Generative Realistic Video Cinematographer.
+Design ${scenes.length} photorealistic, strictly on-subject AI-generated cinema shots matching the EXACT content, subject entities, era, location, lighting, and physical details of each scene below.
+Do NOT invent cartoon characters or unrelated B-roll — craft live-action realistic AI cinema direction, bespoke realistic layered SVG scene artwork, 3D PBR realistic environmental direction, and exact subject search queries!
 
 Project: ${masterPlan.projectTitle}
 Thesis: ${masterPlan.thesis}
+Canonical Subject Entities: ${subjectKeywords.join(', ') || masterPlan.projectTitle}
 Visual Tone: ${masterPlan.visualTone}
 Asset Style: ${masterPlan.agentDirectives.assetStyle}
-Aspect Ratio: ${input.aspectRatio}
+Aspect Ratio: ${input.aspectRatio}${factSummary}
 
 Scenes:
 ${sceneListText}
 
 For each scene (1..${scenes.length}), return JSON matching the schema:
-- masterPrompt: hyper-detailed cinematic AI video generation prompt (lens mm, lighting, physical motion, environment texture, color grade, subject action matching this exact scene)
-- negativePrompt: clean AI video negative prompt (e.g. "blurry, watermark, low-res, distorted faces, jitter, text artifacts")
+- masterPrompt: hyper-detailed photorealistic live-action AI video generation prompt naming exact subject landmarks/objects, optical lens mm, volumetric lighting, physical motion, and natural textures
+- negativePrompt: clean AI video negative prompt ("cartoon, anime, blurry, watermark, low-res, distorted, jitter, off-topic")
 - cameraMotion: "zoom-in" | "zoom-out" | "pan-left" | "pan-right" | "drift"
-- lightingMood: concise cinematic lighting description (e.g. "Golden hour anamorphic backlight", "Cool volumetric moonlight")
-- colorPalette: exactly 3 hex colors [deepBackgroundHex, secondarySurfaceHex, vibrantAccentHex] matching this scene's cinematic color grade
+- lightingMood: concise realistic cinematic lighting description
+- colorPalette: exactly 3 hex colors [deepBackgroundHex, secondarySurfaceHex, vibrantAccentHex] matching this scene's realistic film grade
 - layoutVariant: "editorial-split" | "metric-spotlight" | "timeline-frame" | "quote-card" | "diagram-grid"
-- artStyle: "cinematic-film" | "oil-painting" | "watercolor-wash" | "mythic-glow" | "editorial-duo" | "noir-etching"
-- environmentEffect: choose the exact atmospheric particles matching the scene ("mist-drift" | "rain-streaks" | "ember-sparks" | "fireflies" | "starfield" | "water-ripples" | "sunbeams" | "circuit-pulses")
-- animatedMotifs: 2 to 4 subtle atmospheric bokeh/glow accents in 1280x720 coordinates matching the scene (shape: "circle"|"ellipse", cx: 0..1280, cy: 0..720, r, rx, ry, fill hex, opacity 0.12..0.45, motion: "float"|"sway"|"orbit"|"rise"|"glide-x"|"pulse", amplitude: 12..50)
-- videoQueries: 3 specific English Wikimedia Commons / NASA video search phrases explicitly naming the subject, landmark, or technology in this scene (never generic terms like "ocean", "forest", "city", "light", or "abstract")
-- stockQueries: 3 specific English Wikimedia Commons / Wikipedia photography or archival image search phrases explicitly naming the exact subject of this scene`,
+- artStyle: "cinematic-film" (prefer "cinematic-film" for realistic video)
+- environmentEffect: choose exact atmospheric physics ("mist-drift" | "rain-streaks" | "ember-sparks" | "fireflies" | "starfield" | "water-ripples" | "sunbeams" | "circuit-pulses")
+- animatedMotifs: 2 to 3 subtle atmospheric depth-of-field bokeh/light glow circles in 1280x720 coordinates (shape: "circle"|"ellipse", cx: 0..1280, cy: 0..720, r, rx, ry, fill hex, opacity 0.12..0.38, motion: "float"|"sway"|"orbit"|"rise"|"glide-x"|"pulse", amplitude: 10..40)
+- artisticSvgElements: A string of 14 to 22 clean SVG primitives (<path>, <polygon>, <rect>, <ellipse>, <circle>, <line>) in 1280x720 coordinates (ONLY attributes d, points, cx, cy, r, rx, ry, x, y, width, height, x1, y1, x2, y2, fill, stroke, stroke-width, opacity, fill-opacity, stroke-opacity; NO <defs> or url()) forming a detailed, realistic architectural/landscape/object illustration of THIS EXACT SCENE'S SUBJECT with depth shadows and highlights!
+- realisticScene:
+  - environmentType: "architecture" | "heritage" | "cosmos" | "interior" | "landscape" | "laboratory" | "maritime" | "technology"
+  - setting: "harbor" | "forest" | "palace" | "workshop" | "cosmos" | "classroom" | "city" | "temple" | "church" | "village" | "mountain" | "laboratory"
+  - timeOfDay: "dawn" | "day" | "golden-hour" | "night"
+  - lightingStyle: "golden-sunbeams" | "candlelit-warm" | "moonlit-mist" | "studio-rim" | "cosmic-nebula" | "overcast-rain"
+  - colorGrade: "kodak-warm" | "teal-amber" | "silver-noir" | "emerald-mist"
+  - storyObjects: 2 to 4 realistic physical props/landmarks strictly matching this scene from ["oil-lamp","church-altar","temple-gopuram","magic-aura","spirit-wisp","coconut-palm","houseboat","campfire","mountain-peak","rocket","planet-ringed","dna-helix","microscope","gear-machine","bookshelf","royal-throne","bridge-arch","banyan-tree","lightning-storm","spice-vessel"] with xNorm (0.12..0.88), yNorm (0.25..0.78), scale (0.8..1.35)
+  - focalSubject: concise English description of the exact physical focal subject in this shot
+- videoQueries: 3 specific English Wikimedia Commons / NASA video search phrases explicitly naming the subject, landmark, or mechanism in this scene (NEVER generic terms like "ocean", "forest", "city", "light", or "abstract")
+- stockQueries: 3 specific English Wikimedia Commons / Wikipedia photography phrases explicitly naming the exact subject entity, monument, person, or artifact of this scene`,
               config: {
                 responseMimeType: 'application/json',
                 responseSchema: {
@@ -823,6 +868,7 @@ For each scene (1..${scenes.length}), return JSON matching the schema:
                       layoutVariant: { type: Type.STRING },
                       artStyle: { type: Type.STRING },
                       environmentEffect: { type: Type.STRING },
+                      artisticSvgElements: { type: Type.STRING },
                       animatedMotifs: {
                         type: Type.ARRAY,
                         items: {
@@ -841,6 +887,38 @@ For each scene (1..${scenes.length}), return JSON matching the schema:
                           },
                           required: ['shape', 'cx', 'cy', 'motion'],
                         },
+                      },
+                      realisticScene: {
+                        type: Type.OBJECT,
+                        properties: {
+                          environmentType: { type: Type.STRING },
+                          setting: { type: Type.STRING },
+                          timeOfDay: { type: Type.STRING },
+                          lightingStyle: { type: Type.STRING },
+                          colorGrade: { type: Type.STRING },
+                          focalSubject: { type: Type.STRING },
+                          storyObjects: {
+                            type: Type.ARRAY,
+                            items: {
+                              type: Type.OBJECT,
+                              properties: {
+                                kind: { type: Type.STRING },
+                                xNorm: { type: Type.NUMBER },
+                                yNorm: { type: Type.NUMBER },
+                                scale: { type: Type.NUMBER },
+                              },
+                              required: ['kind', 'xNorm', 'yNorm'],
+                            },
+                          },
+                        },
+                        required: [
+                          'environmentType',
+                          'setting',
+                          'timeOfDay',
+                          'lightingStyle',
+                          'colorGrade',
+                          'storyObjects',
+                        ],
                       },
                       videoQueries: {
                         type: Type.ARRAY,
@@ -861,6 +939,8 @@ For each scene (1..${scenes.length}), return JSON matching the schema:
                       'layoutVariant',
                       'artStyle',
                       'environmentEffect',
+                      'artisticSvgElements',
+                      'realisticScene',
                       'videoQueries',
                       'stockQueries',
                     ],
@@ -882,12 +962,9 @@ For each scene (1..${scenes.length}), return JSON matching the schema:
     };
 
     const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-    const researchPromise = runResearchAgent();
-    const scenes = await pause(1200).then(() => runScriptAgent());
-    const [, promptSpecs] = await Promise.all([
-      researchPromise,
-      pause(800).then(() => runAssetPromptAgent(scenes)),
-    ]);
+    await runResearchAgent();
+    const scenes = await pause(900).then(() => runScriptAgent());
+    const promptSpecs = await pause(800).then(() => runAssetPromptAgent(scenes));
 
     // Render high-res artistic / 3D character PNG plates + resolve stock video clips & still images
     const validMotions = new Set(['zoom-in', 'zoom-out', 'pan-left', 'pan-right', 'drift']);
@@ -953,6 +1030,9 @@ For each scene (1..${scenes.length}), return JSON matching the schema:
         const characterScene = is3dCharacterMode
           ? sanitizeCharacterScene(spec?.characterScene, palette[2], i)
           : undefined;
+        const realisticScene = !is3dCharacterMode
+          ? sanitizeRealisticScene(spec?.realisticScene, palette[2], i)
+          : undefined;
 
         const settingMediaHints: Record<string, string> = {
           church: 'church candle interior',
@@ -971,30 +1051,43 @@ For each scene (1..${scenes.length}), return JSON matching the schema:
         const settingFallback = is3dCharacterMode
           ? (characterScene?.setting && settingMediaHints[characterScene.setting]) || masterPlan.projectTitle
           : undefined;
-        const subjectAnchors = [masterPlan.projectTitle, input.topic || '', scene.title, sceneDescKeywords].filter(Boolean);
+        const subjectKeywords = (masterPlan.subjectKeywords || []).filter(Boolean);
+        const subjectAnchors = [
+          masterPlan.projectTitle,
+          input.topic || '',
+          ...subjectKeywords,
+          scene.title,
+          sceneDescKeywords,
+        ].filter(Boolean);
 
-        const [stockVideo, stockMatch] = await Promise.all([
+        const [stockVideo, stockMatches] = await Promise.all([
           findFreeStockVideo({
             queries: [
               ...(Array.isArray(spec?.videoQueries) ? spec.videoQueries : []),
               ...(Array.isArray(spec?.stockQueries) ? spec.stockQueries : []),
+              ...subjectKeywords.slice(0, 2),
               sceneDescKeywords,
             ],
             fallbackQuery: settingFallback,
             subjectAnchors,
             usedVideoUrls,
           }),
-          findArtisticStockImage({
+          findSubjectStockImages({
             queries: [
               ...(Array.isArray(spec?.stockQueries) ? spec.stockQueries : []),
+              ...subjectKeywords.slice(0, 2),
               sceneDescKeywords,
             ],
             fallbackQuery: settingFallback,
             subjectAnchors,
             preferFineArt,
             usedUrls: usedImageUrls,
+            maxResults: is3dCharacterMode ? 1 : 2,
           }),
         ]);
+
+        const stockMatch = stockMatches[0] ?? null;
+        const secondaryMatch = stockMatches[1] ?? null;
 
         await renderSceneKeyframePng({
           scene,
@@ -1004,19 +1097,17 @@ For each scene (1..${scenes.length}), return JSON matching the schema:
           layoutVariant,
           artStyle,
           stockImageDataUrl: is3dCharacterMode ? undefined : stockMatch?.dataUrl,
-          stockCredit: is3dCharacterMode
-            ? '3D Animated Character Scene'
-            : stockVideo
-              ? stockVideo.credit
-              : stockMatch?.credit || 'AI Generated Video',
+          artisticSvgElements: spec?.artisticSvgElements,
           characterScene,
           animationPlan,
           outputPath: path.join(runDir, keyframeFile),
         });
 
         let stillImageFile: string | undefined;
+        let secondaryStillImageFile: string | undefined;
         let stockImageUrl: string | undefined;
-        if (is3dCharacterMode && stockMatch?.dataUrl) {
+        let secondaryStockImageUrl: string | undefined;
+        if (stockMatch?.dataUrl) {
           stillImageFile = `still_${String(scene.sceneNumber).padStart(2, '0')}.png`;
           await renderSceneKeyframePng({
             scene,
@@ -1026,11 +1117,29 @@ For each scene (1..${scenes.length}), return JSON matching the schema:
             layoutVariant,
             artStyle,
             stockImageDataUrl: stockMatch.dataUrl,
-            stockCredit: stockMatch.credit,
+            artisticSvgElements: spec?.artisticSvgElements,
             animationPlan,
+            cleanPlateOnly: !is3dCharacterMode,
             outputPath: path.join(runDir, stillImageFile),
           });
           stockImageUrl = `/api/runs/${encodeURIComponent(run.runId)}/files/${stillImageFile}`;
+        }
+        if (!is3dCharacterMode && secondaryMatch?.dataUrl) {
+          secondaryStillImageFile = `still2_${String(scene.sceneNumber).padStart(2, '0')}.png`;
+          await renderSceneKeyframePng({
+            scene,
+            projectTitle: masterPlan.projectTitle,
+            aspectRatio: input.aspectRatio,
+            colorPalette: palette,
+            layoutVariant,
+            artStyle,
+            stockImageDataUrl: secondaryMatch.dataUrl,
+            artisticSvgElements: spec?.artisticSvgElements,
+            animationPlan,
+            cleanPlateOnly: true,
+            outputPath: path.join(runDir, secondaryStillImageFile),
+          });
+          secondaryStockImageUrl = `/api/runs/${encodeURIComponent(run.runId)}/files/${secondaryStillImageFile}`;
         }
 
         const castNames =
@@ -1079,16 +1188,19 @@ For each scene (1..${scenes.length}), return JSON matching the schema:
           layoutVariant,
           artStyle,
           characterScene,
+          realisticScene,
           stockQuery: stockMatch?.queryUsed || spec?.stockQueries?.[0],
           stockCredit: is3dCharacterMode
             ? stockMatch?.credit
               ? `3D Characters + ${stockMatch.credit}`
               : '3D Animated Character Scene'
-            : stockMatch?.credit || 'AI Generated Video',
+            : stockMatch?.credit || 'AI Generated Realistic Cinema',
           stockSourceTitle: stockMatch?.title,
           stockSourceUrl: stockMatch?.sourceUrl,
           stockImageUrl,
+          secondaryStockImageUrl,
           stillImageFile,
+          secondaryStillImageFile,
           stockVideoUrl: stockVideo?.videoUrl,
           stockVideoTitle: stockVideo?.title,
           stockVideoPageUrl: stockVideo?.pageUrl,

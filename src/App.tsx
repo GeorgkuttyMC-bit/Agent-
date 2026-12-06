@@ -377,6 +377,7 @@ export default function App() {
             topic: payload.topic,
             urls,
             pdfBase64,
+            factDb: researchData.factDb,
             sceneCount: payload.sceneCount,
             language: payload.language,
           }),
@@ -406,6 +407,7 @@ export default function App() {
           body: JSON.stringify({
             masterPlan,
             storyboard,
+            factDb: researchData.factDb,
             aspectRatio: payload.aspectRatio,
             videoProvider: payload.videoProvider,
           }),

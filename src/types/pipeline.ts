@@ -97,6 +97,7 @@ export interface MasterPlan {
   thesis: string;
   targetAudience: string;
   visualTone: string;
+  subjectKeywords?: string[];
   narrativeArc: string[];
   agentDirectives: {
     researchFocus: string;
@@ -295,6 +296,36 @@ export interface SceneAnimationPlan {
   animatedMotifs: AnimatedVectorMotif[];
 }
 
+export type RealisticEnvironmentType =
+  | 'architecture'
+  | 'heritage'
+  | 'cosmos'
+  | 'interior'
+  | 'landscape'
+  | 'laboratory'
+  | 'maritime'
+  | 'technology';
+
+export type RealisticLightingStyle =
+  | 'golden-sunbeams'
+  | 'candlelit-warm'
+  | 'moonlit-mist'
+  | 'studio-rim'
+  | 'cosmic-nebula'
+  | 'overcast-rain';
+
+export type RealisticColorGrade = 'kodak-warm' | 'teal-amber' | 'silver-noir' | 'emerald-mist';
+
+export interface RealisticSceneBlueprint {
+  environmentType: RealisticEnvironmentType;
+  setting: CharacterSetting;
+  timeOfDay: 'dawn' | 'day' | 'golden-hour' | 'night';
+  lightingStyle: RealisticLightingStyle;
+  colorGrade: RealisticColorGrade;
+  storyObjects: SceneStoryObject[];
+  focalSubject: string;
+}
+
 export interface ScenePromptAsset {
   sceneNumber: number;
   masterPrompt: string;
@@ -318,17 +349,21 @@ export interface ScenePromptAsset {
   layoutVariant: LayoutVariant;
   artStyle?: ArtStyle;
   characterScene?: CharacterScenePlan;
+  realisticScene?: RealisticSceneBlueprint;
   stockQuery?: string;
   stockCredit?: string;
   stockSourceTitle?: string;
   stockSourceUrl?: string;
   stockImageUrl?: string;
+  secondaryStockImageUrl?: string;
   stillImageFile?: string;
+  secondaryStillImageFile?: string;
   stockVideoUrl?: string;
   stockVideoTitle?: string;
   stockVideoPageUrl?: string;
   stockVideoCredit?: string;
   animationPlan?: SceneAnimationPlan;
+  aiArtworkUrl?: string;
   keyframeUrl: string;
   keyframeFile: string;
 }

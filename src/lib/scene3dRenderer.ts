@@ -12,7 +12,7 @@ import type {
   SceneStoryObject,
   StoryboardScene,
 } from '../types/pipeline';
-import { drawEnvironmentEffect, hexToRgba } from './canvasEffects';
+import { drawEnvironmentEffect, drawRealisticCinemaPass, hexToRgba } from './canvasEffects';
 
 // Pre-allocated math helpers (zero GC inside animation loop)
 const _camPos = new THREE.Vector3();
@@ -1546,11 +1546,13 @@ export function createScene3dController(params: {
 }): Scene3dController {
   const { scene, asset, width, height, aspectRatio } = params;
   const accent = sanitizeColorHex(asset.colorPalette?.[2], '#F59E0B');
+  const realistic = asset.realisticScene;
+  const isRealisticEnvOnly = !asset.characterScene && Boolean(realistic);
   const plan: CharacterScenePlan = asset.characterScene || {
-    drawingStyle: 'stylized-pbr',
-    setting: 'palace',
-    timeOfDay: 'golden-hour',
-    storyObjects: [],
+    drawingStyle: 'cinematic-cgi',
+    setting: realistic?.setting || 'palace',
+    timeOfDay: realistic?.timeOfDay || 'golden-hour',
+    storyObjects: realistic?.storyObjects || [],
     characters: [],
   };
   const style = normalize3dStyle(plan.drawingStyle);
@@ -1717,6 +1719,19 @@ export function createScene3dController(params: {
       // 6. Render WebGL Frame -> Composite onto Output 2D Canvas
       renderer.render(threeScene, camera);
       ctx.drawImage(renderer.domElement, 0, 0, width, height);
+
+      if (isRealisticEnvOnly) {
+        drawRealisticCinemaPass({
+          ctx,
+          width,
+          height,
+          progress: p,
+          accentColor: accent,
+          lightingStyle: realistic?.lightingStyle,
+          colorGrade: realistic?.colorGrade,
+          seed: scene.sceneNumber,
+        });
+      }
 
       // 7. Project 3D character head world positions to 2D HUD for speech cues
       const speechCues: Array<{ text: string; screenX: number; screenY: number }> = [];
