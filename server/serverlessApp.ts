@@ -30,11 +30,18 @@ export function getServerlessCapabilities(): ServerCapabilities {
     ffmpegAvailable: false,
     serverlessMode: true,
     providers: {
+      higgsfield: {
+        available: true,
+        label: 'Higgsfield-Style Cinema AI (Free LTX-Video)',
+        freeTier: 'Free · Open AI',
+        webUrl: 'https://higgsfield.ai',
+        note: 'Free open-weights LTX-Video AI diffusion + Higgsfield camera presets + 3D PBR & cinema canvas fallback',
+      },
       'ai-generated': {
         available: true,
         label: 'AI Generated Video',
         freeTier: 'Free · Built-in',
-        note: 'Automatic AI cinematic video synthesis + free stock video + photographic stills + 1s poster intro',
+        note: 'Automatic LTX-Video AI diffusion + free stock video + photographic stills + 1s poster intro',
       },
       haiper: {
         available: true,

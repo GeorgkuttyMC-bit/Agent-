@@ -686,7 +686,7 @@ Scenes:
 ${sceneListText}
 
 For each scene (1..${scenes.length}), return JSON matching the schema:
-- cameraMotion: "zoom-in" | "zoom-out" | "pan-left" | "pan-right" | "drift"
+- cameraMotion: "dolly-zoom" | "orbit-360" | "crane-up" | "crash-zoom" | "bullet-time" | "handheld-cinema" | "zoom-in" | "zoom-out" | "pan-left" | "pan-right" | "drift"
 - layoutVariant: "editorial-split" | "metric-spotlight" | "timeline-frame" | "quote-card" | "diagram-grid"
 - artStyle: "cinematic-film" | "oil-painting" | "watercolor-wash" | "mythic-glow" | "editorial-duo" | "noir-etching"
 - environmentEffect: choose the exact atmosphere matching the scene ("mist-drift" | "rain-streaks" | "ember-sparks" | "fireflies" | "starfield" | "water-ripples" | "sunbeams" | "circuit-pulses")
@@ -831,7 +831,7 @@ ${sceneListText}
 For each scene (1..${scenes.length}), return JSON matching the schema:
 - masterPrompt: hyper-detailed photorealistic live-action AI video generation prompt naming exact subject landmarks/objects, optical lens mm, volumetric lighting, physical motion, and natural textures
 - negativePrompt: clean AI video negative prompt ("cartoon, anime, blurry, watermark, low-res, distorted, jitter, off-topic")
-- cameraMotion: "zoom-in" | "zoom-out" | "pan-left" | "pan-right" | "drift"
+- cameraMotion: "dolly-zoom" | "orbit-360" | "crane-up" | "crash-zoom" | "bullet-time" | "handheld-cinema" | "zoom-in" | "zoom-out" | "pan-left" | "pan-right" | "drift" (choose the best cinematic camera preset for this scene's action)
 - lightingMood: concise realistic cinematic lighting description
 - colorPalette: exactly 3 hex colors [deepBackgroundHex, secondarySurfaceHex, vibrantAccentHex] matching this scene's realistic film grade
 - layoutVariant: "editorial-split" | "metric-spotlight" | "timeline-frame" | "quote-card" | "diagram-grid"
@@ -967,7 +967,19 @@ For each scene (1..${scenes.length}), return JSON matching the schema:
     const promptSpecs = await pause(800).then(() => runAssetPromptAgent(scenes));
 
     // Render high-res artistic / 3D character PNG plates + resolve stock video clips & still images
-    const validMotions = new Set(['zoom-in', 'zoom-out', 'pan-left', 'pan-right', 'drift']);
+    const validMotions = new Set([
+      'zoom-in',
+      'zoom-out',
+      'pan-left',
+      'pan-right',
+      'drift',
+      'dolly-zoom',
+      'orbit-360',
+      'crane-up',
+      'crash-zoom',
+      'bullet-time',
+      'handheld-cinema',
+    ]);
     const validVariants = new Set([
       'editorial-split',
       'metric-spotlight',
@@ -995,10 +1007,13 @@ For each scene (1..${scenes.length}), return JSON matching the schema:
           spec?.colorPalette?.[1] || '#172033',
           spec?.colorPalette?.[2] || '#F59E0B',
         ];
+        const fallbackMotions: ScenePromptAsset['cameraMotion'][] = is3dCharacterMode
+          ? ['zoom-in', 'pan-right', 'orbit-360', 'crane-up', 'drift']
+          : ['dolly-zoom', 'orbit-360', 'crane-up', 'handheld-cinema', 'zoom-in'];
         const cameraMotion =
           spec && validMotions.has(spec.cameraMotion)
             ? spec.cameraMotion
-            : (['zoom-in', 'pan-right', 'zoom-out', 'pan-left', 'drift'][i % 5] as ScenePromptAsset['cameraMotion']);
+            : fallbackMotions[i % fallbackMotions.length];
         const layoutVariant =
           spec && validVariants.has(spec.layoutVariant)
             ? spec.layoutVariant
@@ -1151,6 +1166,7 @@ For each scene (1..${scenes.length}), return JSON matching the schema:
 
         const providerPrompts = is3dCharacterMode
           ? {
+              higgsfield: `Higgsfield Cinema Studio [Camera: ${cameraMotion}] 3D CGI scene, ${corePrompt}, cast: ${castNames}, ${lighting}, 35mm anamorphic lens`,
               blender: `Blender 3D animation (${scene.targetDurationSec}s): rig & animate ${castNames} inside a ${settingLabel} 3D environment (${styleLabel}, EEVEE/Cycles PBR lighting, ${cameraMotion} camera). Scene cue: ${corePrompt}`,
               blockbench: `Blockbench 3D low-poly scene: model stylized ${castNames} with 3D props in ${settingLabel}, keyframe bone rigs for ${scene.cameraDirection} (${styleLabel}).`,
               spline: `Spline 3D interactive scene: compose 3D characters (${castNames}) and glowing volumetric landmarks in ${settingLabel} backdrop with smooth ${cameraMotion} camera orbit.`,
@@ -1164,7 +1180,8 @@ For each scene (1..${scenes.length}), return JSON matching the schema:
               kling: `3D animated documentary film shot, ${corePrompt}, ${scene.cameraDirection}`,
             }
           : {
-              ltx: `LTX Studio AI Video (${scene.targetDurationSec}s, ${input.aspectRatio}): ${corePrompt}. Camera: ${cameraMotion} (${scene.cameraDirection}). Lighting: ${lighting}. Ultra-clean 24fps film motion, shallow depth of field.`,
+              higgsfield: `Higgsfield Cinema Studio [Camera Preset: ${cameraMotion}] (${scene.targetDurationSec}s, ${input.aspectRatio}): ${corePrompt}. Optics: 35mm anamorphic f/1.4, Kodak film grain, ${lighting}. Motion: ${scene.cameraDirection}.`,
+              ltx: `LTX Studio / Open LTX-Video (${scene.targetDurationSec}s, ${input.aspectRatio}): ${corePrompt}. Camera: ${cameraMotion} (${scene.cameraDirection}). Lighting: ${lighting}. Ultra-clean 24fps film motion, shallow depth of field.`,
               haiper: `Cinematic photorealistic AI video, 35mm anamorphic lens, ${corePrompt}, natural physical motion, ${lighting}, smooth ${cameraMotion} camera`,
               pixverse: `High-realism AI film sequence, ${corePrompt}, rich atmospheric depth, ${lighting}, fluid camera movement (${scene.cameraDirection})`,
               pika: `Photorealistic cinematic AI video shot, ${corePrompt}, ${lighting} -camera ${cameraMotion}`,

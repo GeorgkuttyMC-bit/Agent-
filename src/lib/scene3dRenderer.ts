@@ -1624,6 +1624,7 @@ export function createScene3dController(params: {
     renderer.compile(threeScene, camera);
   }
 
+  const baseFov = aspectRatio === '16:9' ? 42 : 52;
   const baseDist = aspectRatio === '16:9' ? 7.2 : 8.6;
   const camMotion: CameraMotion = asset.cameraMotion || 'zoom-in';
 
@@ -1632,9 +1633,44 @@ export function createScene3dController(params: {
       const p = clamp(progress, 0, 1);
       const eased = easeInOutSine(p);
       const theta = p * Math.PI * 2;
+      let targetFov = baseFov;
 
-      // 1. Update 3D Camera Motion
+      // 1. Update 3D Camera Motion (standard + Higgsfield Cinema presets)
       switch (camMotion) {
+        case 'dolly-zoom': {
+          // Vertigo effect: camera dollies forward while optical FOV widens inversely
+          _camPos.set(lerp(-0.15, 0.15, eased), 2.15, lerp(baseDist * 1.18, baseDist * 0.58, eased));
+          targetFov = lerp(baseFov - 10, baseFov + 18, eased);
+          break;
+        }
+        case 'orbit-360': {
+          const arc = lerp(-0.68, 0.68, eased);
+          const radius = baseDist * 0.92;
+          _camPos.set(Math.sin(arc) * radius, lerp(2.35, 2.05, eased), Math.cos(arc) * radius - 0.35);
+          break;
+        }
+        case 'crane-up':
+          _camPos.set(lerp(-0.5, 0.4, eased), lerp(1.25, 4.35, eased), lerp(baseDist * 0.84, baseDist * 1.12, eased));
+          break;
+        case 'crash-zoom': {
+          const snap = p < 0.25 ? Math.pow(p / 0.25, 2.2) : 1.0;
+          _camPos.set(0, lerp(2.35, 1.9, snap), lerp(baseDist * 1.16, baseDist * 0.62, snap));
+          targetFov = lerp(baseFov, baseFov - 8, snap);
+          break;
+        }
+        case 'bullet-time': {
+          const arc = lerp(-0.92, 0.92, p);
+          const radius = baseDist * 0.84;
+          _camPos.set(Math.sin(arc) * radius, 2.18 + Math.sin(p * Math.PI) * 0.35, Math.cos(arc) * radius - 0.25);
+          break;
+        }
+        case 'handheld-cinema':
+          _camPos.set(
+            Math.sin(theta * 2.4) * 0.24 + lerp(-0.25, 0.25, eased),
+            2.12 + Math.sin(theta * 3.7) * 0.08,
+            baseDist * 0.88 + Math.cos(theta * 1.8) * 0.18
+          );
+          break;
         case 'zoom-out':
           _camPos.set(lerp(-0.4, 0.2, eased), lerp(2.1, 2.7, eased), lerp(baseDist * 0.78, baseDist * 1.08, eased));
           break;
@@ -1655,6 +1691,10 @@ export function createScene3dController(params: {
         default:
           _camPos.set(lerp(-0.35, 0.35, eased), lerp(2.45, 1.95, eased), lerp(baseDist * 1.04, baseDist * 0.76, eased));
           break;
+      }
+      if (Math.abs(camera.fov - targetFov) > 0.05) {
+        camera.fov = targetFov;
+        camera.updateProjectionMatrix();
       }
       _lookAt.set(0, 1.35, -0.35);
       camera.position.copy(_camPos);

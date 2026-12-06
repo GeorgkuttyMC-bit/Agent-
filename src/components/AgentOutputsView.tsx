@@ -13,6 +13,7 @@ interface AgentOutputsViewProps {
 
 const PROMPT_ENGINES = [
   'master',
+  'higgsfield',
   'ltx',
   'haiper',
   'pixverse',
@@ -29,6 +30,7 @@ type PromptEngine = (typeof PROMPT_ENGINES)[number];
 
 const ENGINE_LABELS: Record<PromptEngine, string> = {
   master: 'Master',
+  higgsfield: 'Higgsfield AI',
   blender: 'Blender 3D',
   blockbench: 'Blockbench 3D',
   spline: 'Spline 3D',
@@ -36,7 +38,7 @@ const ENGINE_LABELS: Record<PromptEngine, string> = {
   threejs: 'Three.js',
   haiper: 'Haiper AI',
   pixverse: 'PixVerse',
-  ltx: 'LTX Studio',
+  ltx: 'LTX-Video',
   pika: 'Pika',
   hailuo: 'Hailuo AI',
   kling: 'Kling AI',
@@ -48,7 +50,9 @@ export function AgentOutputsView({ run, initialTab = 'research', onUpdateScene }
   const is3dRun = ['character-3d', 'blender', 'blockbench', 'spline', 'mixamo', 'threejs'].includes(
     run.input.videoProvider
   );
-  const [promptEngine, setPromptEngine] = useState<PromptEngine>(is3dRun ? 'blender' : 'ltx');
+  const [promptEngine, setPromptEngine] = useState<PromptEngine>(
+    is3dRun ? 'blender' : run.input.videoProvider === 'higgsfield' ? 'higgsfield' : 'ltx'
+  );
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const [editingScene, setEditingScene] = useState<number | null>(null);
@@ -340,6 +344,12 @@ export function AgentOutputsView({ run, initialTab = 'research', onUpdateScene }
                             onChange={(e) => setDraftMotion(e.target.value as CameraMotion)}
                             className="w-full rounded-lg border border-[#2C3344] bg-[#0D1016] px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-blue-500"
                           >
+                            <option value="dolly-zoom">Dolly Zoom (Vertigo)</option>
+                            <option value="orbit-360">Orbit 360° Arc</option>
+                            <option value="crane-up">Crane Up Reveal</option>
+                            <option value="crash-zoom">Crash Zoom</option>
+                            <option value="bullet-time">Bullet Time</option>
+                            <option value="handheld-cinema">Handheld 35mm Cinema</option>
                             <option value="zoom-in">Zoom In</option>
                             <option value="zoom-out">Zoom Out</option>
                             <option value="pan-right">Pan Right</option>

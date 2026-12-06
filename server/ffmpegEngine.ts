@@ -56,6 +56,22 @@ export async function renderMotionClip(params: MotionClipParams): Promise<void> 
   const upscaleW = Math.round(width * 1.25);
   let zoomExpr = '';
   switch (cameraMotion) {
+    case 'dolly-zoom':
+      zoomExpr = `zoompan=z='1.06+0.14*(on/${totalFrames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)-ih*0.02*(on/${totalFrames})':d=${totalFrames}:s=${width}x${height}:fps=${fps}`;
+      break;
+    case 'orbit-360':
+    case 'bullet-time':
+      zoomExpr = `zoompan=z='1.12+0.04*sin(on*0.04)':x='(iw-iw/zoom)*(0.5+0.42*sin(on/${totalFrames}*PI*1.2))':y='ih/2-(ih/zoom/2)':d=${totalFrames}:s=${width}x${height}:fps=${fps}`;
+      break;
+    case 'crane-up':
+      zoomExpr = `zoompan=z='1.14-0.08*(on/${totalFrames})':x='iw/2-(iw/zoom/2)':y='(ih-ih/zoom)*(1-on/${totalFrames})':d=${totalFrames}:s=${width}x${height}:fps=${fps}`;
+      break;
+    case 'crash-zoom':
+      zoomExpr = `zoompan=z='min(1.24,1.02+0.22*min(1,on/(${Math.max(8, Math.round(totalFrames * 0.28))})))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${totalFrames}:s=${width}x${height}:fps=${fps}`;
+      break;
+    case 'handheld-cinema':
+      zoomExpr = `zoompan=z='1.10':x='(iw-iw/zoom)*(0.5+0.18*sin(on*0.14))':y='(ih-ih/zoom)*(0.5+0.12*cos(on*0.19))':d=${totalFrames}:s=${width}x${height}:fps=${fps}`;
+      break;
     case 'zoom-out':
       zoomExpr = `zoompan=z='if(lte(on,1),1.14,max(1.0,zoom-0.0008))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${totalFrames}:s=${width}x${height}:fps=${fps}`;
       break;

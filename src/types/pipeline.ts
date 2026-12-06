@@ -29,6 +29,7 @@ export const VIDEO_LANGUAGES: Record<
 export type VoicePersona = 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr';
 
 export type VideoProvider =
+  | 'higgsfield'
   | 'ai-generated'
   | 'haiper'
   | 'pixverse'
@@ -44,7 +45,18 @@ export type VideoProvider =
   | 'mixamo'
   | 'threejs';
 
-export type CameraMotion = 'zoom-in' | 'zoom-out' | 'pan-left' | 'pan-right' | 'drift';
+export type CameraMotion =
+  | 'zoom-in'
+  | 'zoom-out'
+  | 'pan-left'
+  | 'pan-right'
+  | 'drift'
+  | 'dolly-zoom'
+  | 'orbit-360'
+  | 'crane-up'
+  | 'crash-zoom'
+  | 'bullet-time'
+  | 'handheld-cinema';
 
 export type LayoutVariant =
   | 'editorial-split'
@@ -334,6 +346,7 @@ export interface ScenePromptAsset {
   lightingMood: string;
   colorPalette: [string, string, string];
   providerPrompts: {
+    higgsfield?: string;
     haiper: string;
     pixverse: string;
     ltx: string;
@@ -362,6 +375,8 @@ export interface ScenePromptAsset {
   stockVideoTitle?: string;
   stockVideoPageUrl?: string;
   stockVideoCredit?: string;
+  aiGeneratedVideoUrl?: string;
+  aiVideoModel?: string;
   animationPlan?: SceneAnimationPlan;
   aiArtworkUrl?: string;
   keyframeUrl: string;

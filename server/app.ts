@@ -148,6 +148,7 @@ export function createApiApp(): Express {
           : 'Clear, authoritative documentary narrator';
 
       const allowedProviders: VideoProvider[] = [
+        'higgsfield',
         'ai-generated',
         'haiper',
         'pixverse',
@@ -240,6 +241,7 @@ export function createApiApp(): Express {
       }
 
       const allowedTools: VideoProvider[] = [
+        'higgsfield',
         'ai-generated',
         'ltx',
         'haiper',

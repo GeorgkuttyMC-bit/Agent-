@@ -12,7 +12,8 @@ interface VoiceoverVideoViewProps {
 }
 
 const FREE_TOOL_LINKS: { id: VideoProvider; label: string; url: string }[] = [
-  { id: 'ltx', label: 'LTX Studio', url: 'https://ltx.studio' },
+  { id: 'higgsfield', label: 'Higgsfield AI', url: 'https://higgsfield.ai' },
+  { id: 'ltx', label: 'LTX-Video Open AI', url: 'https://huggingface.co/spaces/Lightricks/ltx-video-distilled' },
   { id: 'haiper', label: 'Haiper AI', url: 'https://haiper.ai' },
   { id: 'pixverse', label: 'PixVerse', url: 'https://app.pixverse.ai' },
   { id: 'pika', label: 'Pika', url: 'https://pika.art' },
@@ -34,7 +35,7 @@ export function VoiceoverVideoView({ run, onUploadSceneClip }: VoiceoverVideoVie
     run.input.videoProvider === 'character-3d'
       ? 'blender'
       : run.input.videoProvider === 'ai-generated' || run.input.videoProvider === 'motion-synthesis'
-        ? 'ltx'
+        ? 'higgsfield'
         : run.input.videoProvider;
   const [selectedTool, setSelectedTool] = useState<VideoProvider>(initialTool);
   const [uploadingScene, setUploadingScene] = useState<number | null>(null);
@@ -60,7 +61,7 @@ export function VoiceoverVideoView({ run, onUploadSceneClip }: VoiceoverVideoVie
       selectedTool === 'character-3d'
         ? 'blender'
         : selectedTool === 'ai-generated' || selectedTool === 'motion-synthesis'
-          ? 'ltx'
+          ? 'higgsfield'
           : selectedTool;
     const text = asset.providerPrompts[toolKey] || asset.masterPrompt;
     try {
@@ -326,10 +327,14 @@ export function VoiceoverVideoView({ run, onUploadSceneClip }: VoiceoverVideoVie
                           {asset.characterScene.characters.map((c) => `${c.name} (${c.action})`).join(', ')}
                         </div>
                       )}
+                      {asset?.aiVideoModel && (
+                        <div className="text-[11px] text-emerald-400/90">
+                          AI Diffusion Clip: {asset.aiVideoModel} · Camera: {asset.cameraMotion}
+                        </div>
+                      )}
                       {(clip.sourceType === 'ai-animation' || clip.sourceType === 'mixed-media') && asset?.animationPlan && (
                         <div className="text-[11px] text-slate-400">
-                          Motion FX: {asset.animationPlan.environmentEffect} ·{' '}
-                          {asset.animationPlan.animatedMotifs.length} animated layers @ 30fps
+                          Motion FX: {asset.animationPlan.environmentEffect} · Camera: {asset.cameraMotion}
                         </div>
                       )}
                     </div>

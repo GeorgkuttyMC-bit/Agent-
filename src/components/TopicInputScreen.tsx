@@ -56,7 +56,8 @@ const FREE_VIDEO_TOOLS: {
   tier: string;
   url: string;
 }[] = [
-  { id: 'ltx', name: 'LTX Studio (AI Video Generator)', tier: 'Free · Browser', url: 'https://ltx.studio' },
+  { id: 'higgsfield', name: 'Higgsfield AI Cinema Studio (Camera Presets)', tier: 'Free · Daily Credits', url: 'https://higgsfield.ai' },
+  { id: 'ltx', name: 'LTX-Video Open AI (Built-in Auto & Web)', tier: '100% Free · Zero Key', url: 'https://huggingface.co/spaces/Lightricks/ltx-video-distilled' },
   { id: 'haiper', name: 'Haiper AI (AI Video Studio)', tier: 'Free · Browser', url: 'https://haiper.ai' },
   { id: 'pixverse', name: 'PixVerse (AI Video Generator)', tier: 'Free · Browser', url: 'https://app.pixverse.ai' },
   { id: 'pika', name: 'Pika (AI Cinema Effects)', tier: 'Free · Limited', url: 'https://pika.art' },
@@ -99,7 +100,7 @@ export function TopicInputScreen({
   const [sceneCount, setSceneCount] = useState<number>(4);
   const [voiceName, setVoiceName] = useState<VoicePersona>('Kore');
   const [voiceStyle, setVoiceStyle] = useState<string>(VOICE_STYLES[0]);
-  const [videoProvider, setVideoProvider] = useState<VideoProvider>('ai-generated');
+  const [videoProvider, setVideoProvider] = useState<VideoProvider>('higgsfield');
   const [burnSubtitles, setBurnSubtitles] = useState<boolean>(true);
   const [localError, setLocalError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -393,10 +394,13 @@ export function TopicInputScreen({
               onChange={(e) => setVideoProvider(e.target.value as VideoProvider)}
               className="w-full rounded-lg border border-[#232836] bg-[#0D1016] px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-blue-500"
             >
+              <option value="higgsfield">
+                Higgsfield-Style Cinema AI (Free LTX-Video + Camera Presets · Auto)
+              </option>
               <option value="ai-generated">
                 AI Generated Video + Stock Footage + 1s Poster (Auto · Free)
               </option>
-              <option value="ltx">LTX Studio (Free AI Video + Auto Cinema)</option>
+              <option value="ltx">LTX-Video / Studio (Free Open AI Video + Auto Cinema)</option>
               <option value="haiper">Haiper AI (Free AI Video + Auto Cinema)</option>
               <option value="pixverse">PixVerse (Free AI Video + Auto Cinema)</option>
               <option value="pika">Pika (Free · Limited + Auto Cinema)</option>

@@ -17,6 +17,8 @@ import {
 } from './ffmpegEngine.ts';
 import { renderCharacter3dCelFrames } from './svgRenderer.ts';
 
+import { generateFreeHiggsfieldAiVideo } from '../src/lib/freeAiVideoGen.ts';
+
 const ALLOWED_VIDEO_HOSTS = new Set(['upload.wikimedia.org', 'images-assets.nasa.gov']);
 
 function isAllowedVideoUrl(rawUrl: string): boolean {
@@ -24,7 +26,11 @@ function isAllowedVideoUrl(rawUrl: string): boolean {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== 'https:') return false;
     const host = parsed.hostname.toLowerCase();
-    return ALLOWED_VIDEO_HOSTS.has(host) || host.endsWith('.wikimedia.org');
+    return (
+      ALLOWED_VIDEO_HOSTS.has(host) ||
+      host.endsWith('.wikimedia.org') ||
+      host.endsWith('.hf.space')
+    );
   } catch {
     return false;
   }
@@ -63,11 +69,18 @@ export async function getServerCapabilities(): Promise<ServerCapabilities> {
     ffmpegAvailable,
     serverlessMode,
     providers: {
+      higgsfield: {
+        available: videoPipelineAvailable,
+        label: 'Higgsfield-Style Cinema AI (Free LTX-Video)',
+        freeTier: 'Free · Open AI',
+        webUrl: 'https://higgsfield.ai',
+        note: `Free open-weights LTX-Video AI diffusion + Higgsfield camera presets + 3D PBR fallback (${fallbackEngineLabel})`,
+      },
       'ai-generated': {
         available: videoPipelineAvailable,
         label: 'AI Generated Video',
         freeTier: 'Free · Built-in',
-        note: `Automatic AI cinematic video + free Wikimedia/NASA stock footage + photographic stills (${fallbackEngineLabel})`,
+        note: `Automatic LTX-Video AI diffusion + free Wikimedia/NASA stock footage + photographic stills (${fallbackEngineLabel})`,
       },
       haiper: {
         available: videoPipelineAvailable,
@@ -224,25 +237,76 @@ export async function generateSceneVideoClip(
   const hasSecondaryStill = Boolean(resolvedSecondaryStillPath);
 
   const tmpStockPath = path.join(runDir, `stock_${nn}.bin`);
+  const tmpAiVideoPath = path.join(runDir, `aivid_${nn}.mp4`);
   const frameDir = path.join(runDir, `frames_${nn}`);
   const part3dPath = path.join(runDir, `part_${nn}_3d.mp4`);
+  const partAiVidPath = path.join(runDir, `part_${nn}_aivid.mp4`);
   const partVidPath = path.join(runDir, `part_${nn}_vid.mp4`);
   const partStillPath = path.join(runDir, `part_${nn}_still.mp4`);
   const partStill2Path = path.join(runDir, `part_${nn}_still2.mp4`);
 
   const xfade = 0.35;
-  const renderedParts: Array<{ kind: '3d' | 'video' | 'still'; path: string; durationSec: number }> = [];
+  const renderedParts: Array<{ kind: '3d' | 'ai-video' | 'video' | 'still'; path: string; durationSec: number }> = [];
 
   try {
-    let downloadedVideo = false;
-    if (asset.stockVideoUrl) {
-      downloadedVideo = await downloadStockVideoFile(asset.stockVideoUrl, tmpStockPath);
+    let aiVideoUrl = asset.aiGeneratedVideoUrl;
+    const shouldGenerateFreeDiffusion =
+      !aiVideoUrl &&
+      !has3d &&
+      (params.provider === 'higgsfield' || params.provider === 'ai-generated' || params.provider === 'ltx');
+    if (shouldGenerateFreeDiffusion) {
+      const freeAiRes = await generateFreeHiggsfieldAiVideo({
+        masterPrompt: asset.masterPrompt,
+        negativePrompt: asset.negativePrompt,
+        cameraMotion: asset.cameraMotion,
+        lightingMood: asset.lightingMood,
+        focalSubject: asset.realisticScene?.focalSubject,
+        aspectRatio,
+        timeoutMs: 24_000,
+      }).catch(() => null);
+      if (freeAiRes?.videoUrl) {
+        aiVideoUrl = freeAiRes.videoUrl;
+        asset.aiGeneratedVideoUrl = freeAiRes.videoUrl;
+        asset.aiVideoModel = freeAiRes.modelName;
+      }
     }
 
-    const plannedWithVideo =
-      (has3d ? 1 : 0) + (downloadedVideo ? 1 : 0) + (hasStill ? 1 : 0) + (hasSecondaryStill ? 1 : 0);
-    let vidPart: { kind: 'video'; path: string; durationSec: number } | null = null;
+    const [downloadedAiVideo, downloadedVideo] = await Promise.all([
+      aiVideoUrl ? downloadStockVideoFile(aiVideoUrl, tmpAiVideoPath) : Promise.resolve(false),
+      asset.stockVideoUrl ? downloadStockVideoFile(asset.stockVideoUrl, tmpStockPath) : Promise.resolve(false),
+    ]);
 
+    const plannedWithVideo =
+      (has3d ? 1 : 0) +
+      (downloadedAiVideo ? 1 : 0) +
+      (downloadedVideo ? 1 : 0) +
+      (hasStill ? 1 : 0) +
+      (hasSecondaryStill ? 1 : 0);
+
+    let aiVidPart: { kind: 'ai-video'; path: string; durationSec: number } | null = null;
+    if (downloadedAiVideo) {
+      const targetAiDur =
+        plannedWithVideo >= 3
+          ? Math.max(1.2, (durationSec + xfade * 2) * 0.38)
+          : plannedWithVideo === 2
+            ? Math.max(1.2, (durationSec + xfade) * 0.54)
+            : durationSec;
+      try {
+        await renderStockVideoClip({
+          stockVideoPath: tmpAiVideoPath,
+          outputPath: partAiVidPath,
+          durationSec: targetAiDur,
+          width,
+          height,
+          skipFade: plannedWithVideo > 1,
+        });
+        aiVidPart = { kind: 'ai-video', path: partAiVidPath, durationSec: targetAiDur };
+      } catch {
+        aiVidPart = null;
+      }
+    }
+
+    let vidPart: { kind: 'video'; path: string; durationSec: number } | null = null;
     if (downloadedVideo) {
       const targetVidDur =
         plannedWithVideo >= 3
@@ -265,7 +329,12 @@ export async function generateSceneVideoClip(
       }
     }
 
-    const activeCount = (has3d ? 1 : 0) + (vidPart ? 1 : 0) + (hasStill ? 1 : 0) + (hasSecondaryStill ? 1 : 0);
+    const activeCount =
+      (has3d ? 1 : 0) +
+      (aiVidPart ? 1 : 0) +
+      (vidPart ? 1 : 0) +
+      (hasStill ? 1 : 0) +
+      (hasSecondaryStill ? 1 : 0);
     let char3dPart: { kind: '3d'; path: string; durationSec: number } | null = null;
     if (has3d && scene) {
       const target3dDur =
@@ -349,6 +418,7 @@ export async function generateSceneVideoClip(
     }
 
     if (char3dPart) renderedParts.push(char3dPart);
+    if (aiVidPart) renderedParts.push(aiVidPart);
     if (vidPart) renderedParts.push(vidPart);
     if (stillPart) renderedParts.push(stillPart);
     if (still2Part) renderedParts.push(still2Part);
@@ -373,8 +443,10 @@ export async function generateSceneVideoClip(
     }
   } finally {
     await fs.unlink(tmpStockPath).catch(() => {});
+    await fs.unlink(tmpAiVideoPath).catch(() => {});
     await fs.rm(frameDir, { recursive: true, force: true }).catch(() => {});
     await fs.unlink(part3dPath).catch(() => {});
+    await fs.unlink(partAiVidPath).catch(() => {});
     await fs.unlink(partVidPath).catch(() => {});
     await fs.unlink(partStillPath).catch(() => {});
     await fs.unlink(partStill2Path).catch(() => {});
@@ -388,9 +460,11 @@ export async function generateSceneVideoClip(
         ? '3d-character'
         : renderedParts[0]?.kind === 'video'
           ? 'stock-video'
-          : has3d
-            ? 'ffmpeg-motion'
-            : 'ai-animation';
+          : renderedParts[0]?.kind === 'ai-video'
+            ? 'ai-animation'
+            : has3d
+              ? 'ffmpeg-motion'
+              : 'ai-animation';
 
   return {
     videoFile,

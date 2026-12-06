@@ -9,6 +9,7 @@ import {
   assembleFinalVideoInBrowser,
   synthesizeSceneClipInBrowser,
 } from './lib/browserVideoSynth';
+import { generateFreeHiggsfieldAiVideo } from './lib/freeAiVideoGen';
 import {
   VIDEO_LANGUAGES,
   type AgentStageId,
@@ -473,14 +474,47 @@ export default function App() {
       }
       markStage('voiceover', 'completed', `Generated ${voiceovers.length} Gemini TTS WAV tracks.`);
 
-      // 5. Video Agent (AI Generated Cinema + Stock Footage + 30fps Optical FX)
+      // 5. Video Agent (Free Open LTX-Video Diffusion + Stock Footage + 30fps Optical FX)
       markStage('video', 'running', 'Rendering AI generated video clips...');
+      const useFreeDiffusion = ['higgsfield', 'ai-generated', 'ltx'].includes(payload.videoProvider);
       const videoClips: VideoClipAsset[] = [];
-      for (const scene of storyboard) {
-        const asset = assets.find((a) => a.sceneNumber === scene.sceneNumber) || assets[0];
+      const enrichedAssets = [...assets];
+      for (let i = 0; i < storyboard.length; i++) {
+        const scene = storyboard[i];
+        const assetIndex = enrichedAssets.findIndex((a) => a.sceneNumber === scene.sceneNumber);
+        let asset = (assetIndex >= 0 ? enrichedAssets[assetIndex] : enrichedAssets[0]) as ScenePromptAsset;
         const vo = voiceovers.find((v) => v.sceneNumber === scene.sceneNumber);
+
+        if (useFreeDiffusion && !asset.characterScene && !asset.aiGeneratedVideoUrl) {
+          markStage(
+            'video',
+            'running',
+            `Generating free LTX-Video AI clip for scene ${scene.sceneNumber}/${storyboard.length}...`
+          );
+          const freeAiClip = await generateFreeHiggsfieldAiVideo({
+            masterPrompt: asset.masterPrompt,
+            negativePrompt: asset.negativePrompt,
+            cameraMotion: asset.cameraMotion,
+            lightingMood: asset.lightingMood,
+            focalSubject: asset.realisticScene?.focalSubject,
+            aspectRatio: payload.aspectRatio,
+            timeoutMs: 24_000,
+          }).catch(() => null);
+          if (freeAiClip?.videoUrl) {
+            asset = {
+              ...asset,
+              aiGeneratedVideoUrl: freeAiClip.videoUrl,
+              aiVideoModel: freeAiClip.modelName,
+            };
+            if (assetIndex >= 0) {
+              enrichedAssets[assetIndex] = asset;
+              updateLocalRun((r) => ({ ...r, assets: [...enrichedAssets] }));
+            }
+          }
+        }
+
         const mediaParts = [
-          asset.characterScene ? '3D' : 'AI video',
+          asset.aiGeneratedVideoUrl ? 'LTX-Video AI' : asset.characterScene ? '3D' : 'AI cinema',
           asset.stockVideoUrl ? 'footage' : null,
           asset.stockImageUrl || !asset.characterScene ? 'still' : null,
         ].filter(Boolean);
@@ -498,6 +532,7 @@ export default function App() {
         videoClips.push(clip);
         updateLocalRun((r) => ({ ...r, videoClips: [...videoClips] }));
       }
+      const aiGenCount = enrichedAssets.filter((a) => Boolean(a.aiGeneratedVideoUrl)).length;
       const mixedCount = videoClips.filter((c) => c.sourceType === 'mixed-media').length;
       const stockCount = videoClips.filter((c) => c.sourceType === 'stock-video').length;
       const char3dCount = videoClips.filter((c) => c.sourceType === '3d-character').length;
@@ -512,14 +547,14 @@ export default function App() {
         'completed',
         is3dMode
           ? `Rendered ${videoClips.length} animated clips (${mixedCount} 3D+video+still mix, ${char3dCount} 3D character, ${stockCount} stock video, ${animCount} AI layered).`
-          : `Rendered ${videoClips.length} AI video clips (${mixedCount} AI cinema+footage mix, ${stockCount} stock video, ${animCount} AI cinema).`
+          : `Rendered ${videoClips.length} AI video clips (${aiGenCount} LTX-Video diffusion, ${mixedCount} cinema+footage mix, ${animCount} AI cinema).`
       );
 
       // 6. Editing Agent & Final Video Assembly
       markStage('editing', 'running', 'Compositing 1s cinematic poster intro, audio, visuals, and captions...');
       const finalVideo = await assembleFinalVideoInBrowser({
         storyboard,
-        assets,
+        assets: enrichedAssets,
         voiceovers,
         aspectRatio: payload.aspectRatio,
         burnSubtitles: payload.burnSubtitles,

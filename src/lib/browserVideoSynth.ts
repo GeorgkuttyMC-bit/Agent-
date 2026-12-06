@@ -314,6 +314,30 @@ function drawAnimatedSceneFrame(params: {
     const motion: CameraMotion = asset.cameraMotion || 'zoom-in';
 
     switch (motion) {
+      case 'dolly-zoom':
+        scale = 1.04 + 0.16 * eased;
+        offsetY = -eased * height * 0.018;
+        break;
+      case 'orbit-360':
+      case 'bullet-time':
+        scale = 1.13 + 0.03 * Math.sin(progress * Math.PI);
+        offsetX = Math.sin(progress * Math.PI * 1.4) * width * 0.045;
+        offsetY = Math.cos(progress * Math.PI) * height * 0.015;
+        break;
+      case 'crane-up':
+        scale = 1.15 - 0.08 * eased;
+        offsetY = (0.5 - eased) * height * 0.06;
+        break;
+      case 'crash-zoom': {
+        const snap = progress < 0.28 ? Math.pow(progress / 0.28, 2.2) : 1.0;
+        scale = 1.02 + 0.22 * snap;
+        break;
+      }
+      case 'handheld-cinema':
+        scale = 1.11;
+        offsetX = Math.sin(progress * Math.PI * 5) * width * 0.014;
+        offsetY = Math.cos(progress * Math.PI * 7) * height * 0.012;
+        break;
       case 'zoom-out':
         scale = 1.15 - 0.13 * eased;
         break;
@@ -396,7 +420,7 @@ function drawAnimatedSceneFrame(params: {
   );
 }
 
-type CompositeSegmentKind = '3d' | 'video' | 'still' | 'still2' | 'ai-plate';
+type CompositeSegmentKind = '3d' | 'ai-video' | 'video' | 'still' | 'still2' | 'ai-plate';
 
 function drawCompositeSceneFrame(params: {
   ctx: CanvasRenderingContext2D;
@@ -412,6 +436,7 @@ function drawCompositeSceneFrame(params: {
   stillImg: HTMLImageElement | null;
   secondaryStillImg: HTMLImageElement | null;
   videoEl: HTMLVideoElement | null;
+  aiVideoEl?: HTMLVideoElement | null;
   caption?: string;
 }) {
   const {
@@ -428,14 +453,18 @@ function drawCompositeSceneFrame(params: {
     stillImg,
     secondaryStillImg,
     videoEl,
+    aiVideoEl = null,
     caption,
   } = params;
 
   const p = Math.max(0, Math.min(1, progress));
   const isChar3d = Boolean(asset.characterScene && scene3dController);
   const isRealistic3d = Boolean(!asset.characterScene && asset.realisticScene && scene3dController);
-  const hasVideo = Boolean(
+  const hasStockVideo = Boolean(
     videoEl && videoEl.readyState >= 2 && videoEl.videoWidth > 0 && videoEl.videoHeight > 0
+  );
+  const hasAiVideo = Boolean(
+    aiVideoEl && aiVideoEl.readyState >= 2 && aiVideoEl.videoWidth > 0 && aiVideoEl.videoHeight > 0
   );
   const primaryStill = stillImg && stillImg.naturalWidth > 0 ? stillImg : null;
   const secondaryStill = secondaryStillImg && secondaryStillImg.naturalWidth > 0 ? secondaryStillImg : null;
@@ -443,13 +472,13 @@ function drawCompositeSceneFrame(params: {
 
   const segments: Array<{ kind: CompositeSegmentKind; start: number; end: number }> = [];
   if (isChar3d) {
-    if (hasVideo && primaryStill) {
+    if (hasStockVideo && primaryStill) {
       segments.push(
         { kind: '3d', start: 0, end: 0.42 },
         { kind: 'video', start: 0.42, end: 0.74 },
         { kind: 'still', start: 0.74, end: 1.0 }
       );
-    } else if (hasVideo) {
+    } else if (hasStockVideo) {
       segments.push(
         { kind: '3d', start: 0, end: 0.54 },
         { kind: 'video', start: 0.54, end: 1.0 }
@@ -462,21 +491,53 @@ function drawCompositeSceneFrame(params: {
     } else {
       segments.push({ kind: '3d', start: 0, end: 1.0 });
     }
+  } else if (hasAiVideo) {
+    // Prioritize Higgsfield-style free AI diffusion video blended with verified stills / footage / 3D PBR
+    if (hasStockVideo && primaryStill) {
+      segments.push(
+        { kind: 'ai-video', start: 0, end: 0.40 },
+        { kind: 'still', start: 0.40, end: 0.70 },
+        { kind: 'video', start: 0.70, end: 1.0 }
+      );
+    } else if (primaryStill && secondaryStill) {
+      segments.push(
+        { kind: 'ai-video', start: 0, end: 0.44 },
+        { kind: 'still', start: 0.44, end: 0.72 },
+        { kind: 'still2', start: 0.72, end: 1.0 }
+      );
+    } else if (primaryStill) {
+      segments.push(
+        { kind: 'ai-video', start: 0, end: 0.54 },
+        { kind: 'still', start: 0.54, end: 1.0 }
+      );
+    } else if (hasStockVideo) {
+      segments.push(
+        { kind: 'ai-video', start: 0, end: 0.56 },
+        { kind: 'video', start: 0.56, end: 1.0 }
+      );
+    } else if (isRealistic3d) {
+      segments.push(
+        { kind: 'ai-video', start: 0, end: 0.64 },
+        { kind: '3d', start: 0.64, end: 1.0 }
+      );
+    } else {
+      segments.push({ kind: 'ai-video', start: 0, end: 1.0 });
+    }
   } else {
-    // AI Generated Realistic Video Mode
-    if (hasVideo && primaryStill && secondaryStill) {
+    // AI Generated Realistic Video Mode (without external diffusion clip)
+    if (hasStockVideo && primaryStill && secondaryStill) {
       segments.push(
         { kind: 'video', start: 0, end: 0.38 },
         { kind: 'still', start: 0.38, end: 0.70 },
         { kind: 'still2', start: 0.70, end: 1.0 }
       );
-    } else if (hasVideo && primaryStill) {
+    } else if (hasStockVideo && primaryStill) {
       segments.push(
         { kind: 'video', start: 0, end: 0.46 },
         { kind: 'still', start: 0.46, end: 0.78 },
         ...(isRealistic3d ? [{ kind: '3d' as const, start: 0.78, end: 1.0 }] : [{ kind: 'ai-plate' as const, start: 0.78, end: 1.0 }])
       );
-    } else if (hasVideo) {
+    } else if (hasStockVideo) {
       segments.push(
         { kind: 'video', start: 0, end: 0.62 },
         ...(isRealistic3d ? [{ kind: '3d' as const, start: 0.62, end: 1.0 }] : [{ kind: 'ai-plate' as const, start: 0.62, end: 1.0 }])
@@ -514,6 +575,20 @@ function drawCompositeSceneFrame(params: {
     const localP = Math.max(0, Math.min(1, (p - seg.start) / segSpan));
     if (seg.kind === '3d' && scene3dController) {
       scene3dController.renderToCanvas(targetCtx, p, caption, true);
+    } else if (seg.kind === 'ai-video' && aiVideoEl) {
+      drawAnimatedSceneFrame({
+        ctx: targetCtx,
+        width,
+        height,
+        progress: p,
+        scene,
+        asset,
+        keyframeImg: primaryStill || aiPlate,
+        videoEl: aiVideoEl,
+        mode: 'video',
+        caption,
+        disableEdgeFade: true,
+      });
     } else if (seg.kind === 'video') {
       drawAnimatedSceneFrame({
         ctx: targetCtx,
@@ -638,16 +713,17 @@ export async function synthesizeSceneClipInBrowser(params: {
   const height = aspectRatio === '16:9' ? 720 : 1280;
   const clampedDur = Math.max(2.5, Math.min(12, durationSec));
 
-  const [keyframeImg, aiArtworkImg, stillImg, secondaryStillImg, videoEl] = await Promise.all([
+  const [keyframeImg, aiArtworkImg, stillImg, secondaryStillImg, videoEl, aiVideoEl] = await Promise.all([
     loadImage(asset.keyframeUrl),
     loadImageSafe(asset.aiArtworkUrl),
     loadImageSafe(asset.stockImageUrl),
     loadImageSafe(asset.secondaryStockImageUrl),
     loadStockVideo(asset.stockVideoUrl, 6000),
+    loadStockVideo(asset.aiGeneratedVideoUrl, 9000),
   ]);
 
   const has3d = Boolean(asset.characterScene || asset.realisticScene);
-  const hasVideo = Boolean(videoEl);
+  const hasVideo = Boolean(videoEl || aiVideoEl);
   const hasStill = Boolean(stillImg || secondaryStillImg || (!asset.characterScene && asset.stockSourceTitle));
   const mediaLayersCount = [has3d, hasVideo, hasStill].filter(Boolean).length;
 
@@ -711,6 +787,7 @@ export async function synthesizeSceneClipInBrowser(params: {
           stillImg,
           secondaryStillImg,
           videoEl,
+          aiVideoEl,
         });
         if (elapsed < totalMs) {
           setTimeout(tick, 28);
@@ -727,16 +804,18 @@ export async function synthesizeSceneClipInBrowser(params: {
 
     return {
       sceneNumber: scene.sceneNumber,
-      provider: has3d ? 'character-3d' : 'ai-generated',
+      provider: aiVideoEl ? 'higgsfield' : has3d ? 'character-3d' : 'ai-generated',
       sourceType:
         mediaLayersCount >= 2
           ? 'mixed-media'
           : hasVideo
-            ? 'stock-video'
+            ? aiVideoEl
+              ? 'ai-animation'
+              : 'stock-video'
             : has3d
               ? '3d-character'
               : 'ai-animation',
-      sourceTool: has3d ? 'character-3d' : 'ai-generated',
+      sourceTool: aiVideoEl ? 'higgsfield' : has3d ? 'character-3d' : 'ai-generated',
       durationSec: Number(clampedDur.toFixed(2)),
       width,
       height,
@@ -748,6 +827,7 @@ export async function synthesizeSceneClipInBrowser(params: {
   } finally {
     scene3dController?.dispose();
     cleanupStockVideo(videoEl);
+    cleanupStockVideo(aiVideoEl);
   }
 }
 
@@ -883,11 +963,14 @@ export async function assembleFinalVideoInBrowser(params: {
   cursorSec = posterDurationSec;
 
   for (const item of prepared) {
-    // Sequentially load stock/uploaded video and build 3D scene rig per scene to minimize memory usage
-    const videoEl = await loadStockVideo(item.asset.stockVideoUrl, 6000);
+    // Sequentially load stock/AI diffusion video and build 3D scene rig per scene to minimize memory usage
+    const [videoEl, aiVideoEl] = await Promise.all([
+      loadStockVideo(item.asset.stockVideoUrl, 6000),
+      loadStockVideo(item.asset.aiGeneratedVideoUrl, 9000),
+    ]);
     let scene3dController: Scene3dController | null = null;
     if (item.asset.characterScene || item.asset.realisticScene) character3dCount++;
-    if (videoEl) stockSceneCount++;
+    if (videoEl || aiVideoEl) stockSceneCount++;
     if (item.stillImg || item.secondaryStillImg || !item.asset.characterScene) stillSceneCount++;
 
     const startSec = cursorSec;
@@ -939,6 +1022,7 @@ export async function assembleFinalVideoInBrowser(params: {
             stillImg: item.stillImg,
             secondaryStillImg: item.secondaryStillImg,
             videoEl,
+            aiVideoEl,
             caption: burnSubtitles ? item.scene.onScreenCaption || item.scene.title : undefined,
           });
           if (elapsed < totalMs) {
@@ -952,6 +1036,7 @@ export async function assembleFinalVideoInBrowser(params: {
     } finally {
       scene3dController?.dispose();
       cleanupStockVideo(videoEl);
+      cleanupStockVideo(aiVideoEl);
       if (srcNode) {
         try {
           srcNode.stop();
