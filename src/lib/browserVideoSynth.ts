@@ -151,10 +151,10 @@ function drawFrameOverlays(
   caption?: string,
   disableEdgeFade = false
 ) {
-  // Subtle editorial scene badge for video & still segments so they unify with 3D animated plates
-  if (badgeTag && sceneTitle) {
+  // Subtle subject scene label so video & still segments stay unified without meta tags
+  if (sceneTitle) {
     ctx.save();
-    const label = `SCENE ${String(sceneNumber || 1).padStart(2, '0')} · ${badgeTag} · ${sceneTitle}`;
+    const label = `SCENE ${String(sceneNumber || 1).padStart(2, '0')} · ${sceneTitle}`;
     ctx.font = '600 14px "Plus Jakarta Sans", "Noto Sans Malayalam", sans-serif';
     const boxW = Math.min(width - 64, ctx.measureText(label).width + 36);
     ctx.fillStyle = 'rgba(10, 13, 20, 0.76)';
@@ -379,7 +379,7 @@ function drawAnimatedSceneFrame(params: {
     accentColor,
     scene.title,
     scene.sceneNumber,
-    hasLiveVideo ? 'AI VIDEO · FOOTAGE' : asset.characterScene ? 'STILL PHOTO' : 'AI GENERATED VIDEO',
+    undefined,
     caption,
     disableEdgeFade
   );

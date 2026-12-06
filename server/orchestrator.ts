@@ -289,10 +289,12 @@ Write projectTitle, thesis, targetAudience, narrativeArc, and agentDirectives st
 
 ${baseSourceSummary}
 
+Keep projectTitle, thesis, narrativeArc, and every directive strictly anchored to the user's subject and provided sources. Do not introduce unrelated tangents or meta commentary about AI or video production.
+
 Return JSON strictly matching the schema with clear, concrete directives for:
-- Research Agent (what facts, metrics, and verifiable claims to extract)
+- Research Agent (what facts, metrics, and verifiable claims directly about this subject to extract)
 - Script Agent (narrative arc, pacing, voice tone for ${input.voiceStyle} in ${langInfo.promptName})
-- Asset Agent (visual art direction, color system, and motion prompt cues).`,
+- Asset Agent (subject-specific visual art direction, color system, and motion prompt cues).`,
     });
 
     const masterResp = await generateLiteContentWithFreeFallback({
@@ -380,7 +382,7 @@ Research Focus: ${masterPlan.agentDirectives.researchFocus}
 
 ${baseSourceSummary}
 
-Gather 6 to 8 concrete, factual, verifiable points with exact figures, dates, or technical details.
+Gather 6 to 8 concrete, factual, verifiable points strictly about this subject with exact figures, dates, or technical details. Exclude unrelated background trivia.
 Write category, claim, and metricOrDetail in ${langInfo.promptName}.
 Return ONLY a valid JSON array (no markdown fences) where every item has keys:
 "id" ("FACT-01"...), "category", "claim", "metricOrDetail", "confidence" ("Verified"|"Source-Backed"|"Contextual"), "sourceTitle", "sourceUrl".`,
@@ -518,9 +520,10 @@ Source Context:
 ${baseSourceSummary}
 
 Rules for each scene:
+- STRICT SUBJECT FOCUS: Every scene's title, narration, onScreenCaption, keyStatLabel, keyStatValue, and visualDescription must contain ONLY content directly about this exact subject and its verified facts. Never add generic intros ("Welcome to this video", "Today we explore"), subscribe/outro filler, or off-topic metaphors.
 - Write title, narration, onScreenCaption (<= 65 chars), keyStatLabel, and keyStatValue strictly in ${langInfo.promptName}.
 - Keep narration crisp, natural, and idiomatic for spoken voiceover in ${langInfo.promptName} (~18 to 32 words per scene, 6-11 seconds spoken).
-- Write visualDescription and cameraDirection clearly in English so external AI video prompt builders work accurately.`,
+- Write visualDescription and cameraDirection clearly in English so visual prompt builders depict the exact subject.`,
         });
 
         const scriptResp = await generateLiteContentWithFreeFallback({
@@ -667,8 +670,8 @@ For each scene (1..${scenes.length}), return JSON matching the schema:
     - headwear ("short"|"long"|"turban"|"crown"|"helmet"|"hat"|"bun"|"hood"|"mitre"|"veil")
     - prop ("none"|"scroll"|"lantern"|"book"|"telescope"|"staff"|"tools"|"ship-wheel"|"cross"|"lamp-oil"|"wand"|"flask"|"sword"|"document")
     - speechCue (2-4 word crisp phrase reflecting this scene's narration)
-- videoQueries: 3 concise English Wikimedia Commons / NASA video search phrases matching this scene's subject and atmosphere
-- stockQueries: 3 concise English Wikimedia Commons / Wikipedia still-image search phrases matching this scene's subject, place, or artifact
+- videoQueries: 3 specific English Wikimedia Commons / NASA video search phrases explicitly naming the subject entity, place, or mechanism (never generic words like "nature", "city", "abstract", or "science")
+- stockQueries: 3 specific English Wikimedia Commons / Wikipedia image search phrases explicitly naming the subject place, person, or artifact
 - masterPrompt, negativePrompt, lightingMood`,
               config: {
                 responseMimeType: 'application/json',
@@ -799,8 +802,8 @@ For each scene (1..${scenes.length}), return JSON matching the schema:
 - artStyle: "cinematic-film" | "oil-painting" | "watercolor-wash" | "mythic-glow" | "editorial-duo" | "noir-etching"
 - environmentEffect: choose the exact atmospheric particles matching the scene ("mist-drift" | "rain-streaks" | "ember-sparks" | "fireflies" | "starfield" | "water-ripples" | "sunbeams" | "circuit-pulses")
 - animatedMotifs: 2 to 4 subtle atmospheric bokeh/glow accents in 1280x720 coordinates matching the scene (shape: "circle"|"ellipse", cx: 0..1280, cy: 0..720, r, rx, ry, fill hex, opacity 0.12..0.45, motion: "float"|"sway"|"orbit"|"rise"|"glide-x"|"pulse", amplitude: 12..50)
-- videoQueries: 3 concise English Wikimedia Commons / NASA video search phrases matching this scene's subject and motion
-- stockQueries: 3 concise English Wikimedia Commons / Wikipedia photography or archival image search phrases matching this exact scene`,
+- videoQueries: 3 specific English Wikimedia Commons / NASA video search phrases explicitly naming the subject, landmark, or technology in this scene (never generic terms like "ocean", "forest", "city", "light", or "abstract")
+- stockQueries: 3 specific English Wikimedia Commons / Wikipedia photography or archival image search phrases explicitly naming the exact subject of this scene`,
               config: {
                 responseMimeType: 'application/json',
                 responseSchema: {
@@ -965,8 +968,10 @@ For each scene (1..${scenes.length}), return JSON matching the schema:
           mountain: 'mountain mist clouds',
           laboratory: 'science laboratory',
         };
-        const settingFallback =
-          (characterScene?.setting && settingMediaHints[characterScene.setting]) || masterPlan.projectTitle;
+        const settingFallback = is3dCharacterMode
+          ? (characterScene?.setting && settingMediaHints[characterScene.setting]) || masterPlan.projectTitle
+          : undefined;
+        const subjectAnchors = [masterPlan.projectTitle, input.topic || '', scene.title, sceneDescKeywords].filter(Boolean);
 
         const [stockVideo, stockMatch] = await Promise.all([
           findFreeStockVideo({
@@ -976,6 +981,7 @@ For each scene (1..${scenes.length}), return JSON matching the schema:
               sceneDescKeywords,
             ],
             fallbackQuery: settingFallback,
+            subjectAnchors,
             usedVideoUrls,
           }),
           findArtisticStockImage({
@@ -984,6 +990,7 @@ For each scene (1..${scenes.length}), return JSON matching the schema:
               sceneDescKeywords,
             ],
             fallbackQuery: settingFallback,
+            subjectAnchors,
             preferFineArt,
             usedUrls: usedImageUrls,
           }),

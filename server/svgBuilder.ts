@@ -1710,8 +1710,14 @@ export function buildCinematicPosterSvg(params: {
     )
     .join('\n');
 
-  const eyebrow = escapeXml(`SCENEFLOW STUDIO PRESENTS  ·  ${languageLabel.toUpperCase()}`);
-  const billing = escapeXml(`${sceneCount} SCENES  ·  ${visualTone.slice(0, 36).toUpperCase()}  ·  AI GENERATED VIDEO`);
+  const eyebrow = escapeXml(
+    visualTone
+      ? `${languageLabel.toUpperCase()}  ·  ${visualTone.slice(0, 38).toUpperCase()}`
+      : `${languageLabel.toUpperCase()}  ·  FEATURE`
+  );
+  const billing = escapeXml(
+    `${sceneCount} SCENES  ·  ${(projectTitle || 'Production').slice(0, 42).toUpperCase()}`
+  );
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
@@ -1770,9 +1776,10 @@ export function buildSceneKeyframeSvg(params: KeyframeSvgParams): string {
   const safeStatLabel = escapeXml((scene.keyStatLabel || '').slice(0, 30));
   const safeStatValue = escapeXml((scene.keyStatValue || '').slice(0, 22));
   const sceneNumStr = String(scene.sceneNumber).padStart(2, '0');
-  const styleLabel = artStyle.replace('-', ' ').toUpperCase();
-  const topLeftTag = escapeXml(`${sceneNumStr} · ${styleLabel}`);
-  const creditText = escapeXml(stockCredit ? `${stockCredit} · ${safeProject}` : safeProject);
+  const topLeftTag = escapeXml(
+    safeStatLabel ? `${sceneNumStr} · ${safeStatLabel.toUpperCase()}` : `SCENE ${sceneNumStr}`
+  );
+  const creditText = safeProject;
 
   const sanitizedAiArt = sanitizeArtisticSvgElements(artisticSvgElements);
   const scaleX = (width / 1280).toFixed(4);

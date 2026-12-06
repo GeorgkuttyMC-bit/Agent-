@@ -1471,7 +1471,7 @@ function drawSceneEditorialOverlay(params: {
 
   // Top-left Scene Badge
   ctx.save();
-  const label = `SCENE ${String(scene.sceneNumber).padStart(2, '0')} · 3D · ${scene.title}`;
+  const label = `SCENE ${String(scene.sceneNumber).padStart(2, '0')} · ${scene.title}`;
   ctx.font = '600 14px "Plus Jakarta Sans", "Noto Sans Malayalam", sans-serif';
   const badgeW = Math.min(width - 64, ctx.measureText(label).width + 36);
   ctx.fillStyle = 'rgba(10, 13, 20, 0.78)';

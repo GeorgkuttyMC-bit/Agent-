@@ -21,10 +21,170 @@ interface CandidateImage {
   sourceUrl: string;
   title: string;
   credit: string;
+  searchContext: string;
 }
 
 const NOISE_TITLE_PATTERN =
-  /(flag[_ ]of|coat[_ ]of[_ ]arms|locator[_ ]map|location[_ ]map|diagram|chart|logo|icon|emblem|seal[_ ]of|signature|blank[_ ]map|\.svg$|\.pdf$|\.tif$)/i;
+  /(flag[_ ]of|coat[_ ]of[_ ]arms|locator[_ ]map|location[_ ]map|diagram|chart|graph|logo|icon|emblem|seal[_ ]of|signature|blank[_ ]map|screenshot|wikisource|wikimedia|wikipedia|qr[_ ]code|barcode|book[_ ]cover|title[_ ]page|\.svg$|\.pdf$|\.tif$)/i;
+
+const NOISE_VIDEO_PATTERN =
+  /(interview|speech|lecture|conference|press|election|speaking|webinar|seminar|presentation|news[_ ]conference|podcast|debate|parliament|hearing|briefing|symposium|panel[_ ]discussion|talk[_ ]show|vlog|unboxing|screencast|tutorial|q&a|q_and_a)/i;
+
+const SPACE_VIDEO_HINT =
+  /(space|galaxy|nebula|planet|star|telescope|nasa|orbit|mars|moon|cosmos|universe|solar|launch|webb|jwst|hubble|satellite|astronaut)/i;
+
+const STOP_AND_GENERIC_WORDS = new Set([
+  'the',
+  'and',
+  'for',
+  'with',
+  'from',
+  'into',
+  'that',
+  'this',
+  'what',
+  'when',
+  'where',
+  'which',
+  'about',
+  'their',
+  'there',
+  'these',
+  'those',
+  'through',
+  'across',
+  'under',
+  'over',
+  'after',
+  'before',
+  'during',
+  'between',
+  'using',
+  'used',
+  'only',
+  'also',
+  'such',
+  'more',
+  'most',
+  'some',
+  'many',
+  'much',
+  'very',
+  'how',
+  'why',
+  'who',
+  'scene',
+  'video',
+  'film',
+  'movie',
+  'clip',
+  'footage',
+  'image',
+  'photo',
+  'picture',
+  'still',
+  'shot',
+  'view',
+  'angle',
+  'close',
+  'wide',
+  'pan',
+  'zoom',
+  'camera',
+  'slow',
+  'fast',
+  'motion',
+  'cinematic',
+  'realistic',
+  'photorealistic',
+  'dramatic',
+  'golden',
+  'hour',
+  'light',
+  'lighting',
+  'dark',
+  'shadow',
+  'glow',
+  'warm',
+  'cool',
+  'color',
+  'style',
+  'art',
+  'history',
+  'historical',
+  'ancient',
+  'modern',
+  'world',
+  'story',
+  'documentary',
+  'overview',
+  'background',
+  'abstract',
+  'effect',
+  'atmosphere',
+  'landscape',
+  'aerial',
+  'time',
+  'lapse',
+  'timelapse',
+]);
+
+function extractKeywords(text: string): string[] {
+  return Array.from(
+    new Set(
+      (text || '')
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}\s-]/gu, ' ')
+        .split(/[\s_-]+/)
+        .map((w) => w.trim())
+        .filter((w) => w.length >= 3 && !STOP_AND_GENERIC_WORDS.has(w))
+    )
+  );
+}
+
+function stripHtml(raw: string | undefined): string {
+  return (raw || '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function computeRelevanceScore(
+  candidateText: string,
+  queryKeywords: string[],
+  anchorKeywords: string[]
+): number {
+  const haystackWords = extractKeywords(candidateText);
+  if (haystackWords.length === 0) return 0;
+
+  const haystackSet = new Set(haystackWords);
+  const haystackStr = ` ${haystackWords.join(' ')} `;
+
+  const matchesTerm = (kw: string): boolean => {
+    if (haystackSet.has(kw)) return true;
+    if (kw.length >= 5 && haystackStr.includes(` ${kw.slice(0, -1)}`)) return true;
+    return false;
+  };
+
+  let queryHits = 0;
+  for (const kw of queryKeywords) {
+    if (matchesTerm(kw)) queryHits++;
+  }
+
+  let anchorHits = 0;
+  for (const kw of anchorKeywords) {
+    if (matchesTerm(kw)) anchorHits++;
+  }
+
+  // Must match at least one meaningful query keyword AND, if subject anchors exist,
+  // either match a subject anchor or match >=2 distinct specific query keywords.
+  if (queryHits === 0 && anchorHits === 0) return 0;
+  if (anchorKeywords.length > 0 && anchorHits === 0 && queryHits < 2) {
+    return 0;
+  }
+
+  return anchorHits * 3 + queryHits * 2;
+}
 
 function isSafeImageHost(rawUrl: string): boolean {
   try {
@@ -89,7 +249,7 @@ async function downloadImageAsDataUrl(imageUrl: string, timeoutMs = 4000): Promi
 async function searchWikimediaCommons(query: string): Promise<CandidateImage[]> {
   const endpoint = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
     query
-  )}&gsrnamespace=6&gsrlimit=6&prop=imageinfo&iiprop=url|mime|size&iiurlwidth=640&format=json`;
+  )}&gsrnamespace=6&gsrlimit=8&prop=imageinfo&iiprop=url|mime|size|extmetadata&iiurlwidth=640&format=json`;
 
   interface WmResponse {
     query?: {
@@ -105,6 +265,11 @@ async function searchWikimediaCommons(query: string): Promise<CandidateImage[]> 
             mime?: string;
             width?: number;
             height?: number;
+            extmetadata?: {
+              ObjectName?: { value?: string };
+              ImageDescription?: { value?: string };
+              Categories?: { value?: string };
+            };
           }>;
         }
       >;
@@ -128,11 +293,21 @@ async function searchWikimediaCommons(query: string): Promise<CandidateImage[]> 
 
     const downloadUrl = ii.thumburl || ii.url;
     if (!downloadUrl || !isSafeImageHost(downloadUrl)) continue;
+    const cleanTitle = title.replace(/\.[a-z0-9]+$/i, '').replace(/[_-]+/g, ' ').slice(0, 80);
+    const metaDesc = [
+      stripHtml(ii.extmetadata?.ObjectName?.value),
+      stripHtml(ii.extmetadata?.ImageDescription?.value).slice(0, 260),
+      stripHtml(ii.extmetadata?.Categories?.value).slice(0, 220),
+    ]
+      .filter(Boolean)
+      .join(' ');
+
     candidates.push({
       downloadUrl,
       sourceUrl: ii.descriptionurl || `https://commons.wikimedia.org/wiki/${encodeURIComponent(page.title || '')}`,
-      title: title.replace(/\.[a-z0-9]+$/i, '').replace(/[_-]+/g, ' ').slice(0, 80),
+      title: cleanTitle,
       credit: 'Wikimedia Commons',
+      searchContext: `${cleanTitle} ${metaDesc}`,
     });
   }
   return candidates;
@@ -141,7 +316,7 @@ async function searchWikimediaCommons(query: string): Promise<CandidateImage[]> 
 async function searchWikipediaImages(query: string): Promise<CandidateImage[]> {
   const endpoint = `https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
     query
-  )}&gsrlimit=5&prop=pageimages|info&inprop=url&pithumbsize=640&format=json&origin=*`;
+  )}&gsrlimit=6&prop=pageimages|extracts|info&exintro=1&explaintext=1&exchars=260&inprop=url&pithumbsize=640&format=json&origin=*`;
 
   interface WpResponse {
     query?: {
@@ -151,6 +326,7 @@ async function searchWikipediaImages(query: string): Promise<CandidateImage[]> {
           title?: string;
           index?: number;
           fullurl?: string;
+          extract?: string;
           thumbnail?: {
             source?: string;
             width?: number;
@@ -172,18 +348,20 @@ async function searchWikipediaImages(query: string): Promise<CandidateImage[]> {
     if (!thumb || !isSafeImageHost(thumb)) continue;
     if (NOISE_TITLE_PATTERN.test(thumb) || NOISE_TITLE_PATTERN.test(page.title || '')) continue;
     if ((page.thumbnail?.width || 0) < 350 || (page.thumbnail?.height || 0) < 240) continue;
+    const cleanTitle = (page.title || query).slice(0, 80);
     candidates.push({
       downloadUrl: thumb,
       sourceUrl: page.fullurl || `https://en.wikipedia.org/wiki/${encodeURIComponent(page.title || '')}`,
-      title: (page.title || query).slice(0, 80),
+      title: cleanTitle,
       credit: 'Wikipedia Commons',
+      searchContext: `${cleanTitle} ${page.extract || ''}`,
     });
   }
   return candidates;
 }
 
 async function searchMetArtworks(query: string): Promise<CandidateImage[]> {
-  const searchUrl = `https://collectionapi.metmuseum.org/public/collection/v1.1/search?hasImages=true&q=${encodeURIComponent(
+  const searchUrl = `https://collectionapi.metmuseum.org/public/collection/v1/search?hasImages=true&q=${encodeURIComponent(
     query
   )}`;
   const searchRes = await fetchJsonWithTimeout<{ objectIDs?: number[] | null }>(searchUrl, 3200);
@@ -193,6 +371,9 @@ async function searchMetArtworks(query: string): Promise<CandidateImage[]> {
   interface MetObj {
     title?: string;
     artistDisplayName?: string;
+    culture?: string;
+    classification?: string;
+    department?: string;
     primaryImageSmall?: string;
     objectURL?: string;
   }
@@ -209,11 +390,13 @@ async function searchMetArtworks(query: string): Promise<CandidateImage[]> {
   const candidates: CandidateImage[] = [];
   for (const obj of objs) {
     if (!obj?.primaryImageSmall || !isSafeImageHost(obj.primaryImageSmall)) continue;
+    const cleanTitle = `${obj.title || 'Artwork'}${obj.artistDisplayName ? ` · ${obj.artistDisplayName}` : ''}`.slice(0, 80);
     candidates.push({
       downloadUrl: obj.primaryImageSmall,
       sourceUrl: obj.objectURL || 'https://www.metmuseum.org/art/collection',
-      title: `${obj.title || 'Artwork'}${obj.artistDisplayName ? ` · ${obj.artistDisplayName}` : ''}`.slice(0, 80),
+      title: cleanTitle,
       credit: 'The Met Open Access',
+      searchContext: `${cleanTitle} ${obj.culture || ''} ${obj.classification || ''} ${obj.department || ''}`,
     });
   }
   return candidates;
@@ -221,30 +404,43 @@ async function searchMetArtworks(query: string): Promise<CandidateImage[]> {
 
 export async function findArtisticStockImage(params: {
   queries: string[];
-  fallbackQuery: string;
+  fallbackQuery?: string;
+  subjectAnchors?: string[];
   preferFineArt?: boolean;
   usedUrls?: Set<string>;
 }): Promise<StockImageResult | null> {
+  const anchorKeywords = extractKeywords((params.subjectAnchors || []).join(' '));
+  const rawQueries = params.fallbackQuery
+    ? [...params.queries, params.fallbackQuery]
+    : [...params.queries];
+
   const uniqueQueries = Array.from(
     new Set(
-      [...params.queries, params.fallbackQuery]
+      rawQueries
         .map((q) => q.replace(/[^\p{L}\p{N}\s-]/gu, ' ').trim())
         .filter((q) => q.length >= 3)
     )
   ).slice(0, 4);
 
   for (const query of uniqueQueries) {
-    // Query Wikimedia, Wikipedia, and Met Open Access in parallel; prioritize
-    // content-accurate Wikimedia/Wikipedia matches first, then Met fine-art fallback.
+    const queryKeywords = extractKeywords(query);
+    if (queryKeywords.length === 0) continue;
+
     const [wmList, wpList, metList] = await Promise.all([
       searchWikimediaCommons(query),
       searchWikipediaImages(query),
       params.preferFineArt ? searchMetArtworks(query) : Promise.resolve([]),
     ]);
 
-    const orderedPool = [...wmList, ...wpList, ...metList];
+    const scoredPool = [...wmList, ...wpList, ...metList]
+      .map((candidate) => ({
+        candidate,
+        score: computeRelevanceScore(candidate.searchContext, queryKeywords, anchorKeywords),
+      }))
+      .filter((entry) => entry.score > 0)
+      .sort((a, b) => b.score - a.score);
 
-    for (const candidate of orderedPool) {
+    for (const { candidate } of scoredPool) {
       if (params.usedUrls?.has(candidate.downloadUrl)) continue;
       params.usedUrls?.add(candidate.downloadUrl);
       const dataUrl = await downloadImageAsDataUrl(candidate.downloadUrl);
@@ -255,25 +451,6 @@ export async function findArtisticStockImage(params: {
           title: candidate.title,
           sourceUrl: candidate.sourceUrl,
           queryUsed: query,
-        };
-      }
-    }
-  }
-
-  // Final pass with Met Open Access even if preferFineArt was false
-  if (!params.preferFineArt && uniqueQueries[0]) {
-    const metFallback = await searchMetArtworks(uniqueQueries[0]);
-    for (const candidate of metFallback) {
-      if (params.usedUrls?.has(candidate.downloadUrl)) continue;
-      params.usedUrls?.add(candidate.downloadUrl);
-      const dataUrl = await downloadImageAsDataUrl(candidate.downloadUrl);
-      if (dataUrl) {
-        return {
-          dataUrl,
-          credit: candidate.credit,
-          title: candidate.title,
-          sourceUrl: candidate.sourceUrl,
-          queryUsed: uniqueQueries[0],
         };
       }
     }
@@ -290,15 +467,14 @@ export interface StockVideoResult {
   queryUsed: string;
 }
 
-const NOISE_VIDEO_PATTERN =
-  /(interview|speech|lecture|conference|press|election|speaking|webinar|seminar|presentation|news[_ ]conference|podcast|debate|parliament|hearing|briefing|symposium|panel[_ ]discussion|q&a|q_and_a)/i;
+interface ScoredVideoCandidate extends StockVideoResult {
+  searchContext: string;
+}
 
-const SPACE_VIDEO_HINT = /(space|galaxy|nebula|planet|star|telescope|nasa|orbit|mars|moon|cosmos|universe|solar|launch)/i;
-
-async function searchWikimediaVideos(query: string): Promise<Array<StockVideoResult>> {
+async function searchWikimediaVideos(query: string): Promise<Array<ScoredVideoCandidate>> {
   const endpoint = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
     `filetype:video ${query}`
-  )}&gsrnamespace=6&gsrlimit=6&prop=videoinfo&viprop=url|mime|size|duration|derivatives&format=json`;
+  )}&gsrnamespace=6&gsrlimit=8&prop=videoinfo&viprop=url|mime|size|duration|derivatives|extmetadata&format=json`;
 
   interface WmVideoResp {
     query?: {
@@ -313,6 +489,11 @@ async function searchWikimediaVideos(query: string): Promise<Array<StockVideoRes
             mime?: string;
             size?: number;
             duration?: number;
+            extmetadata?: {
+              ObjectName?: { value?: string };
+              ImageDescription?: { value?: string };
+              Categories?: { value?: string };
+            };
             derivatives?: Array<{
               src?: string;
               type?: string;
@@ -330,7 +511,7 @@ async function searchWikimediaVideos(query: string): Promise<Array<StockVideoRes
     (a, b) => (a.index ?? 99) - (b.index ?? 99)
   );
 
-  const results: StockVideoResult[] = [];
+  const results: ScoredVideoCandidate[] = [];
   for (const page of pages) {
     const rawTitle = (page.title || '').replace(/^File:/i, '');
     if (!rawTitle || NOISE_TITLE_PATTERN.test(rawTitle) || NOISE_VIDEO_PATTERN.test(rawTitle)) continue;
@@ -340,7 +521,6 @@ async function searchWikimediaVideos(query: string): Promise<Array<StockVideoRes
     if ((vi.duration ?? 0) < 3) continue;
 
     const derivs = vi.derivatives || [];
-    // Prefer 480p or 720p WebM VP9 derivatives for fast CORS-enabled streaming & FFmpeg compat
     const preferredDeriv =
       derivs.find((d) => d.type?.includes('webm') && (d.width || 0) >= 640 && (d.width || 0) <= 1280) ||
       derivs.find((d) => d.type?.includes('webm') && (d.width || 0) >= 360) ||
@@ -353,34 +533,45 @@ async function searchWikimediaVideos(query: string): Promise<Array<StockVideoRes
 
     const videoUrl = preferredDeriv?.src;
     if (!videoUrl || !isSafeImageHost(videoUrl)) continue;
-    // Strip optional tracking query params Wikimedia sometimes attaches on originals
     const cleanUrl = videoUrl.split('?')[0];
     if (!cleanUrl.endsWith('.webm') && !cleanUrl.endsWith('.mp4')) continue;
 
+    const cleanTitle = rawTitle.replace(/\.[a-z0-9]+$/i, '').replace(/[_-]+/g, ' ').slice(0, 80);
+    const metaDesc = [
+      stripHtml(vi.extmetadata?.ObjectName?.value),
+      stripHtml(vi.extmetadata?.ImageDescription?.value).slice(0, 260),
+      stripHtml(vi.extmetadata?.Categories?.value).slice(0, 220),
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    if (NOISE_VIDEO_PATTERN.test(metaDesc)) continue;
+
     results.push({
       videoUrl: cleanUrl,
-      title: rawTitle.replace(/\.[a-z0-9]+$/i, '').replace(/[_-]+/g, ' ').slice(0, 80),
+      title: cleanTitle,
       pageUrl: vi.descriptionurl || `https://commons.wikimedia.org/wiki/${encodeURIComponent(page.title || '')}`,
       credit: 'Wikimedia Commons Video',
       queryUsed: query,
+      searchContext: `${cleanTitle} ${metaDesc}`,
     });
   }
   return results;
 }
 
-async function searchNasaVideos(query: string): Promise<Array<StockVideoResult>> {
-  const endpoint = `https://images-api.nasa.gov/search?q=${encodeURIComponent(query)}&media_type=video&page_size=3`;
+async function searchNasaVideos(query: string): Promise<Array<ScoredVideoCandidate>> {
+  const endpoint = `https://images-api.nasa.gov/search?q=${encodeURIComponent(query)}&media_type=video&page_size=4`;
   interface NasaSearchResp {
     collection?: {
       items?: Array<{
         href?: string;
-        data?: Array<{ title?: string; nasa_id?: string }>;
+        data?: Array<{ title?: string; nasa_id?: string; description?: string; keywords?: string[] }>;
       }>;
     };
   }
   const data = await fetchJsonWithTimeout<NasaSearchResp>(endpoint, 3200);
-  const items = (data?.collection?.items || []).slice(0, 2);
-  const results: StockVideoResult[] = [];
+  const items = (data?.collection?.items || []).slice(0, 3);
+  const results: ScoredVideoCandidate[] = [];
 
   await Promise.all(
     items.map(async (item) => {
@@ -396,12 +587,14 @@ async function searchNasaVideos(query: string): Promise<Array<StockVideoResult>>
       if (!isSafeImageHost(httpsUrl)) return;
       const meta = item.data?.[0];
       if (NOISE_VIDEO_PATTERN.test(meta?.title || '')) return;
+      const cleanTitle = (meta?.title || query).slice(0, 80);
       results.push({
         videoUrl: httpsUrl,
-        title: (meta?.title || query).slice(0, 80),
+        title: cleanTitle,
         pageUrl: meta?.nasa_id ? `https://images.nasa.gov/details/${encodeURIComponent(meta.nasa_id)}` : 'https://images.nasa.gov',
         credit: 'NASA Video Archive',
         queryUsed: query,
+        searchContext: `${cleanTitle} ${meta?.description || ''} ${(meta?.keywords || []).join(' ')}`,
       });
     })
   );
@@ -410,30 +603,52 @@ async function searchNasaVideos(query: string): Promise<Array<StockVideoResult>>
 
 export async function findFreeStockVideo(params: {
   queries: string[];
-  fallbackQuery: string;
+  fallbackQuery?: string;
+  subjectAnchors?: string[];
   usedVideoUrls?: Set<string>;
   requireCors?: boolean;
 }): Promise<StockVideoResult | null> {
+  const anchorKeywords = extractKeywords((params.subjectAnchors || []).join(' '));
+  const rawQueries = params.fallbackQuery
+    ? [...params.queries, params.fallbackQuery]
+    : [...params.queries];
+
   const uniqueQueries = Array.from(
     new Set(
-      [...params.queries, params.fallbackQuery]
+      rawQueries
         .map((q) => q.replace(/[^\p{L}\p{N}\s-]/gu, ' ').trim())
         .filter((q) => q.length >= 3)
     )
   ).slice(0, 4);
 
   for (const query of uniqueQueries) {
-    const useNasa = !params.requireCors && SPACE_VIDEO_HINT.test(query);
+    const queryKeywords = extractKeywords(query);
+    if (queryKeywords.length === 0) continue;
+
+    const useNasa = !params.requireCors && SPACE_VIDEO_HINT.test(`${query} ${(params.subjectAnchors || []).join(' ')}`);
     const [wmVideos, nasaVideos] = await Promise.all([
       searchWikimediaVideos(query),
       useNasa ? searchNasaVideos(query) : Promise.resolve([]),
     ]);
-    // Always prefer Wikimedia Commons VP9 WebM first (verified Access-Control-Allow-Origin: *)
-    const pool = [...wmVideos, ...nasaVideos];
-    for (const candidate of pool) {
+
+    const scoredPool = [...wmVideos, ...nasaVideos]
+      .map((candidate) => ({
+        candidate,
+        score: computeRelevanceScore(candidate.searchContext, queryKeywords, anchorKeywords),
+      }))
+      .filter((entry) => entry.score > 0)
+      .sort((a, b) => b.score - a.score);
+
+    for (const { candidate } of scoredPool) {
       if (params.usedVideoUrls?.has(candidate.videoUrl)) continue;
       params.usedVideoUrls?.add(candidate.videoUrl);
-      return candidate;
+      return {
+        videoUrl: candidate.videoUrl,
+        title: candidate.title,
+        pageUrl: candidate.pageUrl,
+        credit: candidate.credit,
+        queryUsed: candidate.queryUsed,
+      };
     }
   }
   return null;

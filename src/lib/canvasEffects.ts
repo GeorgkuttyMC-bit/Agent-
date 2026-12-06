@@ -94,7 +94,7 @@ export function drawCinematicPosterCanvas(params: {
   const accent = colorPalette?.[2] || '#F59E0B';
   const projectTitle = (masterPlan?.projectTitle || fallbackTitle || 'SceneFlow Production').trim();
   const thesis = (masterPlan?.thesis || '').trim();
-  const visualTone = (masterPlan?.visualTone || 'AI Cinematic Documentary').trim();
+  const visualTone = (masterPlan?.visualTone || '').trim();
   const langLabel = VIDEO_LANGUAGES[language]?.label || 'English';
 
   ctx.save();
@@ -194,7 +194,9 @@ export function drawCinematicPosterCanvas(params: {
   ctx.textBaseline = 'middle';
   ctx.fillStyle = accent;
   ctx.font = `700 ${aspectRatio === '16:9' ? 14 : 13}px "Plus Jakarta Sans", "Noto Sans Malayalam", sans-serif`;
-  const eyebrow = `SCENEFLOW STUDIO PRESENTS  ·  ${langLabel.toUpperCase()}`;
+  const eyebrow = visualTone
+    ? `${langLabel.toUpperCase()}  ·  ${visualTone.slice(0, 38).toUpperCase()}`
+    : `${langLabel.toUpperCase()}  ·  FEATURE`;
   ctx.fillText(eyebrow, width / 2, padY + 42, width - padX * 3);
 
   // Center Theatrical Title
@@ -250,7 +252,7 @@ export function drawCinematicPosterCanvas(params: {
   // Bottom billing block
   ctx.font = `600 12px "JetBrains Mono", "Plus Jakarta Sans", sans-serif`;
   ctx.fillStyle = 'rgba(203, 213, 225, 0.72)';
-  const billing = `${sceneCount} SCENES  ·  ${visualTone.slice(0, 36).toUpperCase()}  ·  AI GENERATED VIDEO`;
+  const billing = `${sceneCount} SCENES  ·  ${projectTitle.slice(0, 42).toUpperCase()}`;
   ctx.fillText(billing, width / 2, height - padY - 30, width - padX * 3);
 
   // Smooth fade-in (0..0.18) and fade-out (0.82..1.0)
