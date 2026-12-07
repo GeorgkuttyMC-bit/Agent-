@@ -452,6 +452,8 @@ export type SlideTransitionKind =
   | 'zoom-reveal'
   | 'split-unveil';
 
+export type PresentationAspectRatio = '16:9' | '9:16' | '4:3';
+
 export type SlideElementAnimKind =
   | 'stagger-rise'
   | 'slide-cascade'
@@ -505,6 +507,7 @@ export interface PresentationDeck {
   title: string;
   subtitle: string;
   themeId: PresentationThemeId;
+  aspectRatio?: PresentationAspectRatio;
   language: VideoLanguage;
   sourceMode: 'from-run' | 'standalone';
   subjectKeywords: string[];

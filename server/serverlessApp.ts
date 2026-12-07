@@ -5,6 +5,7 @@ import type {
   AspectRatio,
   FactEntry,
   MasterPlan,
+  PresentationAspectRatio,
   PresentationThemeId,
   ScenePromptAsset,
   ServerCapabilities,
@@ -331,6 +332,7 @@ export function mountStatelessAgentRoutes(app: Express): void {
         assets,
         voiceovers,
         themeId,
+        aspectRatio,
         slideCount,
         language,
       } = req.body as {
@@ -341,6 +343,7 @@ export function mountStatelessAgentRoutes(app: Express): void {
         assets?: ScenePromptAsset[];
         voiceovers?: VoiceoverClip[];
         themeId?: PresentationThemeId;
+        aspectRatio?: unknown;
         slideCount?: number;
         language?: unknown;
       };
@@ -354,6 +357,9 @@ export function mountStatelessAgentRoutes(app: Express): void {
         return;
       }
 
+      const safeAspectRatio: PresentationAspectRatio =
+        aspectRatio === '9:16' || aspectRatio === '4:3' ? aspectRatio : '16:9';
+
       const result = await statelessPresentation({
         topic: cleanTopic,
         masterPlan,
@@ -362,6 +368,7 @@ export function mountStatelessAgentRoutes(app: Express): void {
         assets,
         voiceovers,
         themeId,
+        aspectRatio: safeAspectRatio,
         slideCount: Math.max(4, Math.min(8, Number(slideCount) || 6)),
         language: sanitizeVideoLanguage(language),
       });

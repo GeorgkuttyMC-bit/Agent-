@@ -21,6 +21,7 @@ import {
   type FactEntry,
   type MasterPlan,
   type PipelineRun,
+  type PresentationAspectRatio,
   type PresentationDeck,
   type PresentationThemeId,
   type ScenePromptAsset,
@@ -768,6 +769,7 @@ export default function App() {
     sourceMode: 'from-run' | 'standalone';
     topic: string;
     themeId: PresentationThemeId;
+    aspectRatio: PresentationAspectRatio;
     slideCount: number;
     language: VideoLanguage;
   }) => {
@@ -787,12 +789,14 @@ export default function App() {
             assets: activeRun.assets,
             voiceovers: activeRun.voiceovers,
             themeId: params.themeId,
+            aspectRatio: params.aspectRatio,
             slideCount: params.slideCount,
             language: params.language,
           }
         : {
             topic: params.topic,
             themeId: params.themeId,
+            aspectRatio: params.aspectRatio,
             slideCount: params.slideCount,
             language: params.language,
           };
@@ -837,6 +841,19 @@ export default function App() {
     }
     if (standaloneDeck) {
       setStandaloneDeck((prev) => (prev ? { ...prev, themeId } : prev));
+    }
+  };
+
+  const handleChangePresentationOrientation = (aspectRatio: PresentationAspectRatio) => {
+    if (activeRun?.presentationDeck) {
+      setActiveRun((prev) =>
+        prev?.presentationDeck
+          ? { ...prev, presentationDeck: { ...prev.presentationDeck, aspectRatio } }
+          : prev
+      );
+    }
+    if (standaloneDeck) {
+      setStandaloneDeck((prev) => (prev ? { ...prev, aspectRatio } : prev));
     }
   };
 
@@ -1314,6 +1331,7 @@ export default function App() {
                 errorMessage={deckError}
                 onGenerateDeck={handleGeneratePresentation}
                 onChangeTheme={handleChangePresentationTheme}
+                onChangeOrientation={handleChangePresentationOrientation}
               />
             )}
           </div>

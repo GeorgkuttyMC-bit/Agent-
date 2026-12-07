@@ -6,6 +6,7 @@ import {
   type CharacterScenePlan,
   type FactEntry,
   type MasterPlan,
+  type PresentationAspectRatio,
   type PresentationDeck,
   type PresentationSlide,
   type PresentationThemeId,
@@ -61,6 +62,42 @@ function getWavDurationSec(wavBuffer: Buffer): number {
     // Fallback below
   }
   return 4.0;
+}
+
+function ensureWavBuffer(rawBuffer: Buffer, mimeType?: string): Buffer {
+  if (
+    rawBuffer.length > 12 &&
+    rawBuffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    rawBuffer.subarray(8, 12).toString('ascii') === 'WAVE'
+  ) {
+    return rawBuffer;
+  }
+
+  const rateMatch = mimeType?.match(/rate=(\d+)/i);
+  const chanMatch = mimeType?.match(/channels=(\d+)/i);
+  const sampleRate = rateMatch ? Math.max(8000, parseInt(rateMatch[1], 10)) : 24000;
+  const numChannels = chanMatch ? Math.max(1, parseInt(chanMatch[1], 10)) : 1;
+  const bitsPerSample = 16;
+  const byteRate = sampleRate * numChannels * (bitsPerSample / 8);
+  const blockAlign = numChannels * (bitsPerSample / 8);
+  const dataSize = rawBuffer.length;
+
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0, 'ascii');
+  header.writeUInt32LE(36 + dataSize, 4);
+  header.write('WAVE', 8, 'ascii');
+  header.write('fmt ', 12, 'ascii');
+  header.writeUInt32LE(16, 16); // PCM fmt chunk size
+  header.writeUInt16LE(1, 20); // PCM format = 1
+  header.writeUInt16LE(numChannels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write('data', 36, 'ascii');
+  header.writeUInt32LE(dataSize, 40);
+
+  return Buffer.concat([header, rawBuffer]);
 }
 
 export async function statelessOrchestrate(params: {
@@ -1014,12 +1051,14 @@ export async function statelessVoiceover(params: {
       params.sceneNumber
     );
 
-    const base64Audio = ttsResponse.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+    const inlineAudio = ttsResponse.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+    const base64Audio = inlineAudio?.data;
     if (!base64Audio) {
       throw new Error(`Gemini TTS returned no audio for scene ${params.sceneNumber}.`);
     }
 
-    const wavBuffer = Buffer.from(base64Audio, 'base64');
+    const wavBuffer = ensureWavBuffer(Buffer.from(base64Audio, 'base64'), inlineAudio?.mimeType);
+    const wavBase64 = wavBuffer.toString('base64');
     return {
       sceneNumber: params.sceneNumber,
       voiceName: params.voiceName,
@@ -1027,7 +1066,7 @@ export async function statelessVoiceover(params: {
       durationSec: getWavDurationSec(wavBuffer),
       fileSizeBytes: wavBuffer.length,
       audioFile: `voice_${String(params.sceneNumber).padStart(2, '0')}.wav`,
-      audioUrl: `data:audio/wav;base64,${base64Audio}`,
+      audioUrl: `data:audio/wav;base64,${wavBase64}`,
     };
   } catch (err) {
     throw new Error(formatGeminiError(err));
@@ -1073,6 +1112,7 @@ export async function statelessPresentation(params: {
   assets?: ScenePromptAsset[];
   voiceovers?: VoiceoverClip[];
   themeId?: PresentationThemeId;
+  aspectRatio?: PresentationAspectRatio;
   slideCount?: number;
   language?: VideoLanguage;
 }): Promise<{ deck: PresentationDeck }> {
@@ -1082,6 +1122,10 @@ export async function statelessPresentation(params: {
     params.themeId && params.themeId in PRESENTATION_THEME_PALETTES
       ? params.themeId
       : 'obsidian-gold';
+  const aspectRatio: PresentationAspectRatio =
+    params.aspectRatio === '9:16' || params.aspectRatio === '4:3'
+      ? params.aspectRatio
+      : '16:9';
   const palette = PRESENTATION_THEME_PALETTES[themeId];
 
   const hasRunContent = Boolean(
@@ -1426,7 +1470,7 @@ DESIGN & LAYOUT RULES FOR ULTRA-CREATIVE VARIETY:
       const svgArtwork = buildSceneKeyframeSvg({
         scene: syntheticScene,
         projectTitle: parsed.title || params.masterPlan?.projectTitle || params.topic || 'Presentation',
-        aspectRatio: '16:9',
+        aspectRatio: aspectRatio === '9:16' ? '9:16' : '16:9',
         colorPalette: palette,
         layoutVariant: 'editorial-split',
         artStyle: 'cinematic-film',
@@ -1507,6 +1551,7 @@ DESIGN & LAYOUT RULES FOR ULTRA-CREATIVE VARIETY:
     title: (parsed.title || params.masterPlan?.projectTitle || params.topic || 'Creative Presentation').trim(),
     subtitle: (parsed.subtitle || params.masterPlan?.thesis || '').trim(),
     themeId,
+    aspectRatio,
     language,
     sourceMode,
     subjectKeywords,
@@ -1568,18 +1613,20 @@ export async function statelessExplainerAudio(params: {
       safeVoice === 'Charon' ? 1 : 2
     );
 
-    const base64Audio = ttsResponse.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+    const inlineAudio = ttsResponse.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+    const base64Audio = inlineAudio?.data;
     if (!base64Audio) {
       throw new Error('Gemini TTS returned no audio for website explainer.');
     }
 
-    const wavBuffer = Buffer.from(base64Audio, 'base64');
+    const wavBuffer = ensureWavBuffer(Buffer.from(base64Audio, 'base64'), inlineAudio?.mimeType);
+    const wavBase64 = wavBuffer.toString('base64');
     return {
       language,
       voiceName: safeVoice,
       durationSec: getWavDurationSec(wavBuffer),
       fileSizeBytes: wavBuffer.length,
-      audioUrl: `data:audio/wav;base64,${base64Audio}`,
+      audioUrl: `data:audio/wav;base64,${wavBase64}`,
     };
   } catch (err) {
     throw new Error(formatGeminiError(err));

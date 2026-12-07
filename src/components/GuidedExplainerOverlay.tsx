@@ -231,8 +231,24 @@ export function GuidedExplainerOverlay({
         if (!res.ok || !data.audioUrl) {
           throw new Error(data.error || `Audio synthesis failed (HTTP ${res.status})`);
         }
+        let playableUrl = data.audioUrl;
+        if (playableUrl.startsWith('data:')) {
+          const commaIdx = playableUrl.indexOf(',');
+          if (commaIdx > 0) {
+            const meta = playableUrl.slice(5, commaIdx);
+            const mime = meta.split(';')[0] || 'audio/wav';
+            const b64 = playableUrl.slice(commaIdx + 1);
+            const binary = atob(b64);
+            const bytes = new Uint8Array(binary.length);
+            for (let i = 0; i < binary.length; i++) {
+              bytes[i] = binary.charCodeAt(i);
+            }
+            const blob = new Blob([bytes], { type: mime });
+            playableUrl = URL.createObjectURL(blob);
+          }
+        }
         const clip: CachedClip = {
-          audioUrl: data.audioUrl,
+          audioUrl: playableUrl,
           durationSec: data.durationSec || 12,
         };
         setAudioCache((prev) => ({ ...prev, [cacheKey]: clip }));
@@ -491,8 +507,13 @@ export function GuidedExplainerOverlay({
       setIsPlaying(false);
       return;
     }
-    if (!isPlaying && audioRef.current) {
-      void audioRef.current.play().then(() => setIsPlaying(true));
+    if (!isPlaying && audioRef.current && !audioRef.current.error) {
+      void audioRef.current
+        .play()
+        .then(() => setIsPlaying(true))
+        .catch(() => {
+          goToAndSpeakStep(safeIdx, { keepAutoTour: autoTour });
+        });
       return;
     }
     goToAndSpeakStep(safeIdx, { keepAutoTour: autoTour });

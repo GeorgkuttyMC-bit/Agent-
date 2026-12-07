@@ -1314,12 +1314,39 @@ export async function runDownstreamProductionStages(run: PipelineRun): Promise<v
         scene.sceneNumber
       );
 
-      const base64Audio = ttsResponse.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+      const inlineAudio = ttsResponse.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+      const base64Audio = inlineAudio?.data;
       if (!base64Audio) {
         throw new Error(`Gemini TTS returned no audio for scene ${scene.sceneNumber}.`);
       }
 
-      const wavBuffer = Buffer.from(base64Audio, 'base64');
+      const rawBuf = Buffer.from(base64Audio, 'base64');
+      let wavBuffer = rawBuf;
+      if (
+        rawBuf.length <= 12 ||
+        rawBuf.subarray(0, 4).toString('ascii') !== 'RIFF' ||
+        rawBuf.subarray(8, 12).toString('ascii') !== 'WAVE'
+      ) {
+        const rateMatch = inlineAudio?.mimeType?.match(/rate=(\d+)/i);
+        const chanMatch = inlineAudio?.mimeType?.match(/channels=(\d+)/i);
+        const sampleRate = rateMatch ? Math.max(8000, parseInt(rateMatch[1], 10)) : 24000;
+        const numChannels = chanMatch ? Math.max(1, parseInt(chanMatch[1], 10)) : 1;
+        const header = Buffer.alloc(44);
+        header.write('RIFF', 0, 'ascii');
+        header.writeUInt32LE(36 + rawBuf.length, 4);
+        header.write('WAVE', 8, 'ascii');
+        header.write('fmt ', 12, 'ascii');
+        header.writeUInt32LE(16, 16);
+        header.writeUInt16LE(1, 20);
+        header.writeUInt16LE(numChannels, 22);
+        header.writeUInt32LE(sampleRate, 24);
+        header.writeUInt32LE(sampleRate * numChannels * 2, 28);
+        header.writeUInt16LE(numChannels * 2, 32);
+        header.writeUInt16LE(16, 34);
+        header.write('data', 36, 'ascii');
+        header.writeUInt32LE(rawBuf.length, 40);
+        wavBuffer = Buffer.concat([header, rawBuf]);
+      }
       await fs.writeFile(audioPath, wavBuffer);
       const actualDur = await probeMediaDuration(audioPath);
 
