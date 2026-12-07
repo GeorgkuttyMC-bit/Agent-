@@ -1,11 +1,13 @@
-import { AlertCircle, CheckCircle2, Film, Loader2, Plus } from 'lucide-react';
+import { AlertCircle, CheckCircle2, ExternalLink, Film, Globe, Loader2, Plus } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AgentOutputsView } from './components/AgentOutputsView';
 import { FinalVideoView } from './components/FinalVideoView';
+import { GuidedExplainerOverlay } from './components/GuidedExplainerOverlay';
 import { PresentationStudioView } from './components/PresentationStudioView';
 import { TopicInputScreen, type TopicSubmissionPayload } from './components/TopicInputScreen';
 import { VoiceoverVideoView } from './components/VoiceoverVideoView';
 import { WorkflowTopology } from './components/WorkflowTopology';
+import { GUIDED_EXPLAINER_CONTENT, type GuidedTourStep } from './data/explainerContent';
 import {
   assembleFinalVideoInBrowser,
   synthesizeSceneClipInBrowser,
@@ -146,6 +148,11 @@ export default function App() {
   const [runs, setRuns] = useState<PipelineRun[]>([]);
   const [activeRun, setActiveRun] = useState<PipelineRun | null>(null);
 
+  const [siteLanguage, setSiteLanguage] = useState<VideoLanguage>('en');
+  const [isTourOpen, setIsTourOpen] = useState(false);
+  const [tourStepIdx, setTourStepIdx] = useState(0);
+  const [tourAutoStartNonce, setTourAutoStartNonce] = useState(0);
+
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [standaloneDeck, setStandaloneDeck] = useState<PresentationDeck | null>(null);
@@ -153,6 +160,7 @@ export default function App() {
   const [deckError, setDeckError] = useState<string | null>(null);
 
   const eventSourceRef = useRef<EventSource | null>(null);
+  const activeSectionRef = useRef<HTMLDivElement | null>(null);
 
   const loadCapabilitiesAndRuns = useCallback(async () => {
     try {
@@ -832,6 +840,32 @@ export default function App() {
     }
   };
 
+  const navigateToTourStep = useCallback((stepIdx: number, step: GuidedTourStep) => {
+    setTourStepIdx(stepIdx);
+    setActiveTab(step.targetTab);
+    if (step.targetSubTab) {
+      setAgentSubTab(step.targetSubTab);
+    }
+    setSelectedStage(step.targetStage);
+    window.setTimeout(() => {
+      activeSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  }, []);
+
+  const handleToggleExplainerTour = () => {
+    if (isTourOpen) {
+      setIsTourOpen(false);
+      return;
+    }
+    const localeSteps = (GUIDED_EXPLAINER_CONTENT[siteLanguage] || GUIDED_EXPLAINER_CONTENT.en).steps;
+    const firstStep = localeSteps[0];
+    if (firstStep) {
+      navigateToTourStep(0, firstStep);
+    }
+    setIsTourOpen(true);
+    setTourAutoStartNonce((n) => n + 1);
+  };
+
   const handleSelectStageNode = (stageId: AgentStageId) => {
     setSelectedStage(stageId);
     if (stageId === 'input') {
@@ -883,7 +917,7 @@ export default function App() {
     <div className="min-h-screen bg-[#0B0D11] text-[#F4F5F7] flex flex-col">
       {/* Strict 3-Zone Top Navigation Contract */}
       <header className="border-b border-[#1E222E] bg-[#0D1016]">
-        <div className="max-w-[1440px] mx-auto px-6 h-16 flex items-center justify-between gap-8">
+        <div className="max-w-[1440px] mx-auto px-4 md:px-6 h-16 flex items-center justify-between gap-3 md:gap-8">
           <a
             href="#top"
             onClick={(e) => {
@@ -897,7 +931,7 @@ export default function App() {
             SceneFlow Studio
           </a>
 
-          <nav aria-label="Pipeline stages" className="hidden md:flex items-center gap-6 text-sm font-medium">
+          <nav aria-label="Pipeline stages" className="hidden md:flex items-center gap-5 text-sm font-medium">
             <button
               type="button"
               onClick={() => {
@@ -924,7 +958,7 @@ export default function App() {
                   : 'border-transparent text-slate-400 hover:text-slate-200'
               }`}
             >
-              Agents & Storyboard
+              Agents
             </button>
             <button
               type="button"
@@ -967,9 +1001,34 @@ export default function App() {
             >
               Presentations
             </button>
+            <button
+              type="button"
+              onClick={handleToggleExplainerTour}
+              className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                isTourOpen
+                  ? 'border-amber-400 text-amber-300'
+                  : 'border-transparent text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Explainer
+            </button>
           </nav>
 
-          <div className="shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <div className="relative flex items-center">
+              <Globe className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 pointer-events-none" />
+              <select
+                aria-label="Language"
+                value={siteLanguage}
+                onChange={(e) => setSiteLanguage(e.target.value as VideoLanguage)}
+                className="h-9 max-w-[116px] sm:max-w-none truncate rounded-lg border border-[#232836] bg-[#13161D] pl-8 pr-2.5 sm:pr-3 text-xs font-medium text-slate-200 focus:outline-none focus:border-blue-500 cursor-pointer whitespace-nowrap"
+              >
+                <option value="en">English</option>
+                <option value="ml">മലയാളം (Malayalam)</option>
+                <option value="de">Deutsch (German)</option>
+              </select>
+            </div>
+
             <button
               type="button"
               onClick={() => {
@@ -977,10 +1036,11 @@ export default function App() {
                 setSelectedStage('input');
                 setSubmitError(null);
               }}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white transition-colors whitespace-nowrap shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>New Production</span>
+              <span className="hidden sm:inline">New Production</span>
+              <span className="sm:hidden">New</span>
             </button>
           </div>
         </div>
@@ -1084,6 +1144,15 @@ export default function App() {
                 {label}
               </button>
             ))}
+            <button
+              type="button"
+              onClick={handleToggleExplainerTour}
+              className={`px-2.5 py-1 text-xs font-medium rounded-md whitespace-nowrap shrink-0 ${
+                isTourOpen ? 'bg-amber-500 text-slate-950 font-semibold' : 'text-amber-300'
+              }`}
+            >
+              Explainer
+            </button>
           </div>
         </div>
       </div>
@@ -1099,21 +1168,76 @@ export default function App() {
       )}
 
       {/* Main 1440px Studio Grid */}
-      <main className="flex-1 max-w-[1440px] w-full mx-auto px-6 py-6">
+      <main className={`flex-1 max-w-[1440px] w-full mx-auto px-6 py-6 ${isTourOpen ? 'pb-24 lg:pb-10' : ''}`}>
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          <div className={activeTab === 'presentation' ? 'lg:col-span-12 min-w-0' : 'lg:col-span-8 min-w-0'}>
-            {activeRun?.status === 'error' && activeTab !== 'input' && activeTab !== 'presentation' && (
-              <div
-                role="alert"
-                className="mb-5 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3.5 text-sm text-red-300"
-              >
-                {activeRun.error || 'An error occurred during pipeline execution.'}
-              </div>
-            )}
+          <div
+            ref={activeSectionRef}
+            className={`${
+              activeTab === 'presentation' ? 'lg:col-span-12 min-w-0' : 'lg:col-span-8 min-w-0'
+            } ${isTourOpen ? 'rounded-xl ring-2 ring-amber-400/75 shadow-[0_0_0_6px_rgba(245,158,11,0.12)] transition-shadow p-1 sm:p-2' : ''}`}
+          >
+            {isTourOpen && (() => {
+              const activeLocale = GUIDED_EXPLAINER_CONTENT[siteLanguage] || GUIDED_EXPLAINER_CONTENT.en;
+              const activeStep = activeLocale.steps[tourStepIdx] || activeLocale.steps[0];
+              return (
+                <div className="mb-4 px-3.5 py-2.5 rounded-lg border border-amber-500/40 bg-[#141925] flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0 text-xs">
+                    <span
+                      className="font-bold tabular-nums text-amber-400 shrink-0"
+                      style={{ fontFamily: 'var(--font-mono)' }}
+                    >
+                      {activeStep.indexLabel} / 0{activeLocale.steps.length}
+                    </span>
+                    <span className="text-slate-500" aria-hidden="true">
+                      ·
+                    </span>
+                    <span className="text-slate-300 truncate">
+                      {activeLocale.viewingBannerPrefix}:{' '}
+                      <strong className="text-white font-semibold">{activeStep.sectionTitle}</strong>
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={tourStepIdx === 0}
+                      onClick={() => {
+                        const prevIdx = Math.max(0, tourStepIdx - 1);
+                        navigateToTourStep(prevIdx, activeLocale.steps[prevIdx]);
+                      }}
+                      className="px-2 py-1 rounded border border-[#262E40] bg-[#19202F] text-[11px] text-slate-300 hover:text-white disabled:opacity-40 whitespace-nowrap"
+                    >
+                      {activeLocale.prevLabel}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={tourStepIdx >= activeLocale.steps.length - 1}
+                      onClick={() => {
+                        const nextIdx = Math.min(activeLocale.steps.length - 1, tourStepIdx + 1);
+                        navigateToTourStep(nextIdx, activeLocale.steps[nextIdx]);
+                      }}
+                      className="px-2 py-1 rounded border border-amber-500/45 bg-amber-500/15 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25 disabled:opacity-40 whitespace-nowrap"
+                    >
+                      {activeLocale.nextLabel}
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
+            {activeRun?.status === 'error' &&
+              activeTab !== 'input' &&
+              activeTab !== 'presentation' && (
+                <div
+                  role="alert"
+                  className="mb-5 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3.5 text-sm text-red-300"
+                >
+                  {activeRun.error || 'An error occurred during pipeline execution.'}
+                </div>
+              )}
 
             {activeTab === 'input' && (
               <TopicInputScreen
                 capabilities={capabilities}
+                siteLanguage={siteLanguage}
                 isSubmitting={isSubmitting}
                 errorMessage={submitError}
                 onSubmit={handleStartPipeline}
@@ -1130,9 +1254,15 @@ export default function App() {
                 />
               ) : (
                 <div className="rounded-xl border border-[#222632] bg-[#13161D] p-10 text-center space-y-3">
-                  <h2 className="text-base font-semibold text-slate-100">No Active Production Run</h2>
-                  <p className="text-sm text-slate-400">
-                    Start a production from Topic Input to view the Master Orchestrator, Fact DB, Storyboard, and Prompt Builder.
+                  <h2 className="text-base font-semibold text-slate-100">
+                    {agentSubTab === 'asset'
+                      ? 'Storyboard & Visual Asset Prompt Builder'
+                      : 'Master Orchestrator & Grounded Fact DB'}
+                  </h2>
+                  <p className="text-sm text-slate-400 max-w-xl mx-auto">
+                    {agentSubTab === 'asset'
+                      ? 'Once a production starts, this section displays your scene-by-scene storyboard, matched subject photography, custom vector keyframes, and Higgsfield / LTX / 3D prompts.'
+                      : 'Once a production starts, this section displays your Master Plan, canonical subject keywords, and source-backed Fact Database.'}
                   </p>
                   <button
                     type="button"
@@ -1151,8 +1281,13 @@ export default function App() {
                   onUploadSceneClip={handleUploadSceneClip}
                 />
               ) : (
-                <div className="rounded-xl border border-[#222632] bg-[#13161D] p-10 text-center text-sm text-slate-400">
-                  Start a pipeline run from Topic Input to inspect Gemini TTS voiceovers and scene clips.
+                <div className="rounded-xl border border-[#222632] bg-[#13161D] p-10 text-center space-y-3">
+                  <h2 className="text-base font-semibold text-slate-100">
+                    Studio Voiceover & Scene Clips
+                  </h2>
+                  <p className="text-sm text-slate-400 max-w-xl mx-auto">
+                    Start a pipeline run from Topic Input to play Gemini neural TTS voiceovers, Higgsfield camera animations, LTX-Video AI renders, and 3D scene clips.
+                  </p>
                 </div>
               ))}
 
@@ -1160,14 +1295,20 @@ export default function App() {
               (activeRun ? (
                 <FinalVideoView run={activeRun} />
               ) : (
-                <div className="rounded-xl border border-[#222632] bg-[#13161D] p-10 text-center text-sm text-slate-400">
-                  Start a pipeline run from Topic Input to assemble and download the Final Video.
+                <div className="rounded-xl border border-[#222632] bg-[#13161D] p-10 text-center space-y-3">
+                  <h2 className="text-base font-semibold text-slate-100">
+                    Final MP4 Video Master
+                  </h2>
+                  <p className="text-sm text-slate-400 max-w-xl mx-auto">
+                    Start a pipeline run from Topic Input to assemble the intro poster, synchronized voiceovers, subtitles, and chaptered MP4 video for download.
+                  </p>
                 </div>
               ))}
 
             {activeTab === 'presentation' && (
               <PresentationStudioView
                 activeRun={activeRun}
+                siteLanguage={siteLanguage}
                 deck={activeRun?.presentationDeck || standaloneDeck}
                 isGenerating={isGeneratingDeck}
                 errorMessage={deckError}
@@ -1188,6 +1329,59 @@ export default function App() {
           )}
         </div>
       </main>
+
+      <footer className="border-t border-[#1E222E] bg-[#0D1016]">
+        <div className="max-w-[1440px] mx-auto px-6 py-4 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-400">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <span className="text-slate-500">
+              {siteLanguage === 'ml'
+                ? 'ഡെവലപ്പർ'
+                : siteLanguage === 'de'
+                  ? 'Entwickler'
+                  : 'Developer'}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="font-semibold text-slate-200">Georgekutty M C</span>
+            <span aria-hidden="true">·</span>
+            <span className="text-slate-400">
+              {siteLanguage === 'ml'
+                ? 'സീൻഫ്ലോ സ്റ്റുഡിയോ'
+                : siteLanguage === 'de'
+                  ? 'SceneFlow Studio'
+                  : 'Creator of SceneFlow Studio'}
+            </span>
+          </div>
+
+          <a
+            href="https://www.linkedin.com/in/georgekutty-m-c-16886193"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#232836] bg-[#13161D] hover:border-blue-500/50 text-slate-200 hover:text-white font-medium transition-colors whitespace-nowrap shrink-0"
+          >
+            <span>
+              {siteLanguage === 'ml'
+                ? 'LinkedIn പ്രൊഫൈൽ'
+                : siteLanguage === 'de'
+                  ? 'LinkedIn-Profil'
+                  : 'LinkedIn Profile'}
+            </span>
+            <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
+          </a>
+        </div>
+      </footer>
+
+      <GuidedExplainerOverlay
+        isOpen={isTourOpen}
+        language={siteLanguage}
+        currentStepIdx={tourStepIdx}
+        autoStartNonce={tourAutoStartNonce}
+        activeProjectTitle={activeRun?.masterPlan?.projectTitle || activeRun?.input.topic}
+        hasStoryboard={Boolean(activeRun && activeRun.storyboard.length > 0)}
+        hasFinalVideo={Boolean(activeRun?.finalVideo)}
+        onSelectStep={navigateToTourStep}
+        onOpen={handleToggleExplainerTour}
+        onClose={() => setIsTourOpen(false)}
+      />
     </div>
   );
 }

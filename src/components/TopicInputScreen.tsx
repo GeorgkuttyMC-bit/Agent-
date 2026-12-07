@@ -1,5 +1,5 @@
 import { ExternalLink, FileText, Globe, Play, Plus, Trash2, Upload } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   VIDEO_LANGUAGES,
   type AspectRatio,
@@ -24,6 +24,7 @@ export interface TopicSubmissionPayload {
 
 interface TopicInputScreenProps {
   capabilities: ServerCapabilities | null;
+  siteLanguage?: VideoLanguage;
   isSubmitting: boolean;
   errorMessage: string | null;
   onSubmit: (payload: TopicSubmissionPayload) => Promise<void>;
@@ -87,6 +88,7 @@ const VOICE_STYLES = [
 
 export function TopicInputScreen({
   capabilities,
+  siteLanguage,
   isSubmitting,
   errorMessage,
   onSubmit,
@@ -95,7 +97,7 @@ export function TopicInputScreen({
   const [urlInput, setUrlInput] = useState('');
   const [urls, setUrls] = useState<string[]>([]);
   const [pdfFile, setPdfFile] = useState<File | null>(null);
-  const [language, setLanguage] = useState<VideoLanguage>('en');
+  const [language, setLanguage] = useState<VideoLanguage>(siteLanguage || 'en');
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>('16:9');
   const [sceneCount, setSceneCount] = useState<number>(4);
   const [voiceName, setVoiceName] = useState<VoicePersona>('Kore');
@@ -104,6 +106,12 @@ export function TopicInputScreen({
   const [burnSubtitles, setBurnSubtitles] = useState<boolean>(true);
   const [localError, setLocalError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (siteLanguage) {
+      setLanguage(siteLanguage);
+    }
+  }, [siteLanguage]);
 
   const handleAddUrl = () => {
     const trimmed = urlInput.trim();

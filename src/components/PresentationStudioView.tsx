@@ -34,6 +34,7 @@ import {
 
 interface PresentationStudioViewProps {
   activeRun: PipelineRun | null;
+  siteLanguage?: VideoLanguage;
   deck: PresentationDeck | null;
   isGenerating: boolean;
   errorMessage: string | null;
@@ -612,6 +613,7 @@ function SlideStageCanvas({
 
 export function PresentationStudioView({
   activeRun,
+  siteLanguage,
   deck,
   isGenerating,
   errorMessage,
@@ -632,7 +634,9 @@ export function PresentationStudioView({
     deck?.themeId || 'obsidian-gold'
   );
   const [slideCount, setSlideCount] = useState<number>(6);
-  const [language, setLanguage] = useState<VideoLanguage>(activeRun?.input.language || 'en');
+  const [language, setLanguage] = useState<VideoLanguage>(
+    siteLanguage || activeRun?.input.language || 'en'
+  );
 
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -645,6 +649,12 @@ export function PresentationStudioView({
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    if (siteLanguage) {
+      setLanguage(siteLanguage);
+    }
+  }, [siteLanguage]);
 
   useEffect(() => {
     if (hasRunContent) {

@@ -1517,3 +1517,196 @@ DESIGN & LAYOUT RULES FOR ULTRA-CREATIVE VARIETY:
 
   return { deck };
 }
+
+export async function statelessExplainerAudio(params: {
+  language: VideoLanguage;
+  narration: string;
+  voiceName?: VoicePersona;
+  voiceStyle?: string;
+}): Promise<{
+  language: VideoLanguage;
+  voiceName: VoicePersona;
+  durationSec: number;
+  fileSizeBytes: number;
+  audioUrl: string;
+}> {
+  const language = params.language || 'en';
+  const langInfo = VIDEO_LANGUAGES[language];
+  const allowedVoices: VoicePersona[] = ['Charon', 'Kore', 'Fenrir', 'Puck', 'Zephyr'];
+  const safeVoice: VoicePersona =
+    params.voiceName && allowedVoices.includes(params.voiceName) ? params.voiceName : 'Charon';
+
+  const defaultBoldDirective =
+    'Bold, authoritative, commanding broadcast voice with deep studio resonance, crisp diction, and confident executive pacing.';
+  const combinedStyle = `${langInfo.ttsDirective} ${params.voiceStyle?.trim() || defaultBoldDirective}`.trim();
+
+  try {
+    const ttsResponse = await generateSpeechWithFreeFallback(
+      {
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: params.narration.trim(),
+                speechMetadata: {
+                  style: combinedStyle,
+                },
+              },
+            ],
+          },
+        ],
+        config: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: safeVoice },
+            },
+          },
+        },
+      },
+      safeVoice === 'Charon' ? 1 : 2
+    );
+
+    const base64Audio = ttsResponse.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+    if (!base64Audio) {
+      throw new Error('Gemini TTS returned no audio for website explainer.');
+    }
+
+    const wavBuffer = Buffer.from(base64Audio, 'base64');
+    return {
+      language,
+      voiceName: safeVoice,
+      durationSec: getWavDurationSec(wavBuffer),
+      fileSizeBytes: wavBuffer.length,
+      audioUrl: `data:audio/wav;base64,${base64Audio}`,
+    };
+  } catch (err) {
+    throw new Error(formatGeminiError(err));
+  }
+}
+
+export type ExplainerChatStepId =
+  | 'overview'
+  | 'topic-input'
+  | 'research'
+  | 'storyboard-assets'
+  | 'voice-video'
+  | 'final-video'
+  | 'presentations';
+
+const VALID_EXPLAINER_STEP_IDS: ExplainerChatStepId[] = [
+  'overview',
+  'topic-input',
+  'research',
+  'storyboard-assets',
+  'voice-video',
+  'final-video',
+  'presentations',
+];
+
+export async function statelessExplainerChat(params: {
+  language: VideoLanguage;
+  message: string;
+  currentStepId?: string;
+  history?: Array<{ role: 'user' | 'bot'; text: string }>;
+  activeProjectTitle?: string;
+  hasFinalVideo?: boolean;
+  hasStoryboard?: boolean;
+}): Promise<{
+  reply: string;
+  targetStepId: ExplainerChatStepId;
+  suggestedQuestions: string[];
+}> {
+  const language = params.language || 'en';
+  const langInfo = VIDEO_LANGUAGES[language];
+  const fallbackStep: ExplainerChatStepId = VALID_EXPLAINER_STEP_IDS.includes(
+    params.currentStepId as ExplainerChatStepId
+  )
+    ? (params.currentStepId as ExplainerChatStepId)
+    : 'overview';
+
+  const recentHistory = Array.isArray(params.history)
+    ? params.history
+        .slice(-6)
+        .map((h) => `${h.role === 'user' ? 'User' : 'Guide Bot'}: ${String(h.text || '').slice(0, 260)}`)
+        .join('\n')
+    : '';
+
+  const contextLines = [
+    `Active UI Section: ${fallbackStep}`,
+    params.activeProjectTitle ? `Current Loaded Project: "${params.activeProjectTitle}"` : 'No active project loaded yet.',
+    params.hasStoryboard ? 'Storyboard is generated and ready for Presentations.' : '',
+    params.hasFinalVideo ? 'Final MP4 video is already assembled.' : '',
+  ]
+    .filter(Boolean)
+    .join(' | ');
+
+  const prompt = `You are the bold, authoritative, helpful Interactive Guide Chatbot inside "SceneFlow Studio", an AI video & animated presentation production web app developed by Georgekutty M C (LinkedIn profile linked in the website footer: https://www.linkedin.com/in/georgekutty-m-c-16886193).
+REPLY LANGUAGE: Strictly respond in ${langInfo.promptName}, regardless of what language the user typed in (unless they explicitly ask about an English term like "MP4", "PDF", "Higgsfield", "LTX-Video", or ".pptx", which you keep clear).
+
+SECTIONS YOU CAN NAVIGATE TO (targetStepId):
+1. "overview": Website Overview & Purpose — introduces SceneFlow Studio, a 7-agent autonomous AI platform used to transform any topic brief, PDF, or URL into fact-checked, narrated AI videos and animated PowerPoint (.pptx) presentations in English, Malayalam, or German.
+2. "topic-input": Topic Input & Production Setup — enter topic brief, attach PDF, add reference URLs, choose language (English/Malayalam/German), voice persona, scene count, and visual engine (Higgsfield-Style Cinema AI / Free LTX-Video diffusion, 3D Characters with Three.js/Blender/Mixamo, or Stock + AI Cinema).
+3. "research": Agents > Research & Master Plan — Master Orchestrator locks thesis & canonical subject keywords; Research Agent verifies claims, dates, and figures using Google Search & URL grounding into a Fact DB.
+4. "storyboard-assets": Agents > Assets & Storyboard — Script Agent drafts timed scenes with captions; Asset Agent matches strictly on-subject Wikimedia/NASA photography & videos, builds vector keyframe plates, and prepares Higgsfield, LTX, Kling & 3D prompts.
+5. "voice-video": Voice & Video — Gemini TTS voiceover tracks per scene, LTX-Video AI diffusion / 3D animated scene previews, and custom clip upload slots.
+6. "final-video": Final Video — 1-second cinematic poster intro, burned-in subtitles, chaptered MP4 assembly, playback & direct download.
+7. "presentations": Presentations Studio — turns the exact video production content OR a standalone brief into ultra-creative multi-layout animated slides (5 themes, motion choreography, narration playback) and exports a real animated PowerPoint (.pptx) file.
+
+CURRENT APP STATE: ${contextLines}
+${recentHistory ? `\nRECENT CHAT:\n${recentHistory}\n` : ''}
+USER MESSAGE: "${params.message.trim()}"
+
+INSTRUCTIONS:
+- Decide which section ("targetStepId") the app should immediately navigate to so the user sees what you are explaining. If the user asks about a different section or says "go to...", switch "targetStepId" to that section. Otherwise keep "${fallbackStep}".
+- Write "reply": a crisp, commanding, conversational 2 to 4 sentence explanation directly answering the user and referencing what is visible in that section. Keep it natural for both reading in chat AND speaking aloud cleanly (avoid markdown bullets, asterisks, or raw URLs).
+- Write "suggestedQuestions": 2 short, helpful follow-up questions the user might click next in ${langInfo.promptName} (max 9 words each).`;
+
+  try {
+    const resp = await generateLiteContentWithFreeFallback({
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            reply: { type: Type.STRING },
+            targetStepId: { type: Type.STRING },
+            suggestedQuestions: { type: Type.ARRAY, items: { type: Type.STRING } },
+          },
+          required: ['reply', 'targetStepId', 'suggestedQuestions'],
+        },
+      },
+    });
+
+    const parsed = safeJsonParse<{
+      reply?: string;
+      targetStepId?: string;
+      suggestedQuestions?: string[];
+    }>(resp.text, {});
+
+    const targetStepId = VALID_EXPLAINER_STEP_IDS.includes(
+      parsed.targetStepId as ExplainerChatStepId
+    )
+      ? (parsed.targetStepId as ExplainerChatStepId)
+      : fallbackStep;
+
+    const reply =
+      typeof parsed.reply === 'string' && parsed.reply.trim()
+        ? parsed.reply.trim()
+        : 'Let me walk you through this section right here.';
+
+    const suggestedQuestions = Array.isArray(parsed.suggestedQuestions)
+      ? parsed.suggestedQuestions
+          .map((q) => String(q).trim())
+          .filter(Boolean)
+          .slice(0, 2)
+      : [];
+
+    return { reply, targetStepId, suggestedQuestions };
+  } catch (err) {
+    throw new Error(formatGeminiError(err));
+  }
+}
+

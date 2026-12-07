@@ -14,6 +14,8 @@ import type {
 } from '../src/types/pipeline.js';
 import {
   statelessAssets,
+  statelessExplainerAudio,
+  statelessExplainerChat,
   statelessOrchestrate,
   statelessPresentation,
   statelessResearch,
@@ -369,6 +371,91 @@ export function mountStatelessAgentRoutes(app: Express): void {
       res.status(getAgentErrorStatus(msg)).json({ error: msg });
     }
   });
+
+  app.post('/api/agents/explainer-audio', async (req, res) => {
+    try {
+      if (!process.env.GEMINI_API_KEY?.trim()) {
+        res.status(400).json({
+          error: 'GEMINI_API_KEY is not configured in server environment variables.',
+        });
+        return;
+      }
+
+      const { language, narration, voiceName, voiceStyle } = req.body as {
+        language?: unknown;
+        narration?: string;
+        voiceName?: VoicePersona;
+        voiceStyle?: string;
+      };
+
+      const cleanNarration = typeof narration === 'string' ? narration.trim() : '';
+      if (!cleanNarration) {
+        res.status(400).json({ error: 'narration is required' });
+        return;
+      }
+
+      const result = await statelessExplainerAudio({
+        language: sanitizeVideoLanguage(language),
+        narration: cleanNarration.slice(0, 3200),
+        voiceName,
+        voiceStyle: typeof voiceStyle === 'string' ? voiceStyle.slice(0, 260) : undefined,
+      });
+      res.json(result);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Explainer Audio failed';
+      res.status(getAgentErrorStatus(msg)).json({ error: msg });
+    }
+  });
+
+  app.post('/api/agents/explainer-chat', async (req, res) => {
+    try {
+      if (!process.env.GEMINI_API_KEY?.trim()) {
+        res.status(400).json({
+          error: 'GEMINI_API_KEY is not configured in server environment variables.',
+        });
+        return;
+      }
+
+      const {
+        language,
+        message,
+        currentStepId,
+        history,
+        activeProjectTitle,
+        hasFinalVideo,
+        hasStoryboard,
+      } = req.body as {
+        language?: unknown;
+        message?: string;
+        currentStepId?: string;
+        history?: Array<{ role: 'user' | 'bot'; text: string }>;
+        activeProjectTitle?: string;
+        hasFinalVideo?: boolean;
+        hasStoryboard?: boolean;
+      };
+
+      const cleanMsg = typeof message === 'string' ? message.trim() : '';
+      if (!cleanMsg) {
+        res.status(400).json({ error: 'message is required' });
+        return;
+      }
+
+      const result = await statelessExplainerChat({
+        language: sanitizeVideoLanguage(language),
+        message: cleanMsg.slice(0, 800),
+        currentStepId: typeof currentStepId === 'string' ? currentStepId : undefined,
+        history: Array.isArray(history) ? history.slice(-8) : undefined,
+        activeProjectTitle:
+          typeof activeProjectTitle === 'string' ? activeProjectTitle.slice(0, 140) : undefined,
+        hasFinalVideo: Boolean(hasFinalVideo),
+        hasStoryboard: Boolean(hasStoryboard),
+      });
+      res.json(result);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Explainer chat failed';
+      res.status(getAgentErrorStatus(msg)).json({ error: msg });
+    }
+  });
 }
 
 export function createServerlessApiApp(): Express {
@@ -380,6 +467,10 @@ export function createServerlessApiApp(): Express {
   });
 
   mountStatelessAgentRoutes(app);
+
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
 
   return app;
 }
