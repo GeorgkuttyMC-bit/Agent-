@@ -16,7 +16,11 @@ let searchGroundingCooldownUntil = 0;
 
 function isDailyQuotaError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
-  return msg.includes('GenerateRequestsPerDay') || /requests per day/i.test(msg);
+  return (
+    msg.includes('GenerateRequestsPerDay') ||
+    /requests per day/i.test(msg) ||
+    (/exceeded your current quota/i.test(msg) && /limit:\s*0/i.test(msg))
+  );
 }
 
 function isModelCoolingDown(model: string): boolean {
@@ -37,6 +41,10 @@ function markModelCooldown(model: string, err: unknown): void {
     return;
   }
   const msg = err instanceof Error ? err.message : String(err);
+  if (/exceeded your current quota/i.test(msg) && !extractRetryDelayMs(err)) {
+    modelCooldownUntil.set(model, Date.now() + 1800_000);
+    return;
+  }
   if (
     msg.includes('429') ||
     msg.includes('RESOURCE_EXHAUSTED') ||
@@ -199,23 +207,27 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
 const FREE_LITE_TEXT_MODELS = [
   'gemini-3.5-flash-lite',
   'gemini-2.5-flash',
+  'gemini-flash-lite-latest',
+  'gemini-3.5-flash',
+  'gemini-3.6-flash',
   'gemini-3.1-flash-lite',
   'gemini-3.8-flash',
-  'gemini-3.5-flash',
   'gemini-4-hydrogen',
 ] as const;
 
 const FREE_GROUNDED_TEXT_MODELS = [
   'gemini-2.5-flash',
   'gemini-3.5-flash-lite',
+  'gemini-flash-lite-latest',
+  'gemini-3.5-flash',
   'gemini-4-hydrogen',
   'gemini-3.1-flash-lite',
 ] as const;
 
 const FREE_TTS_MODELS = [
+  'gemini-3.1-flash-tts-preview',
   'gemini-3.8-flash-lite-tts',
   'gemini-3.8-flash-tts',
-  'gemini-3.1-flash-tts-preview',
   'gemini-2.5-flash-preview-tts',
 ] as const;
 
@@ -225,7 +237,7 @@ async function callFreeModelPool(
   options?: { maxRounds?: number; timeoutMs?: number; thinkingLevel?: ThinkingLevel; isToolCall?: boolean }
 ): Promise<GenerateContentResponse> {
   const timeoutMs = options?.timeoutMs ?? (isServerlessRuntime ? 11000 : 16000);
-  const maxRounds = options?.maxRounds ?? (isServerlessRuntime ? 1 : 2);
+  const maxRounds = options?.maxRounds ?? 2;
   const defaultThinking = options?.thinkingLevel ?? ThinkingLevel.LOW;
   const isToolCall = Boolean(options?.isToolCall || (params.config && 'tools' in params.config && params.config.tools));
 
@@ -243,12 +255,12 @@ async function callFreeModelPool(
       ? [...preferredOrder]
       : preferredOrder.filter((m) => !dailyExhaustedModels.has(m));
     const candidateBase = nonDaily.length > 0 ? nonDaily : [...preferredOrder];
+    const healthy = candidateBase.filter((m) => !isModelCoolingDown(m));
     const orderedModels = isToolCall
       ? candidateBase
-      : [
-          ...candidateBase.filter((m) => !isModelCoolingDown(m)),
-          ...candidateBase.filter((m) => isModelCoolingDown(m)),
-        ];
+      : healthy.length > 0
+        ? healthy
+        : candidateBase;
     const uniqueModels = Array.from(new Set(orderedModels));
 
     for (const model of uniqueModels) {
@@ -363,41 +375,47 @@ function stripSpeechMetadataForCompat(
 }
 
 // Alternates and falls back across all free Gemini TTS models
-// (gemini-3.8-flash-lite-tts, gemini-3.8-flash-tts, gemini-3.1-flash-tts-preview, gemini-2.5-flash-preview-tts)
+// (gemini-3.1-flash-tts-preview, gemini-3.8-flash-lite-tts, gemini-3.8-flash-tts, gemini-2.5-flash-preview-tts)
 export async function generateSpeechWithFreeFallback(
   params: Omit<GenerateContentParameters, 'model'>,
   sceneIndex = 1
 ): Promise<GenerateContentResponse> {
-  const primaryPair =
+  const orderedPool =
     sceneIndex % 2 === 0
-      ? [FREE_TTS_MODELS[1], FREE_TTS_MODELS[0]]
-      : [FREE_TTS_MODELS[0], FREE_TTS_MODELS[1]];
-  const models = [...primaryPair, FREE_TTS_MODELS[2], FREE_TTS_MODELS[3]];
+      ? [FREE_TTS_MODELS[0], FREE_TTS_MODELS[2], FREE_TTS_MODELS[1], FREE_TTS_MODELS[3]]
+      : [...FREE_TTS_MODELS];
 
-  const maxRounds = isServerlessRuntime ? 1 : 2;
-  const perCallTimeoutMs = isServerlessRuntime ? 12000 : 20000;
+  const maxRounds = 2;
+  const startTime = Date.now();
 
   let transientErr: unknown = null;
   let dailyErr: unknown = null;
 
   for (let round = 0; round < maxRounds; round++) {
-    const nonDaily = models.filter((m) => !dailyExhaustedModels.has(m));
-    const candidateBase = nonDaily.length > 0 ? nonDaily : models;
-    const orderedModels = [
-      ...candidateBase.filter((m) => !isModelCoolingDown(m)),
-      ...candidateBase.filter((m) => isModelCoolingDown(m)),
-    ];
-    for (const model of orderedModels) {
+    const nonDaily = orderedPool.filter((m) => !dailyExhaustedModels.has(m));
+    const candidateBase = nonDaily.length > 0 ? nonDaily : orderedPool;
+    const healthy = candidateBase.filter((m) => !isModelCoolingDown(m));
+    const modelsToTry = healthy.length > 0 ? healthy : candidateBase;
+
+    for (const model of modelsToTry) {
       const requestParams = model.startsWith('gemini-3.8-')
         ? params
         : stripSpeechMetadataForCompat(params);
+      const modelTimeoutMs =
+        model === 'gemini-2.5-flash-preview-tts'
+          ? isServerlessRuntime
+            ? 32000
+            : 48000
+          : isServerlessRuntime
+            ? 9000
+            : 14000;
       try {
         return await withTimeout(
           getTtsAi().models.generateContent({
             ...requestParams,
             model,
           }),
-          perCallTimeoutMs,
+          modelTimeoutMs,
           model
         );
       } catch (err) {
@@ -415,9 +433,12 @@ export async function generateSpeechWithFreeFallback(
     if (!transientErr && dailyErr) {
       throw dailyErr;
     }
-    if (round + 1 < maxRounds) {
-      const waitMs = extractRetryDelayMs(transientErr) ?? 5000;
+    const elapsed = Date.now() - startTime;
+    if (round + 1 < maxRounds && elapsed < (isServerlessRuntime ? 22000 : 35000)) {
+      const waitMs = isServerlessRuntime ? 900 : Math.min(2500, extractRetryDelayMs(transientErr) ?? 1500);
       await new Promise((resolve) => setTimeout(resolve, waitMs));
+    } else {
+      break;
     }
   }
   throw transientErr ?? dailyErr;

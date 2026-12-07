@@ -178,6 +178,13 @@ export function GuidedExplainerOverlay({
       audioRef.current.currentTime = 0;
       audioRef.current = null;
     }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore speechSynthesis cancel failure
+      }
+    }
     setIsPlaying(false);
   }, []);
 
@@ -195,6 +202,13 @@ export function GuidedExplainerOverlay({
       if (audioRef.current) {
         audioRef.current.pause();
         audioRef.current = null;
+      }
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          // Ignore
+        }
       }
     };
   }, []);
@@ -214,45 +228,81 @@ export function GuidedExplainerOverlay({
       }
 
       const promise = (async () => {
-        const res = await fetch('/api/agents/explainer-audio', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            language: lang,
-            narration: spokenText,
-            voiceName: voice,
-          }),
-        });
-        const data = await safeParseJsonResponse<{
-          audioUrl?: string;
-          durationSec?: number;
-          error?: string;
-        }>(res);
-        if (!res.ok || !data.audioUrl) {
-          throw new Error(data.error || `Audio synthesis failed (HTTP ${res.status})`);
-        }
-        let playableUrl = data.audioUrl;
-        if (playableUrl.startsWith('data:')) {
-          const commaIdx = playableUrl.indexOf(',');
-          if (commaIdx > 0) {
-            const meta = playableUrl.slice(5, commaIdx);
-            const mime = meta.split(';')[0] || 'audio/wav';
-            const b64 = playableUrl.slice(commaIdx + 1);
-            const binary = atob(b64);
-            const bytes = new Uint8Array(binary.length);
-            for (let i = 0; i < binary.length; i++) {
-              bytes[i] = binary.charCodeAt(i);
+        const maxAttempts = 3;
+        let lastError: Error | null = null;
+
+        for (let attempt = 0; attempt < maxAttempts; attempt++) {
+          try {
+            const res = await fetch('/api/agents/explainer-audio', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                language: lang,
+                narration: spokenText,
+                voiceName: voice,
+              }),
+            });
+            const data = await safeParseJsonResponse<{
+              audioUrl?: string;
+              durationSec?: number;
+              error?: string;
+            }>(res);
+
+            if (res.ok && data.audioUrl) {
+              let playableUrl = data.audioUrl;
+              if (playableUrl.startsWith('data:')) {
+                const commaIdx = playableUrl.indexOf(',');
+                if (commaIdx > 0) {
+                  const meta = playableUrl.slice(5, commaIdx);
+                  const mime = meta.split(';')[0] || 'audio/wav';
+                  const b64 = playableUrl.slice(commaIdx + 1);
+                  const binary = atob(b64);
+                  const bytes = new Uint8Array(binary.length);
+                  for (let i = 0; i < binary.length; i++) {
+                    bytes[i] = binary.charCodeAt(i);
+                  }
+                  const blob = new Blob([bytes], { type: mime });
+                  playableUrl = URL.createObjectURL(blob);
+                }
+              }
+              const clip: CachedClip = {
+                audioUrl: playableUrl,
+                durationSec: data.durationSec || 12,
+              };
+              setAudioCache((prev) => ({ ...prev, [cacheKey]: clip }));
+              return clip;
             }
-            const blob = new Blob([bytes], { type: mime });
-            playableUrl = URL.createObjectURL(blob);
+
+            const errMsg = data.error || `Audio synthesis failed (HTTP ${res.status})`;
+            lastError = new Error(errMsg);
+            const isTransient =
+              res.status === 429 ||
+              res.status === 502 ||
+              res.status === 503 ||
+              res.status === 504 ||
+              errMsg.includes('503') ||
+              errMsg.includes('429') ||
+              errMsg.toLowerCase().includes('high demand');
+            if (!isTransient || attempt === maxAttempts - 1) {
+              throw lastError;
+            }
+          } catch (err) {
+            lastError = err instanceof Error ? err : new Error(String(err));
+            const msgLower = lastError.message.toLowerCase();
+            const isTransient =
+              msgLower.includes('503') ||
+              msgLower.includes('429') ||
+              msgLower.includes('high demand') ||
+              msgLower.includes('timed out') ||
+              msgLower.includes('failed to fetch');
+            if (!isTransient || attempt === maxAttempts - 1) {
+              throw lastError;
+            }
           }
+          await new Promise((resolve) => setTimeout(resolve, attempt === 0 ? 700 : 1300));
         }
-        const clip: CachedClip = {
-          audioUrl: playableUrl,
-          durationSec: data.durationSec || 12,
-        };
-        setAudioCache((prev) => ({ ...prev, [cacheKey]: clip }));
-        return clip;
+
+        throw lastError || new Error('Audio synthesis failed');
       })();
 
       inFlightRef.current[cacheKey] = promise;
@@ -263,6 +313,94 @@ export function GuidedExplainerOverlay({
       }
     },
     []
+  );
+
+  const speakWithBrowserFallback = useCallback(
+    (
+      spokenText: string,
+      lang: VideoLanguage,
+      requestId: number,
+      stepIdxForAdvance?: number,
+      onAutoAdvanceNext?: (nextIdx: number) => void
+    ): boolean => {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+        return false;
+      }
+      try {
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(spokenText);
+        const langTag = lang === 'ml' ? 'ml-IN' : lang === 'de' ? 'de-DE' : 'en-US';
+        utterance.lang = langTag;
+        utterance.rate = 1.02;
+        utterance.pitch = 0.94;
+        const voices = window.speechSynthesis.getVoices();
+        const matchedVoice =
+          voices.find((v) => v.lang.toLowerCase().startsWith(lang)) ||
+          voices.find((v) => v.lang.toLowerCase().startsWith('en'));
+        if (matchedVoice) {
+          utterance.voice = matchedVoice;
+        }
+        utterance.onstart = () => {
+          if (requestId === playRequestIdRef.current) {
+            setIsPlaying(true);
+            setIsLoadingAudio(false);
+          }
+        };
+        utterance.onend = () => {
+          if (requestId !== playRequestIdRef.current) return;
+          setIsPlaying(false);
+          if (
+            autoTourRef.current &&
+            typeof stepIdxForAdvance === 'number' &&
+            stepIdxForAdvance + 1 < steps.length &&
+            onAutoAdvanceNext
+          ) {
+            const nextIdx = stepIdxForAdvance + 1;
+            window.setTimeout(() => {
+              if (autoTourRef.current) {
+                onAutoAdvanceNext(nextIdx);
+              }
+            }, 60);
+          }
+        };
+        utterance.onerror = () => {
+          if (requestId === playRequestIdRef.current) {
+            setIsPlaying(false);
+            setIsLoadingAudio(false);
+          }
+        };
+        setIsPlaying(true);
+        setIsLoadingAudio(false);
+        window.speechSynthesis.speak(utterance);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [steps.length]
+  );
+
+  const prefetchAhead = useCallback(
+    (baseIdx: number, lang: VideoLanguage, voice: VoicePersona) => {
+      const localeSteps = (GUIDED_EXPLAINER_CONTENT[lang] || GUIDED_EXPLAINER_CONTENT.en).steps;
+      for (const offset of [1, 2]) {
+        const idx = baseIdx + offset;
+        if (idx >= localeSteps.length) continue;
+        const s = localeSteps[idx];
+        const key = `${lang}:${voice}:step:${s.id}`;
+        if (!cacheRef.current[key] && !(key in inFlightRef.current)) {
+          const runPrefetch = () => {
+            void synthesizeVoice(key, s.spokenScript, lang, voice).catch(() => undefined);
+          };
+          if (offset === 1) {
+            runPrefetch();
+          } else {
+            window.setTimeout(runPrefetch, 350);
+          }
+        }
+      }
+    },
+    [synthesizeVoice]
   );
 
   const playVoice = useCallback(
@@ -277,18 +415,23 @@ export function GuidedExplainerOverlay({
       stopAudio();
       const requestId = ++playRequestIdRef.current;
       setBotError(null);
-      setIsLoadingAudio(true);
+
+      // Start prefetching upcoming sections immediately in parallel so handoffs have near-zero lag
+      if (typeof params.stepIdxForAdvance === 'number') {
+        prefetchAhead(params.stepIdxForAdvance, params.lang, params.voice);
+      }
+
+      const cached = cacheRef.current[params.cacheKey];
+      setIsLoadingAudio(!cached);
 
       try {
-        const clip = await synthesizeVoice(
-          params.cacheKey,
-          params.spokenText,
-          params.lang,
-          params.voice
-        );
+        const clip =
+          cached ||
+          (await synthesizeVoice(params.cacheKey, params.spokenText, params.lang, params.voice));
         if (requestId !== playRequestIdRef.current) return;
 
         const audio = new Audio(clip.audioUrl);
+        audio.preload = 'auto';
         audioRef.current = audio;
 
         audio.onended = () => {
@@ -304,28 +447,26 @@ export function GuidedExplainerOverlay({
               if (autoTourRef.current) {
                 params.onAutoAdvanceNext?.(nextIdx);
               }
-            }, 650);
+            }, 60);
           }
         };
         audio.onerror = () => {
           setIsPlaying(false);
-          setBotError('Unable to play generated voice in this browser.');
+          const spoke = speakWithBrowserFallback(
+            params.spokenText,
+            params.lang,
+            requestId,
+            params.stepIdxForAdvance,
+            params.onAutoAdvanceNext
+          );
+          if (!spoke) {
+            setBotError('Unable to play generated voice in this browser.');
+          }
         };
 
         await audio.play();
         if (requestId === playRequestIdRef.current) {
           setIsPlaying(true);
-          if (
-            typeof params.stepIdxForAdvance === 'number' &&
-            params.stepIdxForAdvance + 1 < steps.length
-          ) {
-            const nextStep = (GUIDED_EXPLAINER_CONTENT[params.lang] || GUIDED_EXPLAINER_CONTENT.en)
-              .steps[params.stepIdxForAdvance + 1];
-            const nextKey = `${params.lang}:${params.voice}:step:${nextStep.id}`;
-            void synthesizeVoice(nextKey, nextStep.spokenScript, params.lang, params.voice).catch(
-              () => undefined
-            );
-          }
         }
       } catch (err) {
         if (requestId === playRequestIdRef.current) {
@@ -333,7 +474,17 @@ export function GuidedExplainerOverlay({
           if (msg.toLowerCase().includes('play()') || msg.toLowerCase().includes('notallowed')) {
             setIsPlaying(false);
           } else {
-            setBotError(msg);
+            // Seamless fallback to device neural speech synthesis so 503/429 demand spikes never break the tour
+            const spoke = speakWithBrowserFallback(
+              params.spokenText,
+              params.lang,
+              requestId,
+              params.stepIdxForAdvance,
+              params.onAutoAdvanceNext
+            );
+            if (!spoke) {
+              setBotError(msg);
+            }
           }
         }
       } finally {
@@ -342,7 +493,7 @@ export function GuidedExplainerOverlay({
         }
       }
     },
-    [steps.length, stopAudio, synthesizeVoice]
+    [prefetchAhead, speakWithBrowserFallback, steps.length, stopAudio, synthesizeVoice]
   );
 
   const goToAndSpeakStep = useCallback(
