@@ -139,3 +139,4 @@ export function validatePersonImageUpload(file: Express.Multer.File | undefined)
     imageName: path.basename(file.originalname).slice(0, 120),
   };
 }
+

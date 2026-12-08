@@ -670,3 +670,4 @@ export interface ServerCapabilities {
   serverlessMode: boolean;
   providers: Record<VideoProvider, VideoToolCapability>;
 }
+
