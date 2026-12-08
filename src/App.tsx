@@ -524,9 +524,8 @@ export default function App() {
       }
       markStage('voiceover', 'completed', `Generated ${voiceovers.length} narration audio tracks.`);
 
-      // 5. Video Agent (Free Open LTX-Video Diffusion + Stock Footage + 30fps Optical FX)
-      markStage('video', 'running', 'Rendering AI generated video clips...');
-      const useFreeDiffusion = ['higgsfield', 'ai-generated', 'ltx'].includes(payload.videoProvider);
+      // 5. Video Agent (Free Open LTX-Video AI Background Video + Full-Screen Presenter/3D Compositing)
+      markStage('video', 'running', 'Generating full-screen AI background videos...');
       const videoClips: VideoClipAsset[] = [];
       const enrichedAssets = [...assets];
       for (let i = 0; i < storyboard.length; i++) {
@@ -535,20 +534,24 @@ export default function App() {
         let asset = (assetIndex >= 0 ? enrichedAssets[assetIndex] : enrichedAssets[0]) as ScenePromptAsset;
         const vo = voiceovers.find((v) => v.sceneNumber === scene.sceneNumber);
 
-        if (useFreeDiffusion && !asset.characterScene && !asset.aiGeneratedVideoUrl) {
+        if (!asset.aiGeneratedVideoUrl) {
           markStage(
             'video',
             'running',
-            `Generating free LTX-Video AI clip for scene ${scene.sceneNumber}/${storyboard.length}...`
+            `Generating content-matched AI background video for scene ${scene.sceneNumber}/${storyboard.length}...`
           );
           const freeAiClip = await generateFreeHiggsfieldAiVideo({
             masterPrompt: asset.masterPrompt,
             negativePrompt: asset.negativePrompt,
             cameraMotion: asset.cameraMotion,
             lightingMood: asset.lightingMood,
-            focalSubject: asset.realisticScene?.focalSubject,
+            focalSubject: asset.focalSubject || asset.realisticScene?.focalSubject,
+            projectTitle: uiMasterPlan.projectTitle,
+            subjectKeywords: uiMasterPlan.subjectKeywords,
+            sceneTitle: scene.title,
+            narration: scene.narration,
             aspectRatio: payload.aspectRatio,
-            timeoutMs: 24_000,
+            timeoutMs: 45_000,
           }).catch(() => null);
           if (freeAiClip?.videoUrl) {
             asset = {
@@ -565,20 +568,15 @@ export default function App() {
 
         const presenterLabel = asset.characterScene?.presenterProfile?.enabled
           ? asset.characterScene.presenterStyle === '2d-illustrated'
-            ? '2D Presenter'
-            : '3D Presenter'
+            ? '2D Presenter + Full-Screen AI Video'
+            : '3D Presenter + Full-Screen AI Video'
           : asset.characterScene
-            ? '3D'
-            : 'AI cinema';
-        const mediaParts = [
-          asset.aiGeneratedVideoUrl ? 'LTX-Video AI' : presenterLabel,
-          asset.stockVideoUrl ? 'footage' : null,
-          asset.stockImageUrl || !asset.characterScene ? 'still' : null,
-        ].filter(Boolean);
+            ? '3D Character + Full-Screen AI Video'
+            : 'Full-Screen AI Generated Video';
         markStage(
           'video',
           'running',
-          `Rendering scene ${scene.sceneNumber}/${storyboard.length} (${mediaParts.join(' + ')})...`
+          `Rendering scene ${scene.sceneNumber}/${storyboard.length} (${presenterLabel})...`
         );
         const clip = await synthesizeSceneClipInBrowser({
           scene,
@@ -595,10 +593,7 @@ export default function App() {
         updateLocalRun((r) => ({ ...r, videoClips: [...videoClips] }));
       }
       const aiGenCount = enrichedAssets.filter((a) => Boolean(a.aiGeneratedVideoUrl)).length;
-      const mixedCount = videoClips.filter((c) => c.sourceType === 'mixed-media').length;
-      const stockCount = videoClips.filter((c) => c.sourceType === 'stock-video').length;
-      const char3dCount = videoClips.filter((c) => c.sourceType === '3d-character').length;
-      const animCount = Math.max(0, videoClips.length - mixedCount - stockCount - char3dCount);
+      const char3dCount = videoClips.filter((c) => c.sourceType === '3d-character' || c.sourceType === 'mixed-media').length;
       const is3dMode =
         char3dCount > 0 ||
         ['character-3d', 'blender', 'blockbench', 'spline', 'mixamo', 'threejs'].includes(
@@ -608,8 +603,8 @@ export default function App() {
         'video',
         'completed',
         is3dMode
-          ? `Rendered ${videoClips.length} animated clips (${mixedCount} 3D+video+still mix, ${char3dCount} 3D character, ${stockCount} stock video, ${animCount} AI layered).`
-          : `Rendered ${videoClips.length} AI video clips (${aiGenCount} LTX-Video diffusion, ${mixedCount} cinema+footage mix, ${animCount} AI cinema).`
+          ? `Rendered ${videoClips.length} full-screen AI background scenes (${aiGenCount} LTX AI video clips, animated presenter/character foreground).`
+          : `Rendered ${videoClips.length} full-screen AI generated video clips (${aiGenCount} LTX diffusion scenes).`
       );
 
       // 6. Editing Agent & Final Video Assembly
@@ -785,7 +780,13 @@ export default function App() {
       );
       const updatedAssets = activeRun.assets.map((a) =>
         a.sceneNumber === sceneNumber
-          ? { ...a, stockVideoUrl: clipUrl, stockVideoTitle: file.name, stockVideoCredit: `${sourceTool} Import` }
+          ? {
+              ...a,
+              aiGeneratedVideoUrl: clipUrl,
+              stockVideoUrl: clipUrl,
+              stockVideoTitle: file.name,
+              stockVideoCredit: `${sourceTool} Import`,
+            }
           : a
       );
       const finalVideo = await assembleFinalVideoInBrowser({

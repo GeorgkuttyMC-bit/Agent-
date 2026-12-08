@@ -13,6 +13,7 @@ import type {
   VoicePersona,
   VoiceoverClip,
 } from '../src/types/pipeline.js';
+import { generateFreeHiggsfieldAiVideo } from '../src/lib/freeAiVideoGen.js';
 import {
   statelessAssets,
   statelessExplainerAudio,
@@ -54,63 +55,63 @@ export function getServerlessCapabilities(): ServerCapabilities {
       },
       'ai-generated': {
         available: true,
-        label: 'AI Generated Video',
+        label: 'Full-Screen AI Generated Video',
         freeTier: 'Free · Built-in',
-        note: 'Automatic LTX-Video AI diffusion + free stock video + photographic stills + 1s poster intro',
+        note: 'Full-frame 100% AI-generated video strictly matched to scene content + 1s poster intro',
       },
       haiper: {
         available: true,
         label: 'Haiper AI',
         freeTier: 'Free',
         webUrl: 'https://haiper.ai',
-        note: 'Free AI video studio · Prompt Pack + instant AI Video Canvas fallback or clip import',
+        note: 'Free AI video studio · Prompt Pack + full-screen AI Video fallback or clip import',
       },
       pixverse: {
         available: true,
         label: 'PixVerse',
         freeTier: 'Free',
         webUrl: 'https://app.pixverse.ai',
-        note: 'Free AI video studio · Prompt Pack + instant AI Video Canvas fallback or clip import',
+        note: 'Free AI video studio · Prompt Pack + full-screen AI Video fallback or clip import',
       },
       ltx: {
         available: true,
         label: 'LTX Studio',
         freeTier: 'Free',
         webUrl: 'https://ltx.studio',
-        note: 'Free AI video studio · Prompt Pack + instant AI Video Canvas fallback or clip import',
+        note: 'Free AI video studio · Prompt Pack + full-screen AI Video fallback or clip import',
       },
       pika: {
         available: true,
         label: 'Pika',
         freeTier: 'Free · Limited',
         webUrl: 'https://pika.art',
-        note: 'Free AI video tier · Prompt Pack + instant AI Video Canvas fallback or clip import',
+        note: 'Free AI video tier · Prompt Pack + full-screen AI Video fallback or clip import',
       },
       hailuo: {
         available: true,
         label: 'Hailuo AI',
         freeTier: 'Free · Limited',
         webUrl: 'https://hailuoai.video',
-        note: 'Free AI video tier · Prompt Pack + instant AI Video Canvas fallback or clip import',
+        note: 'Free AI video tier · Prompt Pack + full-screen AI Video fallback or clip import',
       },
       kling: {
         available: true,
         label: 'Kling AI',
         freeTier: 'Free · Limited credits',
         webUrl: 'https://klingai.com',
-        note: 'Free credit tier · Prompt Pack + instant AI Video Canvas fallback or clip import',
+        note: 'Free credit tier · Prompt Pack + full-screen AI Video fallback or clip import',
       },
       'motion-synthesis': {
         available: true,
-        label: 'Free Stock Video + AI Canvas Animation',
+        label: 'Full-Screen AI Video + Motion Synthesis',
         freeTier: 'Free · Built-in',
-        note: 'Automatic free Wikimedia/NASA stock video + 30fps AI Canvas animation',
+        note: 'Full-screen AI-generated background video + 30fps AI camera motion synthesis',
       },
       'character-3d': {
         available: true,
-        label: '3D Character & Scene Animation',
+        label: 'Animated Character + Full-Screen AI Video',
         freeTier: 'Free · Built-in',
-        note: 'Automatic Three.js PBR 3D character animation + 1s cinematic poster intro',
+        note: 'Animated 2D/3D character explaining directly over full-screen AI-generated background video',
       },
       blender: {
         available: true,
@@ -487,6 +488,104 @@ export function mountStatelessAgentRoutes(app: Express): void {
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Explainer chat failed';
       res.status(getAgentErrorStatus(msg)).json({ error: msg });
+    }
+  });
+
+  app.post('/api/agents/generate-ai-video', async (req, res) => {
+    try {
+      const body = req.body as {
+        masterPrompt?: string;
+        negativePrompt?: string;
+        cameraMotion?: import('../src/types/pipeline.js').CameraMotion;
+        lightingMood?: string;
+        focalSubject?: string;
+        projectTitle?: string;
+        subjectKeywords?: string[];
+        sceneTitle?: string;
+        narration?: string;
+        aspectRatio?: AspectRatio;
+      };
+      if (!body.masterPrompt?.trim()) {
+        res.status(400).json({ error: 'masterPrompt is required' });
+        return;
+      }
+      const result = await generateFreeHiggsfieldAiVideo({
+        masterPrompt: body.masterPrompt,
+        negativePrompt: body.negativePrompt,
+        cameraMotion: body.cameraMotion || 'zoom-in',
+        lightingMood: body.lightingMood,
+        focalSubject: body.focalSubject,
+        projectTitle: body.projectTitle,
+        subjectKeywords: Array.isArray(body.subjectKeywords) ? body.subjectKeywords : undefined,
+        sceneTitle: body.sceneTitle,
+        narration: body.narration,
+        aspectRatio: body.aspectRatio === '9:16' ? '9:16' : '16:9',
+        timeoutMs: 45_000,
+        allowServerProxyFallback: false,
+      });
+      if (!result?.videoUrl) {
+        res.json({ videoUrl: null });
+        return;
+      }
+      res.json({
+        videoUrl: `/api/proxy-ai-video?url=${encodeURIComponent(result.videoUrl)}`,
+        rawVideoUrl: result.videoUrl,
+        modelName: result.modelName,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'AI video generation failed';
+      res.status(502).json({ error: msg });
+    }
+  });
+
+  app.get('/api/proxy-ai-video', async (req, res) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    if (!rawUrl) {
+      res.status(400).json({ error: 'url query param is required' });
+      return;
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      res.status(400).json({ error: 'Invalid URL' });
+      return;
+    }
+    const host = parsed.hostname.toLowerCase();
+    const isAllowedAiHost =
+      parsed.protocol === 'https:' &&
+      (host.endsWith('.hf.space') ||
+        host.endsWith('.huggingface.co') ||
+        host.endsWith('.hf.co') ||
+        host === 'image.pollinations.ai');
+    if (!isAllowedAiHost) {
+      res.status(403).json({ error: 'Host not allowlisted for AI media proxy' });
+      return;
+    }
+
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 25_000);
+    try {
+      const upstream = await fetch(parsed.toString(), { signal: ac.signal });
+      if (!upstream.ok) {
+        res.status(upstream.status).json({ error: `Upstream AI media failed (${upstream.status})` });
+        return;
+      }
+      const contentType = upstream.headers.get('content-type') || 'video/mp4';
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      if (buf.length > 26_000_000) {
+        res.status(413).json({ error: 'AI media exceeds size limit' });
+        return;
+      }
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.send(buf);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'AI media proxy failed';
+      res.status(502).json({ error: msg });
+    } finally {
+      clearTimeout(timer);
     }
   });
 }

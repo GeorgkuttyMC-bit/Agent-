@@ -180,22 +180,9 @@ export function drawCinematicPosterCanvas(params: {
   ctx.restore();
   ctx.restore();
 
-  // Theatrical letterbox bars
-  const barH = aspectRatio === '16:9' ? Math.round(height * 0.065) : Math.round(height * 0.055);
-  ctx.fillStyle = '#040508';
-  ctx.fillRect(0, 0, width, barH);
-  ctx.fillRect(0, height - barH, width, barH);
-
-  // Museum poster double border inside letterbox frame
-  const padX = aspectRatio === '16:9' ? 42 : 28;
-  const padY = barH + 18;
-  ctx.strokeStyle = hexToRgba(accent, 0.42);
-  ctx.lineWidth = 1.5;
-  ctx.strokeRect(padX, padY, width - padX * 2, height - padY * 2);
-
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
-  ctx.lineWidth = 1;
-  ctx.strokeRect(padX + 8, padY + 8, width - (padX + 8) * 2, height - (padY + 8) * 2);
+  // Full-bleed edge-to-edge framing (zero black letterbox bars or inner frame borders)
+  const padX = aspectRatio === '16:9' ? 54 : 36;
+  const padY = aspectRatio === '16:9' ? 44 : 36;
 
   // Top studio eyebrow
   ctx.textAlign = 'center';
@@ -205,7 +192,7 @@ export function drawCinematicPosterCanvas(params: {
   const eyebrow = visualTone
     ? `${langLabel.toUpperCase()}  ·  ${visualTone.slice(0, 38).toUpperCase()}`
     : `${langLabel.toUpperCase()}  ·  FEATURE`;
-  ctx.fillText(eyebrow, width / 2, padY + 42, width - padX * 3);
+  ctx.fillText(eyebrow, width / 2, padY + 34, width - padX * 3);
 
   // Center Theatrical Title
   const titleFontSize = aspectRatio === '16:9' ? 54 : 42;
@@ -1893,76 +1880,9 @@ export function drawAnimatedPresenterExplainerStage(params: {
     animatedMotifs: [],
   };
 
-  // 1. Studio Stage Gradient Background
-  const stageGrad = ctx.createLinearGradient(0, 0, width, height);
-  stageGrad.addColorStop(0, bgDeep);
-  stageGrad.addColorStop(0.55, bgMid);
-  stageGrad.addColorStop(1, '#060910');
-  ctx.fillStyle = stageGrad;
+  // 1. Full-Screen 100% Edge-to-Edge AI Generated Video / AI Backdrop
+  ctx.fillStyle = bgDeep;
   ctx.fillRect(0, 0, width, height);
-
-  // Soft stage spotlight behind presenter & board
-  const spot = ctx.createRadialGradient(
-    width * 0.28,
-    height * 0.56,
-    20,
-    width * 0.35,
-    height * 0.55,
-    Math.max(width, height) * 0.65
-  );
-  spot.addColorStop(0, hexToRgba(accent, 0.22));
-  spot.addColorStop(1, 'rgba(0, 0, 0, 0)');
-  ctx.fillStyle = spot;
-  ctx.fillRect(0, 0, width, height);
-
-  drawAnimatedMotifs(ctx, width, height, p, animPlan.animatedMotifs);
-  drawEnvironmentEffect(ctx, width, height, p, animPlan.environmentEffect, accent, scene.sceneNumber, 0.55);
-
-  // Studio horizon floor line with soft perspective reflection
-  const floorY = height * 0.83;
-  const floorGrad = ctx.createLinearGradient(0, floorY, 0, height);
-  floorGrad.addColorStop(0, 'rgba(12, 16, 26, 0.85)');
-  floorGrad.addColorStop(1, 'rgba(5, 7, 12, 0.96)');
-  ctx.fillStyle = floorGrad;
-  ctx.fillRect(0, floorY, width, height - floorY);
-  ctx.strokeStyle = hexToRgba(accent, 0.35);
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(0, floorY);
-  ctx.lineTo(width, floorY);
-  ctx.stroke();
-
-  // 2. Topic Explainer Visual Board (Right on 16:9, Top on 9:16)
-  const isWide = width >= height;
-  const boardX = isWide ? Math.round(width * 0.38) : Math.round(width * 0.07);
-  const boardY = isWide ? Math.round(height * 0.14) : Math.round(height * 0.11);
-  const boardW = isWide ? Math.round(width * 0.56) : Math.round(width * 0.86);
-  const boardH = isWide ? Math.round(height * 0.64) : Math.round(height * 0.42);
-
-  ctx.save();
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
-  ctx.shadowBlur = 28;
-  ctx.shadowOffsetY = 12;
-  ctx.fillStyle = '#0D1320';
-  ctx.strokeStyle = hexToRgba(accent, 0.6);
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.roundRect(boardX, boardY, boardW, boardH, 14);
-  ctx.fill();
-  ctx.stroke();
-  ctx.restore();
-
-  // Clipped Topic Visual Inside Explainer Board
-  const pad = 12;
-  const mediaX = boardX + pad;
-  const mediaY = boardY + 46;
-  const mediaW = boardW - pad * 2;
-  const mediaH = boardH - 58;
-
-  ctx.save();
-  ctx.beginPath();
-  ctx.roundRect(mediaX, mediaY, mediaW, mediaH, 8);
-  ctx.clip();
 
   if (visualSource) {
     const srcW =
@@ -1970,47 +1890,57 @@ export function drawAnimatedPresenterExplainerStage(params: {
     const srcH =
       visualSource instanceof HTMLVideoElement ? visualSource.videoHeight : visualSource.naturalHeight;
     if (srcW > 0 && srcH > 0) {
-      const zoom = 1.03 + 0.06 * easeInOutSine(p);
-      const scale = Math.max(mediaW / srcW, mediaH / srcH) * zoom;
+      const zoom = 1.02 + 0.05 * easeInOutSine(p);
+      const scale = Math.max(width / srcW, height / srcH) * zoom;
       const dw = srcW * scale;
       const dh = srcH * scale;
-      ctx.drawImage(visualSource, mediaX + (mediaW - dw) / 2, mediaY + (mediaH - dh) / 2, dw, dh);
+      const driftX = Math.sin(p * Math.PI * 2) * width * 0.01;
+      ctx.drawImage(visualSource, (width - dw) / 2 + driftX, (height - dh) / 2, dw, dh);
     }
   } else {
-    const g = ctx.createLinearGradient(mediaX, mediaY, mediaX + mediaW, mediaY + mediaH);
-    g.addColorStop(0, bgMid);
-    g.addColorStop(1, '#090D16');
-    ctx.fillStyle = g;
-    ctx.fillRect(mediaX, mediaY, mediaW, mediaH);
+    const stageGrad = ctx.createLinearGradient(0, 0, width, height);
+    stageGrad.addColorStop(0, bgDeep);
+    stageGrad.addColorStop(0.55, bgMid);
+    stageGrad.addColorStop(1, '#060910');
+    ctx.fillStyle = stageGrad;
+    ctx.fillRect(0, 0, width, height);
   }
 
-  // Board Key Stat Callout Overlay
+  // Subtle atmospheric grade & bottom ground scrim for presenter legibility (zero boxed frames)
+  drawAnimatedMotifs(ctx, width, height, p, animPlan.animatedMotifs);
+  drawEnvironmentEffect(ctx, width, height, p, animPlan.environmentEffect, accent, scene.sceneNumber, 0.42);
+
+  const floorScrim = ctx.createLinearGradient(0, height * 0.65, 0, height);
+  floorScrim.addColorStop(0, 'rgba(5, 7, 12, 0)');
+  floorScrim.addColorStop(1, 'rgba(5, 7, 12, 0.52)');
+  ctx.fillStyle = floorScrim;
+  ctx.fillRect(0, height * 0.65, width, height * 0.35);
+
+  // Compact floating key-stat callout in top-right corner without boxing the background video
+  const isWide = width >= height;
   if (scene.keyStatLabel || scene.keyStatValue) {
-    const stripH = 62;
-    const stripY = mediaY + mediaH - stripH;
-    ctx.fillStyle = 'rgba(8, 11, 18, 0.88)';
-    ctx.fillRect(mediaX, stripY, mediaW, stripH);
+    ctx.save();
+    const statW = Math.min(isWide ? 310 : width - 48, 320);
+    const statX = width - statW - 24;
+    const statY = isWide ? 22 : 64;
+    ctx.fillStyle = 'rgba(8, 11, 18, 0.78)';
+    ctx.strokeStyle = hexToRgba(accent, 0.55);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(statX, statY, statW, 54, 10);
+    ctx.fill();
+    ctx.stroke();
     ctx.fillStyle = accent;
-    ctx.fillRect(mediaX, stripY, 4, stripH);
-    ctx.font = '600 12px "JetBrains Mono", sans-serif';
-    ctx.fillStyle = accent;
+    ctx.fillRect(statX, statY + 10, 3.5, 34);
+    ctx.font = '600 11px "JetBrains Mono", sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText((scene.keyStatLabel || 'KEY POINT').toUpperCase(), mediaX + 16, stripY + 20, mediaW - 32);
-    ctx.font = '700 18px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText((scene.keyStatLabel || 'KEY POINT').toUpperCase(), statX + 14, statY + 19, statW - 24);
+    ctx.font = '700 15px "Plus Jakarta Sans", "Noto Sans Malayalam", sans-serif';
     ctx.fillStyle = '#F8FAFC';
-    ctx.fillText(scene.keyStatValue || scene.title, mediaX + 16, stripY + 43, mediaW - 32);
+    ctx.fillText(scene.keyStatValue || scene.title, statX + 14, statY + 38, statW - 24);
+    ctx.restore();
   }
-  ctx.restore();
-
-  // Board Header Title
-  ctx.save();
-  ctx.font = '700 16px "Plus Jakarta Sans", sans-serif';
-  ctx.fillStyle = '#F8FAFC';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(scene.title, boardX + 18, boardY + 25, boardW - 36);
-  ctx.restore();
 
   // 3. Dynamic Stage Walking & Explaining Choreography for Presenter Foreground
   const charSpec = asset.characterScene?.characters?.[0];

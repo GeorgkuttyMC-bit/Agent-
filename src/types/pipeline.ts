@@ -484,6 +484,7 @@ export interface ScenePromptAsset {
   artStyle?: ArtStyle;
   characterScene?: CharacterScenePlan;
   realisticScene?: RealisticSceneBlueprint;
+  focalSubject?: string;
   stockQuery?: string;
   stockCredit?: string;
   stockSourceTitle?: string;

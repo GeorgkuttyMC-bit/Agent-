@@ -264,7 +264,7 @@ export function TopicInputScreen({
               Topic Input & Source Ingestion
             </h1>
             <p className="text-sm text-slate-400 mt-1">
-              Creates a 1-second cinematic poster intro followed by photorealistic AI-generated video scenes blended with stock footage, motion FX, and still photography using free AI models and free AI video studios.
+              Creates a 1-second full-bleed cinematic poster intro followed by 100% edge-to-edge AI-generated background videos strictly tailored to your content using free AI models.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -652,12 +652,12 @@ export function TopicInputScreen({
               className="w-full rounded-lg border border-[#232836] bg-[#0D1016] px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-blue-500"
             >
               <option value="higgsfield">
-                Higgsfield-Style Cinema AI (Free LTX-Video + Camera Presets · Auto)
+                Higgsfield-Style Cinema AI (Full-Screen LTX-Video + Camera Presets · Auto)
               </option>
               <option value="ai-generated">
-                AI Generated Video + Stock Footage + 1s Poster (Auto · Free)
+                Full-Screen AI Generated Video + 1s Poster (Auto · Free)
               </option>
-              <option value="ltx">LTX-Video / Studio (Free Open AI Video + Auto Cinema)</option>
+              <option value="ltx">LTX-Video / Studio (Full-Screen Open AI Video + Auto Cinema)</option>
               <option value="haiper">Haiper AI (Free AI Video + Auto Cinema)</option>
               <option value="pixverse">PixVerse (Free AI Video + Auto Cinema)</option>
               <option value="pika">Pika (Free · Limited + Auto Cinema)</option>
@@ -665,10 +665,10 @@ export function TopicInputScreen({
               <option value="kling">Kling AI (Free · Limited credits + Auto Cinema)</option>
               <option value="motion-synthesis">
                 {capabilities?.serverlessMode
-                  ? 'Free Stock Video + AI Motion Synthesis'
-                  : 'Free Stock Video + FFmpeg Motion Synthesis'}
+                  ? 'Full-Screen AI Video + Motion Synthesis'
+                  : 'Full-Screen AI Video + FFmpeg Motion Synthesis'}
               </option>
-              <option value="character-3d">3D Character Animation + Video + Stills</option>
+              <option value="character-3d">3D Character Animation over Full-Screen AI Video</option>
               <option value="blender">Blender 3D (100% Free App + Auto 3D)</option>
               <option value="blockbench">Blockbench 3D (100% Free Web/App + Auto 3D)</option>
               <option value="spline">Spline 3D (Free Web 3D + Auto 3D)</option>

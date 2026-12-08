@@ -210,7 +210,7 @@ export async function renderCharacterCelClip(params: {
   }
 
   const fadeFilter = skipFade ? '' : `,fade=t=in:st=0:d=0.25,fade=t=out:st=${fadeOutStart}:d=0.25`;
-  const vf = `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=#0B0D11,setsar=1,fps=30,${motionFilter}${fadeFilter},format=yuv420p`;
+  const vf = `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,fps=30,${motionFilter}${fadeFilter},format=yuv420p`;
 
   await fs.mkdir(path.dirname(outputPath), { recursive: true });
   await execFileAsync(
@@ -227,6 +227,56 @@ export async function renderCharacterCelClip(params: {
       durStr,
       '-vf',
       vf,
+      '-c:v',
+      'libx264',
+      '-preset',
+      'veryfast',
+      '-crf',
+      '20',
+      '-pix_fmt',
+      'yuv420p',
+      '-an',
+      outputPath,
+    ],
+    { timeout: 120000 }
+  );
+}
+
+export async function compositeTransparentCelOverVideo(params: {
+  backgroundVideoPath: string;
+  frameDir: string;
+  outputPath: string;
+  durationSec: number;
+  width: number;
+  height: number;
+}): Promise<void> {
+  const { backgroundVideoPath, frameDir, outputPath, durationSec, width, height } = params;
+  const clampedDur = Math.max(1.2, Math.min(20.0, durationSec));
+  const durStr = clampedDur.toFixed(3);
+  const fadeOutStart = Math.max(0.25, clampedDur - 0.25).toFixed(2);
+  const filterComplex = `[0:v]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,fps=30[bg];[1:v]fps=30,scale=${width}:${height}[fg];[bg][fg]overlay=0:0:shortest=1,fade=t=in:st=0:d=0.25,fade=t=out:st=${fadeOutStart}:d=0.25,format=yuv420p[vout]`;
+
+  await fs.mkdir(path.dirname(outputPath), { recursive: true });
+  await execFileAsync(
+    'ffmpeg',
+    [
+      '-y',
+      '-stream_loop',
+      '-1',
+      '-i',
+      backgroundVideoPath,
+      '-framerate',
+      '10',
+      '-stream_loop',
+      '-1',
+      '-i',
+      path.join(frameDir, 'frame_%03d.png'),
+      '-t',
+      durStr,
+      '-filter_complex',
+      filterComplex,
+      '-map',
+      '[vout]',
       '-c:v',
       'libx264',
       '-preset',
@@ -359,7 +409,7 @@ export async function normalizeUploadedClip(params: {
   height: number;
 }): Promise<number> {
   const { inputPath, outputPath, width, height } = params;
-  const vf = `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=#0B0D11,setsar=1,fps=30,format=yuv420p`;
+  const vf = `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,fps=30,format=yuv420p`;
 
   await execFileAsync(
     'ffmpeg',
@@ -475,7 +525,7 @@ export async function assembleFinalVideo(params: AssembleFinalParams): Promise<F
     const targetDur = Math.max(2.5, hasAudio ? audioDur + 0.35 : videoDur);
     const padDur = Math.max(0, targetDur - videoDur + 0.5);
 
-    const vf = `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=#0B0D11,fps=30,tpad=stop_mode=clone:stop_duration=${padDur.toFixed(2)},format=yuv420p`;
+    const vf = `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,fps=30,tpad=stop_mode=clone:stop_duration=${padDur.toFixed(2)},format=yuv420p`;
 
     const args: string[] = ['-y', '-i', videoPath];
     if (hasAudio && audioPath) {

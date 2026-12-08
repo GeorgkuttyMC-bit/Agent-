@@ -86,8 +86,9 @@ function getSharedRuntime(width: number, height: number): SharedThreeRuntime | n
         antialias: !isSoftwareGl,
         powerPreference: 'high-performance',
         preserveDrawingBuffer: true,
-        alpha: false,
+        alpha: true,
       });
+      renderer.setClearColor(0x000000, 0);
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = 1.12;
@@ -1414,20 +1415,23 @@ function build3dEnvironment(
   plan: CharacterScenePlan,
   style: DrawingStyle,
   accent: string,
-  maxAniso: number
+  maxAniso: number,
+  transparentBackdrop = false
 ): Env3DExtras {
   const animatedNodes: Env3DExtras['animatedNodes'] = [];
   const isNight = plan.timeOfDay === 'night' || plan.setting === 'cosmos';
   const isGolden = plan.timeOfDay === 'golden-hour';
   const isDawn = plan.timeOfDay === 'dawn';
 
-  const skyTop = isNight ? '#070B19' : isGolden ? '#9A3412' : isDawn ? '#4338CA' : '#0284C7';
-  const skyMid = isNight ? '#15203E' : isGolden ? '#F97316' : isDawn ? '#EC4899' : '#7DD3FC';
-  const skyBottom = isNight ? '#1E293B' : isGolden ? '#FDE68A' : isDawn ? '#FDE68A' : '#E0F2FE';
+  if (!transparentBackdrop) {
+    const skyTop = isNight ? '#070B19' : isGolden ? '#9A3412' : isDawn ? '#4338CA' : '#0284C7';
+    const skyMid = isNight ? '#15203E' : isGolden ? '#F97316' : isDawn ? '#EC4899' : '#7DD3FC';
+    const skyBottom = isNight ? '#1E293B' : isGolden ? '#FDE68A' : isDawn ? '#FDE68A' : '#E0F2FE';
 
-  threeScene.background = new THREE.Color(skyBottom);
-  threeScene.fog = new THREE.FogExp2(skyBottom, isNight ? 0.022 : 0.018);
-  threeScene.add(createSkyDome(skyTop, skyMid, skyBottom));
+    threeScene.background = new THREE.Color(skyBottom);
+    threeScene.fog = new THREE.FogExp2(skyBottom, isNight ? 0.022 : 0.018);
+    threeScene.add(createSkyDome(skyTop, skyMid, skyBottom));
+  }
 
   // Three-Point Studio Rig
   const keyColor = isNight ? '#93C5FD' : isGolden ? '#FDBA74' : '#FFF7ED';
@@ -1455,6 +1459,18 @@ function build3dEnvironment(
   const rimLight = new THREE.DirectionalLight(accent, isNight ? 1.45 : 0.9);
   rimLight.position.set(-7, 5, -8);
   threeScene.add(rimLight);
+
+  if (transparentBackdrop) {
+    // Invisible shadow-catcher plane so characters cast natural grounded shadows onto full-screen AI video
+    const shadowCatcher = new THREE.Mesh(
+      new THREE.PlaneGeometry(36, 36),
+      new THREE.ShadowMaterial({ opacity: 0.34 })
+    );
+    shadowCatcher.rotation.x = -Math.PI / 2;
+    shadowCatcher.receiveShadow = true;
+    threeScene.add(shadowCatcher);
+    return { animatedNodes };
+  }
 
   // Ground Plane extended cleanly toward horizon
   const isHarbor = plan.setting === 'harbor';
@@ -2078,6 +2094,7 @@ export function createScene3dController(params: {
   aspectRatio: AspectRatio;
   topicStillImg?: HTMLImageElement | null;
   presenterPortraitImg?: HTMLImageElement | null;
+  transparentBackdrop?: boolean;
 }): Scene3dController {
   const {
     scene,
@@ -2087,6 +2104,7 @@ export function createScene3dController(params: {
     aspectRatio,
     topicStillImg = null,
     presenterPortraitImg = null,
+    transparentBackdrop = true,
   } = params;
   const accent = sanitizeColorHex(asset.colorPalette?.[2], '#F59E0B');
   const realistic = asset.realisticScene;
@@ -2107,18 +2125,18 @@ export function createScene3dController(params: {
 
   const runtime = getSharedRuntime(width, height);
   if (!runtime) {
-    // Graceful software 3D perspective gradient fallback if WebGL is unavailable in environment
+    // Graceful software 3D fallback if WebGL is unavailable in environment
     return {
       renderToCanvas(ctx, progress, caption, disableEdgeFade) {
-        ctx.fillStyle = asset.colorPalette?.[0] || '#0B0D11';
-        ctx.fillRect(0, 0, width, height);
-        const bgGrad = ctx.createLinearGradient(0, 0, 0, height);
-        bgGrad.addColorStop(0, asset.colorPalette?.[0] || '#0F172A');
-        bgGrad.addColorStop(0.6, asset.colorPalette?.[1] || '#1E293B');
-        bgGrad.addColorStop(1, '#05070B');
-        ctx.fillStyle = bgGrad;
-        ctx.fillRect(0, 0, width, height);
-        drawEnvironmentEffect(ctx, width, height, progress, animPlan.environmentEffect, accent, scene.sceneNumber);
+        if (!transparentBackdrop) {
+          const bgGrad = ctx.createLinearGradient(0, 0, 0, height);
+          bgGrad.addColorStop(0, asset.colorPalette?.[0] || '#0F172A');
+          bgGrad.addColorStop(0.6, asset.colorPalette?.[1] || '#1E293B');
+          bgGrad.addColorStop(1, '#05070B');
+          ctx.fillStyle = bgGrad;
+          ctx.fillRect(0, 0, width, height);
+        }
+        drawEnvironmentEffect(ctx, width, height, progress, animPlan.environmentEffect, accent, scene.sceneNumber, transparentBackdrop ? 0.45 : 1);
         drawSceneEditorialOverlay({
           ctx,
           width,
@@ -2144,10 +2162,11 @@ export function createScene3dController(params: {
 
   const camera = new THREE.PerspectiveCamera(aspectRatio === '16:9' ? 42 : 52, width / height, 0.1, 160);
   const contactTex = createContactShadowTexture();
-  const envExtras = build3dEnvironment(threeScene, plan, style, accent, maxAnisotropy);
+  const envExtras = build3dEnvironment(threeScene, plan, style, accent, maxAnisotropy, transparentBackdrop);
   const particles = build3dParticleSystem(threeScene, animPlan.environmentEffect, accent);
 
-  if (plan.presenterProfile?.enabled) {
+  // Only show the mini 3D monitor stand if rendering without a full-screen background video
+  if (plan.presenterProfile?.enabled && !transparentBackdrop) {
     const monitor = build3dExplainerMonitor({
       scene,
       accent,
@@ -2330,11 +2349,13 @@ export function createScene3dController(params: {
       }
       posAttr.needsUpdate = true;
 
-      // 6. Render WebGL Frame -> Composite onto Output 2D Canvas
+      // 6. Render WebGL Frame -> Composite cleanly over Full-Screen AI Video on Output 2D Canvas
+      renderer.setClearColor(0x000000, transparentBackdrop ? 0 : 1);
+      renderer.clear();
       renderer.render(threeScene, camera);
       ctx.drawImage(renderer.domElement, 0, 0, width, height);
 
-      if (isRealisticEnvOnly) {
+      if (isRealisticEnvOnly && !transparentBackdrop) {
         drawRealisticCinemaPass({
           ctx,
           width,

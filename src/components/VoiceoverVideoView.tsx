@@ -98,8 +98,8 @@ export function VoiceoverVideoView({ run, onUploadSceneClip }: VoiceoverVideoVie
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
               {is3dRun
-                ? 'Scenes automatically animate procedural 3D characters woven with stock videos and still images (with a 1s cinematic poster intro). Optionally open free 3D animation apps/sites below to customize and import clips into any scene.'
-                : 'Scenes automatically render AI generated cinema plates woven with stock videos, still photography, and optical motion FX (with a 1s cinematic poster intro). Optionally open free AI video studios below to render and import custom clips.'}
+                ? 'Scenes composite your walking animated presenter/character directly over full-screen 100% AI-generated background videos tailored strictly to your topic.'
+                : 'Scenes render full-screen 100% edge-to-edge AI-generated background videos tailored strictly to your content (with a 1s full-bleed poster intro).'}
             </p>
           </div>
           <div className="flex items-center gap-3 text-xs text-slate-400 font-mono tabular-nums">
@@ -226,15 +226,13 @@ export function VoiceoverVideoView({ run, onUploadSceneClip }: VoiceoverVideoVie
                           ? `${clip.sourceTool} Import`
                           : clip?.sourceType === 'mixed-media'
                             ? asset?.characterScene
-                              ? '3D Animation + Video + Still'
-                              : 'AI Video + Footage Mix'
+                              ? 'Presenter / 3D + Full-Screen AI Video'
+                              : 'Full-Screen AI Generated Video'
                             : clip?.sourceType === '3d-character'
-                              ? '3D Character Animation'
-                              : clip?.sourceType === 'stock-video'
-                                ? 'Free Stock Video'
-                                : clip?.sourceType === 'ai-animation'
-                                  ? 'AI Generated Video'
-                                  : 'FFmpeg Motion'}
+                              ? 'Presenter / 3D Character'
+                              : clip?.sourceType === 'ai-animation'
+                                ? 'Full-Screen AI Generated Video'
+                                : 'AI Motion Video'}
                         )
                       </span>
                     </div>

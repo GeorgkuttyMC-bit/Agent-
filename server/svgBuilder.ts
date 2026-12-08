@@ -316,6 +316,7 @@ export interface KeyframeSvgParams {
   animationPlan?: SceneAnimationPlan;
   animPhase?: number;
   cleanPlateOnly?: boolean;
+  transparentBg?: boolean;
 }
 
 export function sanitizeRealisticScene(
@@ -1603,6 +1604,7 @@ export function buildCharacter3dSceneSvg(params: KeyframeSvgParams): string {
     colorPalette,
     characterScene,
     animPhase = 0.25,
+    transparentBg = false,
   } = params;
 
   const width = aspectRatio === '16:9' ? 1280 : 720;
@@ -1966,7 +1968,10 @@ export function buildCharacter3dSceneSvg(params: KeyframeSvgParams): string {
       <stop offset="100%" stop-color="#0F172A" stop-opacity="0.32" />
     </radialGradient>
   </defs>
-  <rect width="${width}" height="${height}" fill="url(#skyGrad)" />
+  ${
+    transparentBg
+      ? ''
+      : `<rect width="${width}" height="${height}" fill="url(#skyGrad)" />
   <circle cx="${orbX}" cy="${orbY}" r="${Math.round(orbR * 4)}" fill="url(#orbHalo)" />
   ${beamsSvg}
   <circle cx="${orbX}" cy="${orbY}" r="${orbR}" fill="${isNight ? '#FEF9C3' : isGolden ? '#FDE047' : '#FFFBEB'}" ${isClay ? '' : `stroke="${ink}" stroke-opacity="0.45" stroke-width="2"`} />
@@ -1975,16 +1980,16 @@ export function buildCharacter3dSceneSvg(params: KeyframeSvgParams): string {
   <path d="M 0 ${horizonY + 8} Q ${Math.round(width * 0.28)} ${horizonY - 68} ${Math.round(width * 0.54)} ${horizonY - 12} Q ${Math.round(width * 0.8)} ${horizonY + 26} ${width} ${horizonY - 46} L ${width} ${height} L 0 ${height} Z" fill="url(#midHillGrad)" ${isClay ? '' : `stroke="${ink}" stroke-opacity="0.5" stroke-width="2.2"`} />
   ${landmarkSvg}
   <path d="M 0 ${Math.round(height * 0.71)} Q ${Math.round(width * 0.5)} ${Math.round(height * 0.68)} ${width} ${Math.round(height * 0.72)} L ${width} ${height} L 0 ${height} Z" fill="url(#groundGrad)" ${isClay ? '' : `stroke="${ink}" stroke-opacity="0.6" stroke-width="2.5"`} />
-  ${terrainDetailSvg}
+  ${terrainDetailSvg}`
+  }
   ${storyObjectsSvg}
   ${motifsSvg}
   ${actorsMarkup}
   ${motesSvg}
-  <rect width="${width}" height="${height}" fill="url(#sceneVig)" />
-  <rect x="24" y="22" width="${Math.min(width - 310, Math.max(220, safeBadge.length * 9 + 40))}" height="34" rx="8" fill="#FFFBEB" fill-opacity="0.92" stroke="${ink}" stroke-width="2.4" />
-  <text x="40" y="44" fill="#1E1A17" font-family="Noto Sans Malayalam, Liberation Sans, sans-serif" font-size="14" font-weight="700">${safeBadge}</text>
+  ${transparentBg ? '' : `<rect width="${width}" height="${height}" fill="url(#sceneVig)" />`}
+  <rect x="24" y="22" width="${Math.min(width - 310, Math.max(220, safeBadge.length * 9 + 40))}" height="34" rx="8" fill="#0A0D14" fill-opacity="0.82" stroke="${accent}" stroke-opacity="0.55" stroke-width="1.2" />
+  <text x="40" y="44" fill="#F8FAFC" font-family="Noto Sans Malayalam, Liberation Sans, sans-serif" font-size="14" font-weight="700">${safeBadge}</text>
   ${statCardSvg}
-  <rect x="10" y="10" width="${width - 20}" height="${height - 20}" fill="none" stroke="${ink}" stroke-opacity="0.35" stroke-width="3" />
 </svg>`;
 }
 
@@ -2013,9 +2018,8 @@ export function buildCinematicPosterSvg(params: {
   const bgMid = sanitizeHexColor(colorPalette[1], '#161D2E');
   const accent = sanitizeHexColor(colorPalette[2], '#F59E0B');
 
-  const barH = aspectRatio === '16:9' ? Math.round(height * 0.065) : Math.round(height * 0.055);
-  const padX = aspectRatio === '16:9' ? 42 : 28;
-  const padY = barH + 18;
+  const padX = aspectRatio === '16:9' ? 54 : 36;
+  const padY = aspectRatio === '16:9' ? 44 : 36;
   const titleFontSize = aspectRatio === '16:9' ? 54 : 40;
   const titleLines = wrapLines(projectTitle || 'SceneFlow Production', aspectRatio === '16:9' ? 28 : 19, 3);
   const lineH = Math.round(titleFontSize * 1.18);
@@ -2062,17 +2066,13 @@ export function buildCinematicPosterSvg(params: {
   </defs>
   <rect width="${width}" height="${height}" fill="url(#posterBase)" />
   <rect width="${width}" height="${height}" fill="url(#posterSpot)" />
-  <rect x="0" y="0" width="${width}" height="${barH}" fill="#040508" />
-  <rect x="0" y="${height - barH}" width="${width}" height="${barH}" fill="#040508" />
-  <rect x="${padX}" y="${padY}" width="${width - padX * 2}" height="${height - padY * 2}" fill="none" stroke="${accent}" stroke-opacity="0.45" stroke-width="1.5" />
-  <rect x="${padX + 8}" y="${padY + 8}" width="${width - (padX + 8) * 2}" height="${height - (padY + 8) * 2}" fill="none" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="1" />
-  <text x="${width / 2}" y="${padY + 46}" text-anchor="middle" fill="${accent}" font-family="Liberation Sans, sans-serif" font-size="14" font-weight="700" letter-spacing="2.6">${eyebrow}</text>
+  <text x="${width / 2}" y="${padY + 34}" text-anchor="middle" fill="${accent}" font-family="Liberation Sans, sans-serif" font-size="14" font-weight="700" letter-spacing="2.6">${eyebrow}</text>
   ${titleSvg}
   <line x1="${width / 2 - 150}" y1="${divY}" x2="${width / 2 - 14}" y2="${divY}" stroke="${accent}" stroke-opacity="0.7" stroke-width="1.5" />
   <line x1="${width / 2 + 14}" y1="${divY}" x2="${width / 2 + 150}" y2="${divY}" stroke="${accent}" stroke-opacity="0.7" stroke-width="1.5" />
   <polygon points="${width / 2},${divY - 6} ${width / 2 + 6},${divY} ${width / 2},${divY + 6} ${width / 2 - 6},${divY}" fill="${accent}" />
   ${thesisSvg}
-  <text x="${width / 2}" y="${height - padY - 26}" text-anchor="middle" fill="#CBD5E1" fill-opacity="0.72" font-family="Liberation Sans, sans-serif" font-size="12" font-weight="600" letter-spacing="1.6">${billing}</text>
+  <text x="${width / 2}" y="${height - padY - 22}" text-anchor="middle" fill="#CBD5E1" fill-opacity="0.72" font-family="Liberation Sans, sans-serif" font-size="12" font-weight="600" letter-spacing="1.6">${billing}</text>
 </svg>`;
 }
 
@@ -2208,9 +2208,6 @@ export function buildSceneKeyframeSvg(params: KeyframeSvgParams): string {
   <!-- Top and bottom cinematic scrims keeping middle artwork unobstructed -->
   <rect x="0" y="0" width="${width}" height="120" fill="url(#topScrim)" />
   <rect x="0" y="${Math.round(height * 0.56)}" width="${width}" height="${Math.round(height * 0.44)}" fill="url(#lowerScrim)" />
-
-  <!-- Subtle museum-frame hairlines -->
-  <rect x="28" y="28" width="${width - 56}" height="${height - 56}" rx="12" fill="none" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="1" />
 
   <text x="64" y="68" fill="${accent}" font-family="Noto Sans Malayalam, Liberation Sans, sans-serif" font-size="14" font-weight="700" letter-spacing="2.4">${topLeftTag}</text>
   <text x="${width - 64}" y="68" text-anchor="end" fill="#E2E8F0" fill-opacity="0.72" font-family="Noto Sans Malayalam, Liberation Sans, sans-serif" font-size="13">${creditText}</text>
