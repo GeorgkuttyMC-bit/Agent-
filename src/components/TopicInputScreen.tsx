@@ -1,8 +1,9 @@
-import { ExternalLink, FileText, Globe, Play, Plus, Trash2, Upload } from 'lucide-react';
+import { ExternalLink, FileText, Globe, Play, Plus, Sparkles, Trash2, Upload, User } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import {
   VIDEO_LANGUAGES,
   type AspectRatio,
+  type PresenterAnimationStyle,
   type ServerCapabilities,
   type VideoLanguage,
   type VideoProvider,
@@ -13,6 +14,10 @@ export interface TopicSubmissionPayload {
   topic: string;
   urls: string[];
   pdfFile: File | null;
+  personImageFile: File | null;
+  personImagePreviewUrl: string | null;
+  presenterName: string;
+  presenterStyle: PresenterAnimationStyle;
   language: VideoLanguage;
   aspectRatio: AspectRatio;
   sceneCount: number;
@@ -86,6 +91,48 @@ const VOICE_STYLES = [
   'Concise technical briefing',
 ];
 
+async function prepareCompressedPersonImage(
+  file: File
+): Promise<{ compressedFile: File; previewUrl: string }> {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Could not decode selected image file.'));
+      el.src = objectUrl;
+    });
+
+    const maxDim = 640;
+    const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+    const w = Math.max(64, Math.round((img.naturalWidth || maxDim) * scale));
+    const h = Math.max(64, Math.round((img.naturalHeight || maxDim) * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Canvas unavailable to process portrait image.');
+    }
+    ctx.drawImage(img, 0, 0, w, h);
+
+    const previewUrl = canvas.toDataURL('image/jpeg', 0.86);
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(
+        (b) => (b ? resolve(b) : reject(new Error('Failed to encode compressed portrait.'))),
+        'image/jpeg',
+        0.86
+      );
+    });
+    const baseName = file.name.replace(/\.[^.]+$/, '') || 'presenter';
+    const compressedFile = new File([blob], `${baseName}.jpg`, { type: 'image/jpeg' });
+    return { compressedFile, previewUrl };
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
 export function TopicInputScreen({
   capabilities,
   siteLanguage,
@@ -97,6 +144,10 @@ export function TopicInputScreen({
   const [urlInput, setUrlInput] = useState('');
   const [urls, setUrls] = useState<string[]>([]);
   const [pdfFile, setPdfFile] = useState<File | null>(null);
+  const [personImageFile, setPersonImageFile] = useState<File | null>(null);
+  const [personImagePreviewUrl, setPersonImagePreviewUrl] = useState<string | null>(null);
+  const [presenterName, setPresenterName] = useState<string>('');
+  const [presenterStyle, setPresenterStyle] = useState<PresenterAnimationStyle>('3d-stylized');
   const [language, setLanguage] = useState<VideoLanguage>(siteLanguage || 'en');
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>('16:9');
   const [sceneCount, setSceneCount] = useState<number>(4);
@@ -106,6 +157,7 @@ export function TopicInputScreen({
   const [burnSubtitles, setBurnSubtitles] = useState<boolean>(true);
   const [localError, setLocalError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const personInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (siteLanguage) {
@@ -146,6 +198,31 @@ export function TopicInputScreen({
     setLocalError(null);
   };
 
+  const handlePersonImageSelect = async (file: File | undefined) => {
+    if (!file) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) && !/\.(jpe?g|png|webp)$/i.test(file.name)) {
+      setLocalError('Person photo must be a PNG, JPEG, or WebP image.');
+      return;
+    }
+    if (file.size > 15 * 1024 * 1024) {
+      setLocalError('Person photo must be 15 MB or smaller.');
+      return;
+    }
+    try {
+      const { compressedFile, previewUrl } = await prepareCompressedPersonImage(file);
+      setPersonImageFile(compressedFile);
+      setPersonImagePreviewUrl(previewUrl);
+      if (
+        !['character-3d', 'blender', 'blockbench', 'spline', 'mixamo', 'threejs'].includes(videoProvider)
+      ) {
+        setVideoProvider('character-3d');
+      }
+      setLocalError(null);
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : 'Unable to process portrait image.');
+    }
+  };
+
   const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLocalError(null);
@@ -157,6 +234,10 @@ export function TopicInputScreen({
       topic: topic.trim(),
       urls,
       pdfFile,
+      personImageFile,
+      personImagePreviewUrl,
+      presenterName: presenterName.trim(),
+      presenterStyle,
       language,
       aspectRatio,
       sceneCount,
@@ -314,6 +395,119 @@ export function TopicInputScreen({
               </ul>
             )}
           </div>
+        </div>
+
+        {/* Person Image -> Animated Character Explainer Attachment */}
+        <div className="rounded-lg border border-[#242A38] bg-[#0D1016] p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-200">
+                <User className="w-4 h-4 text-amber-400" />
+                Animated Presenter Character — Person Photo (Optional)
+              </span>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Attach a photo of any person to turn the video into an interactive explainer hosted by that person as an animated, lip-synced character explaining each scene.
+              </p>
+            </div>
+            {personImageFile && (
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-300">
+                <Sparkles className="w-3.5 h-3.5" />
+                Animated Explainer Mode Active
+              </span>
+            )}
+          </div>
+
+          <input
+            ref={personInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,.jpg,.jpeg,.png,.webp"
+            className="hidden"
+            onChange={(e) => void handlePersonImageSelect(e.target.files?.[0])}
+          />
+
+          {personImageFile && personImagePreviewUrl ? (
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center pt-1">
+              <div className="md:col-span-5 flex items-center justify-between gap-3 rounded-lg border border-amber-500/40 bg-amber-500/5 p-2.5">
+                <div className="flex items-center gap-3 min-w-0">
+                  <img
+                    src={personImagePreviewUrl}
+                    alt="Attached presenter preview"
+                    className="w-14 h-14 rounded-lg object-cover border border-amber-400/40 shrink-0"
+                    referrerPolicy="no-referrer"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-slate-100 truncate">
+                      {personImageFile.name}
+                    </div>
+                    <div className="text-[11px] text-slate-400 tabular-nums mt-0.5">
+                      {(personImageFile.size / 1024).toFixed(0)} KB · Vision character traits enabled
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPersonImageFile(null);
+                    setPersonImagePreviewUrl(null);
+                    if (personInputRef.current) personInputRef.current.value = '';
+                  }}
+                  aria-label="Remove person photo"
+                  className="p-1.5 rounded-md text-slate-400 hover:text-red-400 hover:bg-red-500/10 transition-colors shrink-0"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="md:col-span-3 space-y-1">
+                <label htmlFor="presenter-name-input" className="block text-xs font-medium text-slate-400">
+                  Character Name (Optional)
+                </label>
+                <input
+                  id="presenter-name-input"
+                  type="text"
+                  maxLength={32}
+                  value={presenterName}
+                  onChange={(e) => setPresenterName(e.target.value)}
+                  placeholder="e.g. Alex or Host"
+                  className="w-full rounded-lg border border-[#262C3A] bg-[#13161D] px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
+                />
+              </div>
+
+              <div className="md:col-span-4 space-y-1">
+                <span className="block text-xs font-medium text-slate-400">Animated Character Style</span>
+                <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#13161D] border border-[#232836]">
+                  {(
+                    [
+                      ['3d-stylized', '3D Character Stage'],
+                      ['2d-illustrated', '2D Illustrated Host'],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setPresenterStyle(id)}
+                      className={`py-1.5 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                        presenterStyle === id
+                          ? 'bg-amber-500 text-slate-950 font-semibold'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => personInputRef.current?.click()}
+              className="w-full flex items-center justify-center gap-2.5 rounded-lg border border-dashed border-[#2C3344] bg-[#13161D] px-4 py-3 text-sm text-slate-400 hover:text-slate-200 hover:border-amber-500/60 transition-colors"
+            >
+              <Upload className="w-4 h-4 text-amber-400" />
+              <span>Attach Person Photo (PNG / JPEG / WebP) to Create an Animated Explainer Character</span>
+            </button>
+          )}
         </div>
 
         {/* Production Configuration Grid */}

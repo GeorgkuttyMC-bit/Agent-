@@ -23,12 +23,18 @@ import {
   statelessScript,
   statelessVoiceover,
 } from './statelessAgents.js';
-import { parseUrlsField, sanitizeVideoLanguage, validatePdfUpload } from './urlUtils.js';
+import {
+  parseUrlsField,
+  sanitizePresenterStyle,
+  sanitizeVideoLanguage,
+  validatePdfUpload,
+  validatePersonImageUpload,
+} from './urlUtils.js';
 
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: {
-    fileSize: 15 * 1024 * 1024, // 15 MB PDF limit
+    fileSize: 15 * 1024 * 1024, // 15 MB PDF / image limit
   },
 });
 
@@ -152,48 +158,65 @@ function getAgentErrorStatus(msg: string): number {
 }
 
 export function mountStatelessAgentRoutes(app: Express): void {
-  app.post('/api/agents/orchestrate', upload.single('pdf'), async (req, res) => {
-    try {
-      if (!process.env.GEMINI_API_KEY?.trim()) {
-        res.status(400).json({
-          error: 'GEMINI_API_KEY is not configured in server environment variables.',
+  app.post(
+    '/api/agents/orchestrate',
+    upload.fields([
+      { name: 'pdf', maxCount: 1 },
+      { name: 'personImage', maxCount: 1 },
+    ]),
+    async (req, res) => {
+      try {
+        if (!process.env.GEMINI_API_KEY?.trim()) {
+          res.status(400).json({
+            error: 'GEMINI_API_KEY is not configured in server environment variables.',
+          });
+          return;
+        }
+        const topic = typeof req.body.topic === 'string' ? req.body.topic.trim() : '';
+        const rawUrls = parseUrlsField(req.body.urls);
+        const filesMap = (req.files as Record<string, Express.Multer.File[]> | undefined) || {};
+        const { pdfBuffer, pdfName } = validatePdfUpload(filesMap.pdf?.[0] || req.file);
+        const { imageBuffer: personImageBuffer, imageMimeType: personImageMimeType } =
+          validatePersonImageUpload(filesMap.personImage?.[0]);
+
+        if (!topic && !pdfBuffer && rawUrls.length === 0) {
+          res.status(400).json({ error: 'Provide a topic brief, a PDF document, or at least one URL.' });
+          return;
+        }
+
+        const aspectRatio: AspectRatio = req.body.aspectRatio === '9:16' ? '9:16' : '16:9';
+        const language = sanitizeVideoLanguage(req.body.language);
+        const parsedScenes = parseInt(String(req.body.sceneCount || '4'), 10);
+        const sceneCount = Math.max(2, Math.min(6, Number.isFinite(parsedScenes) ? parsedScenes : 4));
+        const voiceStyle =
+          typeof req.body.voiceStyle === 'string' && req.body.voiceStyle.trim()
+            ? req.body.voiceStyle.trim().slice(0, 120)
+            : 'Clear, authoritative documentary narrator';
+        const presenterName =
+          typeof req.body.presenterName === 'string' ? req.body.presenterName.trim().slice(0, 32) : '';
+        const presenterStyle = sanitizePresenterStyle(req.body.presenterStyle);
+
+        const result = await statelessOrchestrate({
+          topic,
+          urls: rawUrls,
+          pdfBuffer,
+          pdfName,
+          personImageBuffer,
+          personImageMimeType,
+          presenterName,
+          presenterStyle,
+          language,
+          aspectRatio,
+          sceneCount,
+          voiceStyle,
         });
-        return;
+        res.json(result);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Orchestrator failed';
+        res.status(getAgentErrorStatus(msg)).json({ error: msg });
       }
-      const topic = typeof req.body.topic === 'string' ? req.body.topic.trim() : '';
-      const rawUrls = parseUrlsField(req.body.urls);
-      const { pdfBuffer, pdfName } = validatePdfUpload(req.file);
-
-      if (!topic && !pdfBuffer && rawUrls.length === 0) {
-        res.status(400).json({ error: 'Provide a topic brief, a PDF document, or at least one URL.' });
-        return;
-      }
-
-      const aspectRatio: AspectRatio = req.body.aspectRatio === '9:16' ? '9:16' : '16:9';
-      const language = sanitizeVideoLanguage(req.body.language);
-      const parsedScenes = parseInt(String(req.body.sceneCount || '4'), 10);
-      const sceneCount = Math.max(2, Math.min(6, Number.isFinite(parsedScenes) ? parsedScenes : 4));
-      const voiceStyle =
-        typeof req.body.voiceStyle === 'string' && req.body.voiceStyle.trim()
-          ? req.body.voiceStyle.trim().slice(0, 120)
-          : 'Clear, authoritative documentary narrator';
-
-      const result = await statelessOrchestrate({
-        topic,
-        urls: rawUrls,
-        pdfBuffer,
-        pdfName,
-        language,
-        aspectRatio,
-        sceneCount,
-        voiceStyle,
-      });
-      res.json(result);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Orchestrator failed';
-      res.status(getAgentErrorStatus(msg)).json({ error: msg });
     }
-  });
+  );
 
   app.post('/api/agents/research', async (req, res) => {
     try {

@@ -90,11 +90,33 @@ export interface AgentStageState {
   error?: string;
 }
 
+export type PresenterAnimationStyle = '3d-stylized' | '2d-illustrated';
+
+export interface PresenterProfile {
+  enabled: boolean;
+  name: string;
+  animationStyle: PresenterAnimationStyle;
+  appearanceSummary: string;
+  skinTone: string;
+  hairColor: string;
+  outfitColor: string;
+  accentColor: string;
+  outfitStyle: CharacterOutfitStyle;
+  headwear: CharacterHeadwear;
+  facialHair: CharacterFacialHair;
+  hasGlasses: boolean;
+  archetype: CharacterArchetype;
+  sourceImageDataUrl?: string;
+}
+
 export interface PipelineInputConfig {
   topic: string;
   urls: string[];
   hasPdf: boolean;
   pdfName?: string;
+  hasPresenterImage?: boolean;
+  presenterName?: string;
+  presenterStyle?: PresenterAnimationStyle;
   language?: VideoLanguage;
   aspectRatio: AspectRatio;
   sceneCount: number;
@@ -116,6 +138,7 @@ export interface MasterPlan {
     scriptTone: string;
     assetStyle: string;
   };
+  presenterProfile?: PresenterProfile;
 }
 
 export interface FactEntry {
@@ -264,6 +287,8 @@ export interface CharacterActorSpec {
   facialHair?: CharacterFacialHair;
   headwear: CharacterHeadwear;
   prop: CharacterProp;
+  hasGlasses?: boolean;
+  isPresenter?: boolean;
   speechCue?: string;
 }
 
@@ -271,6 +296,8 @@ export interface CharacterScenePlan {
   drawingStyle: DrawingStyle;
   setting: CharacterSetting;
   timeOfDay: 'dawn' | 'day' | 'golden-hour' | 'night';
+  presenterStyle?: PresenterAnimationStyle;
+  presenterProfile?: PresenterProfile;
   storyObjects?: SceneStoryObject[];
   characters: CharacterActorSpec[];
 }

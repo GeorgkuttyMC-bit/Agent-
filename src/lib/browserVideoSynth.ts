@@ -14,6 +14,7 @@ import type {
 import {
   drawAiCinemaEffects,
   drawAnimatedMotifs,
+  drawAnimatedPresenterExplainerStage,
   drawCinematicPosterCanvas,
   drawEnvironmentEffect,
   drawRealisticCinemaPass,
@@ -438,6 +439,7 @@ function drawCompositeSceneFrame(params: {
   videoEl: HTMLVideoElement | null;
   aiVideoEl?: HTMLVideoElement | null;
   caption?: string;
+  speechAmplitude?: number;
 }) {
   const {
     ctx,
@@ -455,9 +457,14 @@ function drawCompositeSceneFrame(params: {
     videoEl,
     aiVideoEl = null,
     caption,
+    speechAmplitude = 0,
   } = params;
 
   const p = Math.max(0, Math.min(1, progress));
+  const presenterProfile = asset.characterScene?.presenterProfile;
+  const is2dPresenter = Boolean(
+    presenterProfile?.enabled && presenterProfile.animationStyle === '2d-illustrated'
+  );
   const isChar3d = Boolean(asset.characterScene && scene3dController);
   const isRealistic3d = Boolean(!asset.characterScene && asset.realisticScene && scene3dController);
   const hasStockVideo = Boolean(
@@ -470,8 +477,45 @@ function drawCompositeSceneFrame(params: {
   const secondaryStill = secondaryStillImg && secondaryStillImg.naturalWidth > 0 ? secondaryStillImg : null;
   const aiPlate = aiArtworkImg && aiArtworkImg.naturalWidth > 0 ? aiArtworkImg : keyframeImg;
 
+  // 2D Illustrated Presenter Explainer keeps the animated character on-screen continuously alongside live topic visuals
+  if (is2dPresenter && presenterProfile) {
+    const visualSource: HTMLImageElement | HTMLVideoElement | null = hasStockVideo
+      ? videoEl
+      : primaryStill || aiPlate;
+    drawAnimatedPresenterExplainerStage({
+      ctx,
+      width,
+      height,
+      progress: p,
+      scene,
+      asset,
+      presenter: presenterProfile,
+      visualSource,
+      speechAmplitude,
+      caption,
+    });
+    let fadeAlpha = 0;
+    if (p < 0.06) fadeAlpha = 1 - p / 0.06;
+    else if (p > 0.94) fadeAlpha = (p - 0.94) / 0.06;
+    if (fadeAlpha > 0) {
+      ctx.fillStyle = `rgba(9, 11, 16, ${Math.min(0.85, fadeAlpha).toFixed(2)})`;
+      ctx.fillRect(0, 0, width, height);
+    }
+    return;
+  }
+
   const segments: Array<{ kind: CompositeSegmentKind; start: number; end: number }> = [];
-  if (isChar3d) {
+  if (isChar3d && presenterProfile?.enabled) {
+    // 3D Presenter keeps the animated person on stage with the in-scene 3D topic monitor
+    if (hasStockVideo) {
+      segments.push(
+        { kind: '3d', start: 0, end: 0.68 },
+        { kind: 'video', start: 0.68, end: 1.0 }
+      );
+    } else {
+      segments.push({ kind: '3d', start: 0, end: 1.0 });
+    }
+  } else if (isChar3d) {
     if (hasStockVideo && primaryStill) {
       segments.push(
         { kind: '3d', start: 0, end: 0.42 },
@@ -574,7 +618,7 @@ function drawCompositeSceneFrame(params: {
     const segSpan = Math.max(0.05, seg.end - seg.start);
     const localP = Math.max(0, Math.min(1, (p - seg.start) / segSpan));
     if (seg.kind === '3d' && scene3dController) {
-      scene3dController.renderToCanvas(targetCtx, p, caption, true);
+      scene3dController.renderToCanvas(targetCtx, p, caption, true, speechAmplitude);
     } else if (seg.kind === 'ai-video' && aiVideoEl) {
       drawAnimatedSceneFrame({
         ctx: targetCtx,
@@ -702,6 +746,39 @@ async function decodeWavToBuffer(ctx: AudioContext, dataUrl: string): Promise<Au
   }
 }
 
+function computeAudioAmplitudeEnvelope(audioBuf: AudioBuffer | null, fps = 30): Float32Array | null {
+  if (!audioBuf || audioBuf.length === 0 || audioBuf.sampleRate <= 0) return null;
+  const channel = audioBuf.getChannelData(0);
+  const samplesPerFrame = Math.max(128, Math.floor(audioBuf.sampleRate / fps));
+  const frameCount = Math.max(1, Math.ceil(channel.length / samplesPerFrame));
+  const envelope = new Float32Array(frameCount);
+
+  let peakRms = 0.001;
+  for (let f = 0; f < frameCount; f++) {
+    const start = f * samplesPerFrame;
+    const end = Math.min(channel.length, start + samplesPerFrame);
+    let sumSq = 0;
+    for (let s = start; s < end; s++) {
+      const sample = channel[s];
+      sumSq += sample * sample;
+    }
+    const rms = Math.sqrt(sumSq / Math.max(1, end - start));
+    envelope[f] = rms;
+    if (rms > peakRms) peakRms = rms;
+  }
+
+  // Normalize & smooth across adjacent frames for natural jaw motion
+  let prev = 0;
+  const normScale = peakRms > 0.01 ? peakRms * 0.72 : 0.1;
+  for (let f = 0; f < frameCount; f++) {
+    const normalized = Math.min(1, envelope[f] / normScale);
+    const smoothed = prev * 0.35 + normalized * 0.65;
+    envelope[f] = smoothed;
+    prev = smoothed;
+  }
+  return envelope;
+}
+
 export async function synthesizeSceneClipInBrowser(params: {
   scene: StoryboardScene;
   asset: ScenePromptAsset;
@@ -722,10 +799,14 @@ export async function synthesizeSceneClipInBrowser(params: {
     loadStockVideo(asset.aiGeneratedVideoUrl, 9000),
   ]);
 
-  const has3d = Boolean(asset.characterScene || asset.realisticScene);
+  const is2dPresenter = Boolean(
+    asset.characterScene?.presenterProfile?.enabled &&
+      asset.characterScene.presenterProfile.animationStyle === '2d-illustrated'
+  );
+  const has3d = Boolean(!is2dPresenter && (asset.characterScene || asset.realisticScene));
   const hasVideo = Boolean(videoEl || aiVideoEl);
   const hasStill = Boolean(stillImg || secondaryStillImg || (!asset.characterScene && asset.stockSourceTitle));
-  const mediaLayersCount = [has3d, hasVideo, hasStill].filter(Boolean).length;
+  const mediaLayersCount = [has3d || is2dPresenter, hasVideo, hasStill].filter(Boolean).length;
 
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -744,6 +825,7 @@ export async function synthesizeSceneClipInBrowser(params: {
       width,
       height,
       aspectRatio,
+      topicStillImg: stillImg,
     });
   }
 
@@ -969,7 +1051,11 @@ export async function assembleFinalVideoInBrowser(params: {
       loadStockVideo(item.asset.aiGeneratedVideoUrl, 9000),
     ]);
     let scene3dController: Scene3dController | null = null;
-    if (item.asset.characterScene || item.asset.realisticScene) character3dCount++;
+    const itemIs2dPresenter = Boolean(
+      item.asset.characterScene?.presenterProfile?.enabled &&
+        item.asset.characterScene.presenterProfile.animationStyle === '2d-illustrated'
+    );
+    if (!itemIs2dPresenter && (item.asset.characterScene || item.asset.realisticScene)) character3dCount++;
     if (videoEl || aiVideoEl) stockSceneCount++;
     if (item.stillImg || item.secondaryStillImg || !item.asset.characterScene) stillSceneCount++;
 
@@ -984,15 +1070,17 @@ export async function assembleFinalVideoInBrowser(params: {
 
     let srcNode: AudioBufferSourceNode | null = null;
     const totalMs = item.dur * 1000;
+    const ampEnvelope = computeAudioAmplitudeEnvelope(item.audioBuf, 30);
 
     try {
-      if (item.asset.characterScene || item.asset.realisticScene) {
+      if (!itemIs2dPresenter && (item.asset.characterScene || item.asset.realisticScene)) {
         scene3dController = createScene3dController({
           scene: item.scene,
           asset: item.asset,
           width,
           height,
           aspectRatio,
+          topicStillImg: item.stillImg,
         });
       }
 
@@ -1008,6 +1096,14 @@ export async function assembleFinalVideoInBrowser(params: {
         const tick = () => {
           const elapsed = performance.now() - sceneStartMs;
           const progress = Math.min(1, elapsed / totalMs);
+          let speechAmplitude = 0;
+          if (ampEnvelope && ampEnvelope.length > 0) {
+            const frameIdx = Math.min(
+              ampEnvelope.length - 1,
+              Math.max(0, Math.floor((elapsed / 1000) * 30))
+            );
+            speechAmplitude = ampEnvelope[frameIdx];
+          }
           drawCompositeSceneFrame({
             ctx,
             blendCanvas,
@@ -1024,6 +1120,7 @@ export async function assembleFinalVideoInBrowser(params: {
             videoEl,
             aiVideoEl,
             caption: burnSubtitles ? item.scene.onScreenCaption || item.scene.title : undefined,
+            speechAmplitude,
           });
           if (elapsed < totalMs) {
             setTimeout(tick, 28);

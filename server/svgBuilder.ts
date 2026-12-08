@@ -5,6 +5,8 @@ import type {
   AspectRatio,
   LayoutVariant,
   MotifMotionType,
+  PresenterAnimationStyle,
+  PresenterProfile,
   RealisticColorGrade,
   RealisticEnvironmentType,
   RealisticLightingStyle,
@@ -450,10 +452,82 @@ export function sanitizeRealisticScene(
   };
 }
 
+export function sanitizePresenterProfile(
+  raw: Partial<PresenterProfile> | undefined,
+  opts?: {
+    overrideName?: string;
+    animationStyle?: PresenterAnimationStyle;
+    accentFallback?: string;
+  }
+): PresenterProfile {
+  const validArchetypes = new Set([
+    'narrator',
+    'explorer',
+    'scholar',
+    'artisan',
+    'monarch',
+    'scientist',
+    'astronaut',
+    'guide',
+    'priest',
+    'mystic',
+    'warrior',
+  ]);
+  const validHeadwear = new Set([
+    'short',
+    'long',
+    'turban',
+    'crown',
+    'helmet',
+    'hat',
+    'bun',
+    'hood',
+    'mitre',
+    'veil',
+  ]);
+  const validOutfitStyles = new Set(['tunic', 'robe', 'suit', 'armor', 'drape']);
+  const validFacialHair = new Set(['none', 'beard', 'mustache']);
+
+  const name =
+    opts?.overrideName?.trim() ||
+    (typeof raw?.name === 'string' && raw.name.trim()) ||
+    'Host';
+  const animationStyle: PresenterAnimationStyle =
+    opts?.animationStyle || (raw?.animationStyle === '2d-illustrated' ? '2d-illustrated' : '3d-stylized');
+
+  return {
+    enabled: true,
+    name: name.slice(0, 32),
+    animationStyle,
+    appearanceSummary:
+      typeof raw?.appearanceSummary === 'string' && raw.appearanceSummary.trim()
+        ? raw.appearanceSummary.trim().slice(0, 220)
+        : 'Expressive animated explainer host styled from the attached person photo.',
+    skinTone: sanitizeHexColor(raw?.skinTone || '', '#D99B72'),
+    hairColor: sanitizeHexColor(raw?.hairColor || '', '#1E1B18'),
+    outfitColor: sanitizeHexColor(raw?.outfitColor || '', '#2563EB'),
+    accentColor: sanitizeHexColor(raw?.accentColor || '', opts?.accentFallback || '#F59E0B'),
+    outfitStyle: (raw?.outfitStyle && validOutfitStyles.has(raw.outfitStyle)
+      ? raw.outfitStyle
+      : 'suit') as PresenterProfile['outfitStyle'],
+    headwear: (raw?.headwear && validHeadwear.has(raw.headwear)
+      ? raw.headwear
+      : 'short') as PresenterProfile['headwear'],
+    facialHair: (raw?.facialHair && validFacialHair.has(raw.facialHair)
+      ? raw.facialHair
+      : 'none') as PresenterProfile['facialHair'],
+    hasGlasses: Boolean(raw?.hasGlasses),
+    archetype: (raw?.archetype && validArchetypes.has(raw.archetype)
+      ? raw.archetype
+      : 'narrator') as PresenterProfile['archetype'],
+  };
+}
+
 export function sanitizeCharacterScene(
   raw: Partial<import('../src/types/pipeline.js').CharacterScenePlan> | undefined,
   accent: string,
-  sceneIndex = 0
+  sceneIndex = 0,
+  presenterProfile?: PresenterProfile
 ): import('../src/types/pipeline.js').CharacterScenePlan {
   const validStyles = new Set(['stylized-pbr', 'clay-3d', 'cel-3d', 'cinematic-cgi']);
   const validSettings = new Set([
@@ -565,7 +639,9 @@ export function sanitizeCharacterScene(
     : 'stylized-pbr') as import('../src/types/pipeline.js').DrawingStyle;
   const setting = (raw?.setting && validSettings.has(raw.setting)
     ? raw.setting
-    : defaultSettings[sceneIndex % defaultSettings.length]) as import('../src/types/pipeline.js').CharacterSetting;
+    : presenterProfile?.enabled
+      ? 'classroom'
+      : defaultSettings[sceneIndex % defaultSettings.length]) as import('../src/types/pipeline.js').CharacterSetting;
   const timeOfDay = (raw?.timeOfDay && validTimes.has(raw.timeOfDay)
     ? raw.timeOfDay
     : defaultTimes[sceneIndex % defaultTimes.length]) as import('../src/types/pipeline.js').CharacterScenePlan['timeOfDay'];
@@ -635,28 +711,74 @@ export function sanitizeCharacterScene(
         : idx === 0
           ? 'scroll'
           : 'none') as import('../src/types/pipeline.js').CharacterProp,
+      hasGlasses: Boolean(c?.hasGlasses),
+      isPresenter: Boolean(c?.isPresenter),
       speechCue: typeof c?.speechCue === 'string' && c.speechCue.trim() ? c.speechCue.trim().slice(0, 30) : undefined,
     };
   });
 
   if (characters.length === 0) {
     characters.push({
-      name: 'Storyteller',
-      archetype: 'narrator',
+      name: presenterProfile?.name || 'Storyteller',
+      archetype: presenterProfile?.archetype || 'narrator',
       action: 'speaking',
       facing: 'right',
-      poseX: 0.36,
-      skinTone: '#E0AC69',
-      outfitColor: sanitizeHexColor(accent, '#2563EB'),
-      outfitStyle: 'tunic',
-      hairColor: '#1E1B18',
-      facialHair: 'none',
-      headwear: 'short',
+      poseX: 0.34,
+      skinTone: presenterProfile?.skinTone || '#E0AC69',
+      outfitColor: sanitizeHexColor(presenterProfile?.outfitColor || accent, '#2563EB'),
+      outfitStyle: presenterProfile?.outfitStyle || 'tunic',
+      hairColor: presenterProfile?.hairColor || '#1E1B18',
+      facialHair: presenterProfile?.facialHair || 'none',
+      headwear: presenterProfile?.headwear || 'short',
       prop: 'scroll',
+      hasGlasses: Boolean(presenterProfile?.hasGlasses),
+      isPresenter: Boolean(presenterProfile?.enabled),
     });
   }
 
-  return { drawingStyle, setting, timeOfDay, storyObjects, characters };
+  // Enforce consistent animated presenter appearance on characters[0] across every scene
+  if (presenterProfile?.enabled && characters[0]) {
+    const explainerActions: import('../src/types/pipeline.js').CharacterAction[] = [
+      'speaking',
+      'pointing',
+      'speaking',
+      'thinking',
+      'observing',
+    ];
+    const leadAction =
+      characters[0].action && ['speaking', 'pointing', 'thinking', 'observing', 'celebrating'].includes(characters[0].action)
+        ? characters[0].action
+        : explainerActions[sceneIndex % explainerActions.length];
+
+    characters[0] = {
+      ...characters[0],
+      name: presenterProfile.name,
+      archetype: presenterProfile.archetype,
+      action: leadAction,
+      facing: 'right',
+      poseX: 0.32,
+      skinTone: presenterProfile.skinTone,
+      outfitColor: presenterProfile.outfitColor,
+      outfitStyle: presenterProfile.outfitStyle,
+      hairColor: presenterProfile.hairColor,
+      facialHair: presenterProfile.facialHair,
+      headwear: presenterProfile.headwear,
+      hasGlasses: presenterProfile.hasGlasses,
+      isPresenter: true,
+    };
+  }
+
+  return {
+    drawingStyle,
+    setting,
+    timeOfDay,
+    presenterStyle: presenterProfile?.enabled ? presenterProfile.animationStyle : raw?.presenterStyle,
+    presenterProfile: presenterProfile?.enabled
+      ? { ...presenterProfile, sourceImageDataUrl: undefined }
+      : undefined,
+    storyObjects,
+    characters,
+  };
 }
 
 function shadeHex(hex: string, factor: number): string {
@@ -956,7 +1078,13 @@ function renderCharacterSvgActor(
          <circle cx="${(ex + 0.9 + gazeShift).toFixed(1)}" cy="${eyeY}" r="1.5" fill="#0F172A" />
          <circle cx="${(ex + 1.8 + gazeShift).toFixed(1)}" cy="${eyeY - 1.4}" r="1.0" fill="#FFFFFF" />`;
 
-  const eyeMarkup = `${renderSvgEye(6, 5.0)}${renderSvgEye(20, 4.4)}`;
+  const eyeMarkup = `${renderSvgEye(6, 5.0)}${renderSvgEye(20, 4.4)}${
+    actor.hasGlasses
+      ? `<rect x="0" y="${eyeY - 6}" width="12" height="11" rx="3" fill="#BAE6FD" fill-opacity="0.18" stroke="#1E293B" stroke-width="2" />
+         <rect x="14.5" y="${eyeY - 6}" width="11" height="11" rx="3" fill="#BAE6FD" fill-opacity="0.18" stroke="#1E293B" stroke-width="2" />
+         <line x1="12" y1="${eyeY - 1}" x2="14.5" y2="${eyeY - 1}" stroke="#1E293B" stroke-width="2" />`
+      : ''
+  }`;
   const browMarkup = `
     <path d="M 1 ${(eyeY - 8 - browLift).toFixed(1)} Q 6 ${(eyeY - 11 - browLift).toFixed(1)} 11 ${(eyeY - 8.5 - browLift).toFixed(1)}" fill="none" stroke="${hair}" stroke-width="2.6" stroke-linecap="round" />
     <path d="M 16 ${(eyeY - 8.5 - browLift).toFixed(1)} Q 20 ${(eyeY - 11 - browLift).toFixed(1)} 24 ${(eyeY - 8 - browLift).toFixed(1)}" fill="none" stroke="${hair}" stroke-width="2.6" stroke-linecap="round" />

@@ -54,6 +54,12 @@ export function parseUrlsField(raw: unknown): string[] {
   return [];
 }
 
+export function sanitizePresenterStyle(
+  raw: unknown
+): import('../src/types/pipeline.js').PresenterAnimationStyle {
+  return raw === '2d-illustrated' ? '2d-illustrated' : '3d-stylized';
+}
+
 export function validatePdfUpload(file: Express.Multer.File | undefined): {
   pdfBuffer?: Buffer;
   pdfName?: string;
@@ -68,5 +74,48 @@ export function validatePdfUpload(file: Express.Multer.File | undefined): {
   return {
     pdfBuffer: file.buffer,
     pdfName: path.basename(file.originalname).slice(0, 120),
+  };
+}
+
+export function validatePersonImageUpload(file: Express.Multer.File | undefined): {
+  imageBuffer?: Buffer;
+  imageMimeType?: 'image/jpeg' | 'image/png' | 'image/webp';
+  imageName?: string;
+} {
+  if (!file) return {};
+  if (file.size > 8 * 1024 * 1024) {
+    throw new Error('Person photo must be 8 MB or smaller.');
+  }
+
+  const buf = file.buffer;
+  const isPng =
+    buf.length > 8 &&
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47;
+  const isJpeg =
+    buf.length > 3 &&
+    buf[0] === 0xff &&
+    buf[1] === 0xd8 &&
+    buf[2] === 0xff;
+  const isWebp =
+    buf.length > 12 &&
+    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buf.subarray(8, 12).toString('ascii') === 'WEBP';
+
+  let imageMimeType: 'image/jpeg' | 'image/png' | 'image/webp' | null = null;
+  if (isPng) imageMimeType = 'image/png';
+  else if (isJpeg) imageMimeType = 'image/jpeg';
+  else if (isWebp) imageMimeType = 'image/webp';
+
+  if (!imageMimeType) {
+    throw new Error('Person attachment must be a valid JPEG, PNG, or WebP image.');
+  }
+
+  return {
+    imageBuffer: buf,
+    imageMimeType,
+    imageName: path.basename(file.originalname).slice(0, 120),
   };
 }

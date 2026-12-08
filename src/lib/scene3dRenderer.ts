@@ -219,6 +219,8 @@ interface AnimatedRig3D {
   rightLeg: THREE.Group;
   rightShin: THREE.Group;
   eyelids: THREE.Mesh[];
+  eyebrows: THREE.Mesh[];
+  mouthJaw: THREE.Group;
   spec: CharacterActorSpec;
   baseX: number;
   baseZ: number;
@@ -562,10 +564,11 @@ function build3dCharacterRig(
   nose.position.set(0, 0.23, 0.24);
   head.add(nose);
 
-  // Eyes + blinking eyelids
+  // Eyes + blinking eyelids + eyebrows
   const scleraMat = new THREE.MeshStandardMaterial({ color: '#FFFFFF', roughness: 0.2 });
   const irisMat = new THREE.MeshStandardMaterial({ color: '#0F172A', roughness: 0.15 });
   const eyelids: THREE.Mesh[] = [];
+  const eyebrows: THREE.Mesh[] = [];
   for (const side of [-1, 1]) {
     const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.042, 10, 10), scleraMat);
     sclera.position.set(side * 0.082, 0.28, 0.195);
@@ -575,8 +578,53 @@ function build3dCharacterRig(
     lid.position.set(side * 0.082, 0.315, 0.215);
     lid.scale.y = 0.05;
     eyelids.push(lid);
-    head.add(sclera, iris, lid);
+
+    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.018, 0.025), hairMat);
+    brow.position.set(side * 0.082, 0.342, 0.216);
+    brow.rotation.z = side * -0.06;
+    eyebrows.push(brow);
+
+    head.add(sclera, iris, lid, brow);
   }
+
+  // Optional 3D Eyeglasses
+  if (spec.hasGlasses) {
+    const frameMat = makeMaterial(style, { color: '#1E293B', roughness: 0.25, metalness: 0.72 });
+    const lensMat = new THREE.MeshStandardMaterial({
+      color: '#BAE6FD',
+      transparent: true,
+      opacity: 0.24,
+      roughness: 0.1,
+      metalness: 0.1,
+    });
+    for (const side of [-1, 1]) {
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.058, 0.008, 8, 18), frameMat);
+      rim.position.set(side * 0.084, 0.28, 0.244);
+      const lens = new THREE.Mesh(new THREE.CircleGeometry(0.052, 16), lensMat);
+      lens.position.set(side * 0.084, 0.28, 0.242);
+      const temple = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.01, 0.19), frameMat);
+      temple.position.set(side * 0.145, 0.284, 0.15);
+      head.add(rim, lens, temple);
+    }
+    const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.012, 0.012), frameMat);
+    bridge.position.set(0, 0.286, 0.244);
+    head.add(bridge);
+  }
+
+  // Articulated 3D Mouth for Audio Lip-Sync
+  const mouthJaw = new THREE.Group();
+  mouthJaw.position.set(0, 0.148, 0.216);
+  const mouthCavity = new THREE.Mesh(
+    new THREE.BoxGeometry(0.085, 0.026, 0.024),
+    new THREE.MeshStandardMaterial({ color: '#6D1A22', roughness: 0.65 })
+  );
+  const teethMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(0.062, 0.009, 0.026),
+    new THREE.MeshStandardMaterial({ color: '#FFFBEB', roughness: 0.3 })
+  );
+  teethMesh.position.y = 0.006;
+  mouthJaw.add(mouthCavity, teethMesh);
+  head.add(mouthJaw);
 
   // Facial hair
   if (spec.facialHair === 'beard' || spec.archetype === 'priest' || spec.archetype === 'mystic') {
@@ -657,6 +705,8 @@ function build3dCharacterRig(
     rightLeg: rightLegBuilt.thigh,
     rightShin: rightLegBuilt.shin,
     eyelids,
+    eyebrows,
+    mouthJaw,
     spec,
     baseX: spreadX,
     baseZ,
@@ -1314,7 +1364,101 @@ function build3dParticleSystem(
   return { points, basePositions };
 }
 
-function pose3dCharacterRig(rig: AnimatedRig3D, progress: number, idx: number) {
+function build3dExplainerMonitor(params: {
+  scene: StoryboardScene;
+  accent: string;
+  style: DrawingStyle;
+  topicStillImg?: HTMLImageElement | null;
+}): THREE.Group {
+  const { scene, accent, style, topicStillImg } = params;
+  const boardGroup = new THREE.Group();
+  boardGroup.position.set(1.55, 0, -1.18);
+  boardGroup.rotation.y = -0.28;
+
+  const standMat = makeMaterial(style, { color: '#1E293B', metalness: 0.72, roughness: 0.28 });
+  const trimMat = makeMaterial(style, { color: accent, metalness: 0.55, roughness: 0.3 });
+
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.52, 0.08, 16), standMat);
+  base.position.y = 0.04;
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 1.55, 12), standMat);
+  pole.position.y = 0.82;
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(3.05, 1.88, 0.1), standMat);
+  frame.position.y = 1.82;
+  const rim = new THREE.Mesh(new THREE.BoxGeometry(3.12, 1.94, 0.06), trimMat);
+  rim.position.set(0, 1.82, -0.03);
+  boardGroup.add(base, pole, rim, frame);
+
+  const screenCanvas = document.createElement('canvas');
+  screenCanvas.width = 640;
+  screenCanvas.height = 380;
+  const sCtx = screenCanvas.getContext('2d')!;
+  sCtx.fillStyle = '#0B111E';
+  sCtx.fillRect(0, 0, 640, 380);
+
+  if (topicStillImg && topicStillImg.naturalWidth > 0) {
+    try {
+      const scale = Math.max(640 / topicStillImg.naturalWidth, 300 / topicStillImg.naturalHeight);
+      const dw = topicStillImg.naturalWidth * scale;
+      const dh = topicStillImg.naturalHeight * scale;
+      sCtx.drawImage(topicStillImg, (640 - dw) / 2, 54 + (300 - dh) / 2, dw, dh);
+      const shade = sCtx.createLinearGradient(0, 54, 0, 380);
+      shade.addColorStop(0, 'rgba(11, 17, 30, 0.22)');
+      shade.addColorStop(1, 'rgba(11, 17, 30, 0.84)');
+      sCtx.fillStyle = shade;
+      sCtx.fillRect(0, 54, 640, 326);
+    } catch {
+      // Ignore cross-origin draw failure
+    }
+  } else {
+    const grad = sCtx.createLinearGradient(0, 0, 640, 380);
+    grad.addColorStop(0, '#0F172A');
+    grad.addColorStop(1, '#1E293B');
+    sCtx.fillStyle = grad;
+    sCtx.fillRect(0, 0, 640, 380);
+  }
+
+  // Screen Header & Key Metric Strip
+  sCtx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+  sCtx.fillRect(0, 0, 640, 54);
+  sCtx.fillStyle = accent;
+  sCtx.fillRect(0, 52, 640, 3);
+  sCtx.font = '700 20px "Plus Jakarta Sans", sans-serif';
+  sCtx.fillStyle = '#F8FAFC';
+  sCtx.textBaseline = 'middle';
+  sCtx.fillText(scene.title.slice(0, 46), 24, 27, 592);
+
+  if (scene.keyStatLabel || scene.keyStatValue) {
+    sCtx.fillStyle = 'rgba(9, 13, 22, 0.88)';
+    sCtx.fillRect(20, 294, 600, 66);
+    sCtx.strokeStyle = accent;
+    sCtx.lineWidth = 2;
+    sCtx.strokeRect(20, 294, 600, 66);
+    sCtx.font = '600 15px "JetBrains Mono", sans-serif';
+    sCtx.fillStyle = accent;
+    sCtx.fillText((scene.keyStatLabel || 'KEY INSIGHT').toUpperCase().slice(0, 38), 36, 316, 568);
+    sCtx.font = '700 22px "Plus Jakarta Sans", sans-serif';
+    sCtx.fillStyle = '#FFFFFF';
+    sCtx.fillText((scene.keyStatValue || '').slice(0, 38), 36, 344, 568);
+  }
+
+  const screenTex = new THREE.CanvasTexture(screenCanvas);
+  screenTex.colorSpace = THREE.SRGBColorSpace;
+  const screenMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.88, 1.72),
+    new THREE.MeshBasicMaterial({ map: screenTex })
+  );
+  screenMesh.position.set(0, 1.82, 0.056);
+  boardGroup.add(screenMesh);
+
+  return boardGroup;
+}
+
+function pose3dCharacterRig(
+  rig: AnimatedRig3D,
+  progress: number,
+  idx: number,
+  speechAmplitude = 0
+) {
   const theta = progress * Math.PI * 2;
   const action = rig.spec.action;
   const breath = Math.sin(theta * 2 + idx) * 0.015;
@@ -1338,6 +1482,20 @@ function pose3dCharacterRig(rig: AnimatedRig3D, progress: number, idx: number) {
   const isBlinking = blinkPhase > 0.92 && blinkPhase < 0.98;
   for (const lid of rig.eyelids) {
     lid.scale.y = isBlinking ? 5.5 : 0.05;
+  }
+
+  // Real-time audio lip-sync & eyebrow lift
+  const isTalker = rig.spec.isPresenter || action === 'speaking';
+  const effectiveSpeech =
+    speechAmplitude > 0.02
+      ? clamp(speechAmplitude, 0, 1)
+      : isTalker
+        ? clamp(0.32 + 0.28 * Math.sin(theta * 5 + idx) + 0.16 * Math.cos(theta * 8), 0.05, 0.9)
+        : 0.04;
+  rig.mouthJaw.scale.y = 0.35 + effectiveSpeech * 2.25;
+  rig.mouthJaw.position.y = 0.148 - effectiveSpeech * 0.015;
+  for (const brow of rig.eyebrows) {
+    brow.position.y = 0.342 + effectiveSpeech * 0.02;
   }
 
   switch (action) {
@@ -1377,9 +1535,9 @@ function pose3dCharacterRig(rig: AnimatedRig3D, progress: number, idx: number) {
     }
     case 'pointing': {
       rig.rightArm.rotation.x = -1.35;
-      rig.rightArm.rotation.z = -0.22;
+      rig.rightArm.rotation.z = -0.22 - effectiveSpeech * 0.12;
       rig.rightForearm.rotation.x = -0.1;
-      rig.head.rotation.y = 0.18;
+      rig.head.rotation.y = 0.18 + Math.sin(theta * 2) * 0.08;
       break;
     }
     case 'rowing': {
@@ -1413,11 +1571,11 @@ function pose3dCharacterRig(rig: AnimatedRig3D, progress: number, idx: number) {
     }
     case 'speaking':
     default: {
-      const gest = Math.sin(theta * 3 + idx);
+      const gest = Math.sin(theta * 3 + idx) * (0.65 + effectiveSpeech * 0.65);
       rig.rightArm.rotation.x = -0.55 + gest * 0.28;
       rig.rightForearm.rotation.x = -0.75 - gest * 0.2;
       rig.leftArm.rotation.x = -0.25 - gest * 0.15;
-      rig.head.rotation.x = Math.sin(theta * 3) * 0.08;
+      rig.head.rotation.x = Math.sin(theta * 3) * (0.06 + effectiveSpeech * 0.06);
       rig.head.rotation.y = Math.cos(theta * 1.5) * 0.12;
       break;
     }
@@ -1429,7 +1587,8 @@ export interface Scene3dController {
     ctx: CanvasRenderingContext2D,
     progress: number,
     caption?: string,
-    disableEdgeFade?: boolean
+    disableEdgeFade?: boolean,
+    speechAmplitude?: number
   ) => void;
   dispose: () => void;
 }
@@ -1441,11 +1600,12 @@ function drawSceneEditorialOverlay(params: {
   progress: number;
   scene: StoryboardScene;
   accent: string;
+  presenterName?: string;
   caption?: string;
   disableEdgeFade?: boolean;
   speechCues: Array<{ text: string; screenX: number; screenY: number }>;
 }) {
-  const { ctx, width, height, progress, scene, accent, caption, disableEdgeFade, speechCues } = params;
+  const { ctx, width, height, progress, scene, accent, presenterName, caption, disableEdgeFade, speechCues } = params;
 
   // Speech cues anchored over 3D character heads
   for (const cue of speechCues) {
@@ -1469,9 +1629,11 @@ function drawSceneEditorialOverlay(params: {
     ctx.restore();
   }
 
-  // Top-left Scene Badge
+  // Top-left Scene Badge (with Host label when presenter explainer is active)
   ctx.save();
-  const label = `SCENE ${String(scene.sceneNumber).padStart(2, '0')} · ${scene.title}`;
+  const label = presenterName
+    ? `HOST: ${presenterName} · SCENE ${String(scene.sceneNumber).padStart(2, '0')} · ${scene.title}`
+    : `SCENE ${String(scene.sceneNumber).padStart(2, '0')} · ${scene.title}`;
   ctx.font = '600 14px "Plus Jakarta Sans", "Noto Sans Malayalam", sans-serif';
   const badgeW = Math.min(width - 64, ctx.measureText(label).width + 36);
   ctx.fillStyle = 'rgba(10, 13, 20, 0.78)';
@@ -1543,8 +1705,9 @@ export function createScene3dController(params: {
   width: number;
   height: number;
   aspectRatio: AspectRatio;
+  topicStillImg?: HTMLImageElement | null;
 }): Scene3dController {
-  const { scene, asset, width, height, aspectRatio } = params;
+  const { scene, asset, width, height, aspectRatio, topicStillImg = null } = params;
   const accent = sanitizeColorHex(asset.colorPalette?.[2], '#F59E0B');
   const realistic = asset.realisticScene;
   const isRealisticEnvOnly = !asset.characterScene && Boolean(realistic);
@@ -1555,6 +1718,7 @@ export function createScene3dController(params: {
     storyObjects: realistic?.storyObjects || [],
     characters: [],
   };
+  const presenterName = plan.presenterProfile?.enabled ? plan.presenterProfile.name : undefined;
   const style = normalize3dStyle(plan.drawingStyle);
   const animPlan: SceneAnimationPlan = asset.animationPlan || {
     environmentEffect: 'fireflies',
@@ -1582,6 +1746,7 @@ export function createScene3dController(params: {
           progress,
           scene,
           accent,
+          presenterName,
           caption,
           disableEdgeFade,
           speechCues: [],
@@ -1601,6 +1766,16 @@ export function createScene3dController(params: {
   const contactTex = createContactShadowTexture();
   const envExtras = build3dEnvironment(threeScene, plan, style, accent, maxAnisotropy);
   const particles = build3dParticleSystem(threeScene, animPlan.environmentEffect, accent);
+
+  if (plan.presenterProfile?.enabled) {
+    const monitor = build3dExplainerMonitor({
+      scene,
+      accent,
+      style,
+      topicStillImg,
+    });
+    threeScene.add(monitor);
+  }
 
   // Build Story Objects in 3D
   const storyProps: AnimatedStoryProp3D[] = (plan.storyObjects || [])
@@ -1629,7 +1804,7 @@ export function createScene3dController(params: {
   const camMotion: CameraMotion = asset.cameraMotion || 'zoom-in';
 
   return {
-    renderToCanvas(ctx, progress, caption, disableEdgeFade) {
+    renderToCanvas(ctx, progress, caption, disableEdgeFade, speechAmplitude = 0) {
       const p = clamp(progress, 0, 1);
       const eased = easeInOutSine(p);
       const theta = p * Math.PI * 2;
@@ -1733,7 +1908,7 @@ export function createScene3dController(params: {
 
       // 4. Animate Articulated 3D Characters
       for (let i = 0; i < rigs.length; i++) {
-        pose3dCharacterRig(rigs[i], p, i);
+        pose3dCharacterRig(rigs[i], p, i, i === 0 ? speechAmplitude : 0);
       }
 
       // 5. Animate 3D Particles
@@ -1795,6 +1970,7 @@ export function createScene3dController(params: {
         progress: p,
         scene,
         accent,
+        presenterName,
         caption,
         disableEdgeFade,
         speechCues,

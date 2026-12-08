@@ -6,6 +6,8 @@ import {
   type CharacterScenePlan,
   type FactEntry,
   type MasterPlan,
+  type PresenterAnimationStyle,
+  type PresenterProfile,
   type PresentationAspectRatio,
   type PresentationDeck,
   type PresentationSlide,
@@ -31,6 +33,7 @@ import {
   buildSceneKeyframeSvg,
   sanitizeAnimationPlan,
   sanitizeCharacterScene,
+  sanitizePresenterProfile,
   sanitizeRealisticScene,
 } from './svgBuilder.js';
 import { sanitizeExternalUrls } from './urlUtils.js';
@@ -105,6 +108,10 @@ export async function statelessOrchestrate(params: {
   urls: string[];
   pdfBuffer?: Buffer;
   pdfName?: string;
+  personImageBuffer?: Buffer;
+  personImageMimeType?: string;
+  presenterName?: string;
+  presenterStyle?: PresenterAnimationStyle;
   language?: VideoLanguage;
   aspectRatio: AspectRatio;
   sceneCount: number;
@@ -113,19 +120,36 @@ export async function statelessOrchestrate(params: {
   const language = params.language || 'en';
   const langInfo = VIDEO_LANGUAGES[language];
   const urls = sanitizeExternalUrls(params.urls);
+  const hasPersonImage = Boolean(params.personImageBuffer && params.personImageMimeType);
+  const presenterNameHint = params.presenterName?.trim() || '';
+  const presenterStyle: PresenterAnimationStyle = params.presenterStyle || '3d-stylized';
+
   const baseSourceSummary = [
     params.topic ? `Topic Brief:\n${params.topic}` : '',
     urls.length > 0 ? `Reference URLs:\n${urls.join('\n')}` : '',
     params.pdfBuffer ? `Attached PDF Document: ${params.pdfName || 'document.pdf'}` : '',
+    hasPersonImage
+      ? `Attached Presenter Photo: Analyze the person in the attached image and design an animated presenter character modeled after them${presenterNameHint ? ` named "${presenterNameHint}"` : ''}.`
+      : '',
   ]
     .filter(Boolean)
     .join('\n\n');
 
   const pdfBase64 = params.pdfBuffer ? params.pdfBuffer.toString('base64') : undefined;
+  const personImageBase64 = params.personImageBuffer
+    ? params.personImageBuffer.toString('base64')
+    : undefined;
+
   const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
   if (pdfBase64) {
     parts.push({ inlineData: { mimeType: 'application/pdf', data: pdfBase64 } });
   }
+  if (personImageBase64 && params.personImageMimeType) {
+    parts.push({
+      inlineData: { mimeType: params.personImageMimeType, data: personImageBase64 },
+    });
+  }
+
   parts.push({
     text: `You are the Gemini Master Orchestrator for a multi-agent video production pipeline.
 Analyze the user's input sources and produce a cohesive production plan for ${params.sceneCount} scenes in ${params.aspectRatio} format.
@@ -134,14 +158,71 @@ Write projectTitle, thesis, targetAudience, narrativeArc, and agentDirectives st
 
 ${baseSourceSummary}
 
+${
+  hasPersonImage
+    ? `ANIMATED PRESENTER EXPLAINER DIRECTIVE:
+An image of a person is attached. Inspect the person's visual appearance carefully (skin tone, hair color & style, eyeglasses, beard/mustache, clothing color & garment style, overall presenter aura) and populate "presenterProfile" accurately with valid #RRGGBB hex colors and categorical traits so an animated character modeled after this exact person hosts and explains every scene directly to the viewer.`
+    : ''
+}
+
 Keep projectTitle, thesis, narrativeArc, and every directive strictly anchored to the user's subject and provided sources. Do not introduce unrelated tangents or meta commentary about AI or video production.
 
 Return JSON strictly matching the schema with clear, concrete directives for:
 - subjectKeywords: 5 to 8 canonical English proper nouns, landmark names, people, artifacts, or technical terms strictly defining this exact subject (even if the output language is Malayalam or German, keep subjectKeywords in English so visual searches match accurately)
 - Research Agent (what facts, metrics, and verifiable claims directly about this subject to extract)
-- Script Agent (narrative arc, pacing, voice tone for ${params.voiceStyle} in ${langInfo.promptName})
+- Script Agent (narrative arc, pacing, voice tone for ${params.voiceStyle} in ${langInfo.promptName}${hasPersonImage ? ', framed as an engaging animated host explaining the topic' : ''})
 - Asset Agent (subject-specific visual art direction, color system, and motion prompt cues).`,
   });
+
+  const baseProperties: Record<string, unknown> = {
+    projectTitle: { type: Type.STRING },
+    thesis: { type: Type.STRING },
+    targetAudience: { type: Type.STRING },
+    visualTone: { type: Type.STRING },
+    subjectKeywords: { type: Type.ARRAY, items: { type: Type.STRING } },
+    narrativeArc: { type: Type.ARRAY, items: { type: Type.STRING } },
+    agentDirectives: {
+      type: Type.OBJECT,
+      properties: {
+        researchFocus: { type: Type.STRING },
+        scriptTone: { type: Type.STRING },
+        assetStyle: { type: Type.STRING },
+      },
+      required: ['researchFocus', 'scriptTone', 'assetStyle'],
+    },
+  };
+
+  if (hasPersonImage) {
+    baseProperties.presenterProfile = {
+      type: Type.OBJECT,
+      properties: {
+        name: { type: Type.STRING },
+        appearanceSummary: { type: Type.STRING },
+        skinTone: { type: Type.STRING },
+        hairColor: { type: Type.STRING },
+        outfitColor: { type: Type.STRING },
+        accentColor: { type: Type.STRING },
+        outfitStyle: { type: Type.STRING },
+        headwear: { type: Type.STRING },
+        facialHair: { type: Type.STRING },
+        hasGlasses: { type: Type.BOOLEAN },
+        archetype: { type: Type.STRING },
+      },
+      required: [
+        'name',
+        'appearanceSummary',
+        'skinTone',
+        'hairColor',
+        'outfitColor',
+        'accentColor',
+        'outfitStyle',
+        'headwear',
+        'facialHair',
+        'hasGlasses',
+        'archetype',
+      ],
+    };
+  }
 
   let resp;
   try {
@@ -151,23 +232,7 @@ Return JSON strictly matching the schema with clear, concrete directives for:
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
-          properties: {
-            projectTitle: { type: Type.STRING },
-            thesis: { type: Type.STRING },
-            targetAudience: { type: Type.STRING },
-            visualTone: { type: Type.STRING },
-            subjectKeywords: { type: Type.ARRAY, items: { type: Type.STRING } },
-            narrativeArc: { type: Type.ARRAY, items: { type: Type.STRING } },
-            agentDirectives: {
-              type: Type.OBJECT,
-              properties: {
-                researchFocus: { type: Type.STRING },
-                scriptTone: { type: Type.STRING },
-                assetStyle: { type: Type.STRING },
-              },
-              required: ['researchFocus', 'scriptTone', 'assetStyle'],
-            },
-          },
+          properties: baseProperties,
           required: [
             'projectTitle',
             'thesis',
@@ -176,6 +241,7 @@ Return JSON strictly matching the schema with clear, concrete directives for:
             'subjectKeywords',
             'narrativeArc',
             'agentDirectives',
+            ...(hasPersonImage ? ['presenterProfile'] : []),
           ],
         },
       },
@@ -184,19 +250,31 @@ Return JSON strictly matching the schema with clear, concrete directives for:
     throw new Error(formatGeminiError(err));
   }
 
-  const masterPlan = safeJsonParse<MasterPlan>(resp.text, {
+  const parsedPlan = safeJsonParse<MasterPlan>(resp.text, {
     projectTitle: params.topic || params.pdfName || 'Untitled Production',
     thesis: params.topic || 'Visual documentary synthesis.',
     targetAudience: 'General curious audience',
-    visualTone: 'Clean editorial documentary',
+    visualTone: hasPersonImage ? 'Animated Presenter Explainer' : 'Clean editorial documentary',
     subjectKeywords: params.topic ? [params.topic] : [],
     narrativeArc: Array.from({ length: params.sceneCount }, (_, i) => `Beat ${i + 1}`),
     agentDirectives: {
       researchFocus: 'Extract key verified facts and statistics.',
       scriptTone: params.voiceStyle,
-      assetStyle: 'Crisp high-contrast architectural motion graphics.',
+      assetStyle: hasPersonImage
+        ? 'Expressive animated character host presenting grounded topic visuals.'
+        : 'Crisp high-contrast architectural motion graphics.',
     },
   });
+
+  const masterPlan: MasterPlan = {
+    ...parsedPlan,
+    presenterProfile: hasPersonImage
+      ? sanitizePresenterProfile(parsedPlan.presenterProfile as Partial<PresenterProfile>, {
+          overrideName: presenterNameHint || undefined,
+          animationStyle: presenterStyle,
+        })
+      : undefined,
+  };
 
   return { masterPlan, urls, pdfBase64 };
 }
@@ -378,6 +456,11 @@ export async function statelessScript(params: {
   if (params.pdfBase64) {
     parts.push({ inlineData: { mimeType: 'application/pdf', data: params.pdfBase64 } });
   }
+  const presenter = params.masterPlan.presenterProfile;
+  const presenterScriptInstruction = presenter?.enabled
+    ? `\n- ANIMATED PRESENTER HOST: An animated character named "${presenter.name}" (${presenter.appearanceSummary}) appears on screen explaining this topic to the audience. Write each scene's narration in a clear, direct, conversational explainer voice ("Here is why...", "Look closely at...", "What happens next...") as if the presenter is walking the viewer through the facts cleanly.`
+    : '';
+
   parts.push({
     text: `You are the Script Agent producing a tight ${params.sceneCount}-scene video Storyboard.
 TARGET OUTPUT LANGUAGE: ${langInfo.promptName}
@@ -391,7 +474,7 @@ Source Context:
 ${baseSourceSummary}
 
 Rules for each scene:
-- STRICT SUBJECT FOCUS: Every scene's title, narration, onScreenCaption, keyStatLabel, keyStatValue, and visualDescription must contain ONLY content directly about this exact subject and its verified Fact DB entries. Never add generic intros ("Welcome to this video", "Today we explore"), subscribe/outro filler, or off-topic analogies.
+- STRICT SUBJECT FOCUS: Every scene's title, narration, onScreenCaption, keyStatLabel, keyStatValue, and visualDescription must contain ONLY content directly about this exact subject and its verified Fact DB entries. Never add generic intros ("Welcome to this video", "Today we explore"), subscribe/outro filler, or off-topic analogies.${presenterScriptInstruction}
 - Write title, narration, onScreenCaption (<= 65 chars), keyStatLabel, and keyStatValue strictly in ${langInfo.promptName}.
 - Keep narration crisp, natural, and idiomatic for spoken voiceover in ${langInfo.promptName} (~18 to 32 words per scene, 6-11 seconds spoken).
 - Write visualDescription and cameraDirection clearly in English naming exact places, people, mechanisms, or landmarks of this subject so realistic visual synthesis depicts the exact subject.`,
@@ -477,9 +560,12 @@ export async function statelessAssets(params: {
   videoProvider?: string;
 }): Promise<{ assets: ScenePromptAsset[] }> {
   const { masterPlan, storyboard, factDb = [], aspectRatio, videoProvider = 'ai-generated' } = params;
-  const is3dCharacterMode = ['character-3d', 'blender', 'blockbench', 'spline', 'mixamo', 'threejs'].includes(
-    videoProvider
-  );
+  const presenterProfile = masterPlan.presenterProfile?.enabled ? masterPlan.presenterProfile : undefined;
+  const is3dCharacterMode =
+    Boolean(presenterProfile) ||
+    ['character-3d', 'blender', 'blockbench', 'spline', 'mixamo', 'threejs'].includes(
+      videoProvider
+    );
   const subjectKeywords = (masterPlan.subjectKeywords || []).filter(Boolean);
   const factSummary =
     factDb.length > 0
@@ -488,6 +574,12 @@ export async function statelessAssets(params: {
           .map((f) => `- ${f.category}: ${f.claim} (${f.metricOrDetail})`)
           .join('\n')}`
       : '';
+  const presenterAssetNotes = presenterProfile
+    ? `\nANIMATED PRESENTER EXPLAINER CASTING (MANDATORY FOR ALL SCENES):
+- Cast "${presenterProfile.name}" as characters[0] in EVERY scene so the same animated presenter explains the content continuously.
+- Visual spec for characters[0]: skinTone=${presenterProfile.skinTone}, hairColor=${presenterProfile.hairColor}, outfitColor=${presenterProfile.outfitColor}, outfitStyle=${presenterProfile.outfitStyle}, headwear=${presenterProfile.headwear}, facialHair=${presenterProfile.facialHair}, hasGlasses=${presenterProfile.hasGlasses}, archetype=${presenterProfile.archetype}, facing="right", poseX=0.32.
+- Vary characters[0].action cleanly across scenes between "speaking", "pointing", "thinking", "observing", and "celebrating" as they explain the topic visual aids & storyObjects!\n`
+    : '';
   let resp;
   try {
     if (is3dCharacterMode) {
@@ -495,7 +587,7 @@ export async function statelessAssets(params: {
         contents: `You are a 3D Animation Director & Character Rigger.
 Design ${storyboard.length} stylized 3D animated scenes that match the EXACT story, setting, characters, clothing, props, weather, and action of each scene below.
 Do NOT repeat generic defaults — every scene must visually depict what happens in its Narration and Visual Description in 3D space!
-
+${presenterAssetNotes}
 Project: ${masterPlan.projectTitle}
 Thesis: ${masterPlan.thesis}
 Visual Tone: ${masterPlan.visualTone}
@@ -529,7 +621,7 @@ For each scene, return JSON matching the schema:
     - name, archetype ("narrator"|"explorer"|"scholar"|"artisan"|"monarch"|"scientist"|"astronaut"|"guide"|"priest"|"mystic"|"warrior")
     - action ("speaking"|"walking"|"pointing"|"thinking"|"celebrating"|"rowing"|"observing"|"blessing"|"casting"|"working")
     - facing ("left"|"right"), poseX (0.22..0.78)
-    - outfitColor (hex), outfitStyle ("tunic"|"robe"|"suit"|"armor"|"drape"), facialHair ("none"|"beard"|"mustache")
+    - outfitColor (hex), outfitStyle ("tunic"|"robe"|"suit"|"armor"|"drape"), facialHair ("none"|"beard"|"mustache"), hasGlasses (boolean)
     - headwear ("short"|"long"|"turban"|"crown"|"helmet"|"hat"|"bun"|"hood"|"mitre"|"veil")
     - prop ("none"|"scroll"|"lantern"|"book"|"telescope"|"staff"|"tools"|"ship-wheel"|"cross"|"lamp-oil"|"wand"|"flask"|"sword"|"document")
     - speechCue (2-4 word crisp phrase reflecting this scene's narration)
@@ -603,6 +695,7 @@ For each scene, return JSON matching the schema:
                           outfitColor: { type: Type.STRING },
                           outfitStyle: { type: Type.STRING },
                           facialHair: { type: Type.STRING },
+                          hasGlasses: { type: Type.BOOLEAN },
                           headwear: { type: Type.STRING },
                           prop: { type: Type.STRING },
                           speechCue: { type: Type.STRING },
@@ -841,7 +934,7 @@ For each scene, return JSON matching the schema:
         i
       );
       const characterScene = is3dCharacterMode
-        ? sanitizeCharacterScene(spec?.characterScene, palette[2], i)
+        ? sanitizeCharacterScene(spec?.characterScene, palette[2], i, presenterProfile)
         : undefined;
       const realisticScene = !is3dCharacterMode
         ? sanitizeRealisticScene(spec?.realisticScene, palette[2], i)

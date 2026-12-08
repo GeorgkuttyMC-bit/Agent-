@@ -14,7 +14,14 @@ import {
   updateSceneAndRerender,
 } from './orchestrator.js';
 import { mountStatelessAgentRoutes } from './serverlessApp.js';
-import { parseUrlsField, sanitizeExternalUrls, sanitizeVideoLanguage, validatePdfUpload } from './urlUtils.js';
+import {
+  parseUrlsField,
+  sanitizeExternalUrls,
+  sanitizePresenterStyle,
+  sanitizeVideoLanguage,
+  validatePdfUpload,
+  validatePersonImageUpload,
+} from './urlUtils.js';
 import { getServerCapabilities } from './videoProviders.js';
 import type {
   AspectRatio,
@@ -115,83 +122,111 @@ export function createApiApp(): Express {
     });
   });
 
-  app.post('/api/pipeline/start', upload.single('pdf'), async (req, res) => {
-    try {
-      if (!process.env.GEMINI_API_KEY?.trim()) {
-        res.status(400).json({
-          error: 'GEMINI_API_KEY is not configured. Add it in Settings > Secrets to run the agent pipeline.',
+  app.post(
+    '/api/pipeline/start',
+    upload.fields([
+      { name: 'pdf', maxCount: 1 },
+      { name: 'personImage', maxCount: 1 },
+    ]),
+    async (req, res) => {
+      try {
+        if (!process.env.GEMINI_API_KEY?.trim()) {
+          res.status(400).json({
+            error: 'GEMINI_API_KEY is not configured. Add it in Settings > Secrets to run the agent pipeline.',
+          });
+          return;
+        }
+
+        const topic = typeof req.body.topic === 'string' ? req.body.topic.trim() : '';
+        const urls = sanitizeExternalUrls(parseUrlsField(req.body.urls));
+        const filesMap = (req.files as Record<string, Express.Multer.File[]> | undefined) || {};
+        const { pdfBuffer, pdfName } = validatePdfUpload(filesMap.pdf?.[0] || req.file);
+        const { imageBuffer: personImageBuffer, imageMimeType: personImageMimeType } =
+          validatePersonImageUpload(filesMap.personImage?.[0]);
+
+        if (!topic && !pdfBuffer && urls.length === 0) {
+          res.status(400).json({ error: 'Provide a topic brief, a PDF document, or at least one URL.' });
+          return;
+        }
+
+        const aspectRatio: AspectRatio = req.body.aspectRatio === '9:16' ? '9:16' : '16:9';
+        const parsedScenes = parseInt(String(req.body.sceneCount || '4'), 10);
+        const sceneCount = Math.max(2, Math.min(6, Number.isFinite(parsedScenes) ? parsedScenes : 4));
+
+        const allowedVoices: VoicePersona[] = ['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr'];
+        const voiceName: VoicePersona = allowedVoices.includes(req.body.voiceName)
+          ? req.body.voiceName
+          : 'Kore';
+
+        const voiceStyle =
+          typeof req.body.voiceStyle === 'string' && req.body.voiceStyle.trim()
+            ? req.body.voiceStyle.trim().slice(0, 120)
+            : 'Clear, authoritative documentary narrator';
+
+        const allowedProviders: VideoProvider[] = [
+          'higgsfield',
+          'ai-generated',
+          'haiper',
+          'pixverse',
+          'ltx',
+          'pika',
+          'hailuo',
+          'kling',
+          'motion-synthesis',
+          'character-3d',
+          'blender',
+          'blockbench',
+          'spline',
+          'mixamo',
+          'threejs',
+        ];
+        const requestedProvider = req.body.videoProvider === 'character-2d' ? 'character-3d' : req.body.videoProvider;
+        let videoProvider: VideoProvider = allowedProviders.includes(requestedProvider)
+          ? requestedProvider
+          : 'ai-generated';
+
+        if (
+          personImageBuffer &&
+          !['character-3d', 'blender', 'blockbench', 'spline', 'mixamo', 'threejs'].includes(videoProvider)
+        ) {
+          videoProvider = 'character-3d';
+        }
+
+        const burnSubtitles = req.body.burnSubtitles !== 'false' && req.body.burnSubtitles !== false;
+        const language = sanitizeVideoLanguage(req.body.language);
+        const presenterName =
+          typeof req.body.presenterName === 'string' ? req.body.presenterName.trim().slice(0, 32) : '';
+        const presenterStyle = sanitizePresenterStyle(req.body.presenterStyle);
+
+        const input: PipelineInputConfig = {
+          topic,
+          urls,
+          hasPdf: Boolean(pdfBuffer),
+          pdfName,
+          hasPresenterImage: Boolean(personImageBuffer),
+          presenterName: presenterName || undefined,
+          presenterStyle: personImageBuffer ? presenterStyle : undefined,
+          language,
+          aspectRatio,
+          sceneCount,
+          voiceName,
+          voiceStyle,
+          videoProvider,
+          burnSubtitles,
+        };
+
+        const run = await createAndStartRun({
+          input,
+          pdfBuffer,
+          personImageBuffer,
+          personImageMimeType,
         });
-        return;
+        res.status(202).json({ run });
+      } catch (err) {
+        res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to start pipeline' });
       }
-
-      const topic = typeof req.body.topic === 'string' ? req.body.topic.trim() : '';
-      const urls = sanitizeExternalUrls(parseUrlsField(req.body.urls));
-      const { pdfBuffer, pdfName } = validatePdfUpload(req.file);
-
-      if (!topic && !pdfBuffer && urls.length === 0) {
-        res.status(400).json({ error: 'Provide a topic brief, a PDF document, or at least one URL.' });
-        return;
-      }
-
-      const aspectRatio: AspectRatio = req.body.aspectRatio === '9:16' ? '9:16' : '16:9';
-      const parsedScenes = parseInt(String(req.body.sceneCount || '4'), 10);
-      const sceneCount = Math.max(2, Math.min(6, Number.isFinite(parsedScenes) ? parsedScenes : 4));
-
-      const allowedVoices: VoicePersona[] = ['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr'];
-      const voiceName: VoicePersona = allowedVoices.includes(req.body.voiceName)
-        ? req.body.voiceName
-        : 'Kore';
-
-      const voiceStyle =
-        typeof req.body.voiceStyle === 'string' && req.body.voiceStyle.trim()
-          ? req.body.voiceStyle.trim().slice(0, 120)
-          : 'Clear, authoritative documentary narrator';
-
-      const allowedProviders: VideoProvider[] = [
-        'higgsfield',
-        'ai-generated',
-        'haiper',
-        'pixverse',
-        'ltx',
-        'pika',
-        'hailuo',
-        'kling',
-        'motion-synthesis',
-        'character-3d',
-        'blender',
-        'blockbench',
-        'spline',
-        'mixamo',
-        'threejs',
-      ];
-      const requestedProvider = req.body.videoProvider === 'character-2d' ? 'character-3d' : req.body.videoProvider;
-      const videoProvider: VideoProvider = allowedProviders.includes(requestedProvider)
-        ? requestedProvider
-        : 'ai-generated';
-
-      const burnSubtitles = req.body.burnSubtitles !== 'false' && req.body.burnSubtitles !== false;
-      const language = sanitizeVideoLanguage(req.body.language);
-
-      const input: PipelineInputConfig = {
-        topic,
-        urls,
-        hasPdf: Boolean(pdfBuffer),
-        pdfName,
-        language,
-        aspectRatio,
-        sceneCount,
-        voiceName,
-        voiceStyle,
-        videoProvider,
-        burnSubtitles,
-      };
-
-      const run = await createAndStartRun({ input, pdfBuffer });
-      res.status(202).json({ run });
-    } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to start pipeline' });
     }
-  });
+  );
 
   app.post('/api/runs/:runId/scenes/:sceneNumber/update', async (req, res) => {
     try {

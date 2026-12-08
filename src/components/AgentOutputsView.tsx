@@ -126,6 +126,69 @@ export function AgentOutputsView({ run, initialTab = 'research', onUpdateScene }
               </p>
             </div>
           </div>
+
+          {run.masterPlan.presenterProfile?.enabled && (
+            <div className="border-t border-[#1E222E] pt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-start gap-3.5 min-w-0">
+                {run.masterPlan.presenterProfile.sourceImageDataUrl && (
+                  <img
+                    src={run.masterPlan.presenterProfile.sourceImageDataUrl}
+                    alt={`${run.masterPlan.presenterProfile.name} reference`}
+                    referrerPolicy="no-referrer"
+                    className="w-14 h-14 rounded-lg object-cover border border-[#2A3040] shrink-0"
+                  />
+                )}
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-blue-400">Animated Explainer Host</div>
+                  <div className="text-sm font-semibold text-slate-100 mt-0.5 flex flex-wrap items-center gap-2">
+                    <span>{run.masterPlan.presenterProfile.name}</span>
+                    <span className="text-slate-500" aria-hidden="true">·</span>
+                    <span className="text-xs font-normal text-slate-300">
+                      {run.masterPlan.presenterProfile.animationStyle === '2d-illustrated'
+                        ? '2D Illustrated Host'
+                        : '3D Character Stage'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-400 mt-1 leading-relaxed">
+                    {run.masterPlan.presenterProfile.appearanceSummary}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-400 shrink-0">
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    className="w-3 h-3 rounded-sm border border-white/20"
+                    style={{ backgroundColor: run.masterPlan.presenterProfile.skinTone }}
+                  />
+                  Skin
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    className="w-3 h-3 rounded-sm border border-white/20"
+                    style={{ backgroundColor: run.masterPlan.presenterProfile.hairColor }}
+                  />
+                  Hair
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    className="w-3 h-3 rounded-sm border border-white/20"
+                    style={{ backgroundColor: run.masterPlan.presenterProfile.outfitColor }}
+                  />
+                  Outfit
+                </span>
+                <span>
+                  Eyeglasses: <strong className="text-slate-200">{run.masterPlan.presenterProfile.hasGlasses ? 'Yes' : 'No'}</strong>
+                </span>
+                <span>
+                  Style:{' '}
+                  <strong className="text-slate-200">
+                    {run.masterPlan.presenterProfile.outfitStyle} · {run.masterPlan.presenterProfile.headwear} · {run.masterPlan.presenterProfile.facialHair}
+                  </strong>
+                </span>
+              </div>
+            </div>
+          )}
         </section>
       ) : (
         <section className="rounded-xl border border-[#222632] bg-[#13161D] p-6 text-sm text-slate-400">

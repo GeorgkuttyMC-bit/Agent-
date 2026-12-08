@@ -266,6 +266,9 @@ export default function App() {
         voiceStyle: payload.voiceStyle,
         videoProvider: payload.videoProvider,
         burnSubtitles: payload.burnSubtitles,
+        hasPresenterImage: Boolean(payload.personImageFile),
+        presenterName: payload.presenterName.trim() || undefined,
+        presenterStyle: payload.personImageFile ? payload.presenterStyle : undefined,
       },
       stages: buildInitialStages(),
       factDb: [],
@@ -278,6 +281,9 @@ export default function App() {
     initialRun.stages.input.summary = [
       `Lang: ${VIDEO_LANGUAGES[payload.language].label}`,
       payload.topic ? `Topic: ${payload.topic.slice(0, 60)}` : null,
+      payload.personImageFile
+        ? `Presenter: ${payload.presenterName.trim() || 'Animated Host'}`
+        : null,
       payload.pdfFile ? `PDF: ${payload.pdfFile.name}` : null,
       payload.urls.length > 0 ? `${payload.urls.length} URL(s)` : null,
     ]
@@ -324,6 +330,13 @@ export default function App() {
       orchForm.append('sceneCount', String(payload.sceneCount));
       orchForm.append('voiceStyle', payload.voiceStyle);
       if (payload.pdfFile) orchForm.append('pdf', payload.pdfFile);
+      if (payload.personImageFile) {
+        orchForm.append('personImage', payload.personImageFile);
+        if (payload.presenterName.trim()) {
+          orchForm.append('presenterName', payload.presenterName.trim());
+        }
+        orchForm.append('presenterStyle', payload.presenterStyle);
+      }
 
       const orchData = await fetchAgentWithRetry<{
         masterPlan?: MasterPlan;
@@ -340,8 +353,27 @@ export default function App() {
         markStage('orchestrator', 'error', undefined, orchData.error || 'Master Orchestrator failed');
         throw new Error(orchData.error || 'Master Orchestrator failed');
       }
-      const { masterPlan, urls = [], pdfBase64 } = orchData;
-      updateLocalRun((r) => ({ ...r, masterPlan }));
+      const { masterPlan: rawMasterPlan, urls = [], pdfBase64 } = orchData;
+      const masterPlan: MasterPlan = rawMasterPlan.presenterProfile
+        ? {
+            ...rawMasterPlan,
+            presenterProfile: {
+              ...rawMasterPlan.presenterProfile,
+              sourceImageDataUrl: undefined,
+            },
+          }
+        : rawMasterPlan;
+      const uiMasterPlan: MasterPlan =
+        masterPlan.presenterProfile && payload.personImagePreviewUrl
+          ? {
+              ...masterPlan,
+              presenterProfile: {
+                ...masterPlan.presenterProfile,
+                sourceImageDataUrl: payload.personImagePreviewUrl,
+              },
+            }
+          : masterPlan;
+      updateLocalRun((r) => ({ ...r, masterPlan: uiMasterPlan }));
       markStage('orchestrator', 'completed', `Dispatched "${masterPlan.projectTitle}".`);
 
       // 2. Research -> Script executed sequentially with brief pacing to avoid concurrent free-tier 429 bursts
@@ -529,8 +561,15 @@ export default function App() {
           }
         }
 
+        const presenterLabel = asset.characterScene?.presenterProfile?.enabled
+          ? asset.characterScene.presenterStyle === '2d-illustrated'
+            ? '2D Presenter'
+            : '3D Presenter'
+          : asset.characterScene
+            ? '3D'
+            : 'AI cinema';
         const mediaParts = [
-          asset.aiGeneratedVideoUrl ? 'LTX-Video AI' : asset.characterScene ? '3D' : 'AI cinema',
+          asset.aiGeneratedVideoUrl ? 'LTX-Video AI' : presenterLabel,
           asset.stockVideoUrl ? 'footage' : null,
           asset.stockImageUrl || !asset.characterScene ? 'still' : null,
         ].filter(Boolean);
@@ -612,6 +651,13 @@ export default function App() {
       formData.append('burnSubtitles', String(payload.burnSubtitles));
       if (payload.pdfFile) {
         formData.append('pdf', payload.pdfFile);
+      }
+      if (payload.personImageFile) {
+        formData.append('personImage', payload.personImageFile);
+        if (payload.presenterName.trim()) {
+          formData.append('presenterName', payload.presenterName.trim());
+        }
+        formData.append('presenterStyle', payload.presenterStyle);
       }
 
       const res = await fetch('/api/pipeline/start', {
@@ -780,10 +826,20 @@ export default function App() {
         params.sourceMode === 'from-run' &&
         Boolean(activeRun?.masterPlan && activeRun.storyboard.length > 0);
 
+      const cleanMasterPlanForDeck = activeRun?.masterPlan?.presenterProfile
+        ? {
+            ...activeRun.masterPlan,
+            presenterProfile: {
+              ...activeRun.masterPlan.presenterProfile,
+              sourceImageDataUrl: undefined,
+            },
+          }
+        : activeRun?.masterPlan;
+
       const payload = useRun && activeRun
         ? {
             topic: activeRun.input.topic,
-            masterPlan: activeRun.masterPlan,
+            masterPlan: cleanMasterPlanForDeck,
             factDb: activeRun.factDb,
             storyboard: activeRun.storyboard,
             assets: activeRun.assets,
