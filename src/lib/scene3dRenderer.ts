@@ -12,7 +12,12 @@ import type {
   SceneStoryObject,
   StoryboardScene,
 } from '../types/pipeline';
-import { drawEnvironmentEffect, drawRealisticCinemaPass, hexToRgba } from './canvasEffects';
+import {
+  buildExactFacePortraitRig,
+  drawEnvironmentEffect,
+  drawRealisticCinemaPass,
+  type ExactFacePortraitRig,
+} from './canvasEffects';
 
 // Pre-allocated math helpers (zero GC inside animation loop)
 const _camPos = new THREE.Vector3();
@@ -221,6 +226,8 @@ interface AnimatedRig3D {
   eyelids: THREE.Mesh[];
   eyebrows: THREE.Mesh[];
   mouthJaw: THREE.Group;
+  photoJawMesh?: THREE.Mesh;
+  photoJawBaseY?: number;
   spec: CharacterActorSpec;
   baseX: number;
   baseZ: number;
@@ -271,7 +278,8 @@ function build3dCharacterRig(
   totalChars: number,
   style: DrawingStyle,
   contactTex: THREE.CanvasTexture,
-  accentColor: string
+  accentColor: string,
+  faceRig: ExactFacePortraitRig | null = null
 ): AnimatedRig3D {
   const root = new THREE.Group();
   const spreadX =
@@ -300,7 +308,7 @@ function build3dCharacterRig(
   shadowDisc.position.y = 0.015;
   root.add(shadowDisc);
 
-  const skinHex = sanitizeColorHex(spec.skinTone, '#D99B72');
+  const skinHex = faceRig?.sampledSkinHex || sanitizeColorHex(spec.skinTone, '#D99B72');
   const outfitHex = sanitizeColorHex(spec.outfitColor, '#2563EB');
   const hairHex = sanitizeColorHex(spec.hairColor, '#1F2937');
   const outfitStyle = spec.outfitStyle || (spec.archetype === 'priest' || spec.archetype === 'mystic' ? 'robe' : spec.archetype === 'warrior' ? 'armor' : 'tunic');
@@ -552,93 +560,197 @@ function build3dCharacterRig(
   neck.position.y = 0.02;
   head.add(neck);
 
-  const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.23, 18, 16), skinMat);
+  const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.23, 20, 18), skinMat);
   cranium.position.y = 0.25;
   cranium.castShadow = true;
   cranium.receiveShadow = true;
   head.add(cranium);
 
-  // Nose
-  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.038, 0.09, 8), skinMat);
-  nose.rotation.x = Math.PI / 2;
-  nose.position.set(0, 0.23, 0.24);
-  head.add(nose);
-
-  // Eyes + blinking eyelids + eyebrows
-  const scleraMat = new THREE.MeshStandardMaterial({ color: '#FFFFFF', roughness: 0.2 });
-  const irisMat = new THREE.MeshStandardMaterial({ color: '#0F172A', roughness: 0.15 });
   const eyelids: THREE.Mesh[] = [];
   const eyebrows: THREE.Mesh[] = [];
-  for (const side of [-1, 1]) {
-    const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.042, 10, 10), scleraMat);
-    sclera.position.set(side * 0.082, 0.28, 0.195);
-    const iris = new THREE.Mesh(new THREE.SphereGeometry(0.024, 8, 8), irisMat);
-    iris.position.set(side * 0.084, 0.28, 0.225);
-    const lid = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.012, 0.06), skinMat);
-    lid.position.set(side * 0.082, 0.315, 0.215);
-    lid.scale.y = 0.05;
-    eyelids.push(lid);
-
-    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.018, 0.025), hairMat);
-    brow.position.set(side * 0.082, 0.342, 0.216);
-    brow.rotation.z = side * -0.06;
-    eyebrows.push(brow);
-
-    head.add(sclera, iris, lid, brow);
-  }
-
-  // Optional 3D Eyeglasses
-  if (spec.hasGlasses) {
-    const frameMat = makeMaterial(style, { color: '#1E293B', roughness: 0.25, metalness: 0.72 });
-    const lensMat = new THREE.MeshStandardMaterial({
-      color: '#BAE6FD',
-      transparent: true,
-      opacity: 0.24,
-      roughness: 0.1,
-      metalness: 0.1,
-    });
-    for (const side of [-1, 1]) {
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.058, 0.008, 8, 18), frameMat);
-      rim.position.set(side * 0.084, 0.28, 0.244);
-      const lens = new THREE.Mesh(new THREE.CircleGeometry(0.052, 16), lensMat);
-      lens.position.set(side * 0.084, 0.28, 0.242);
-      const temple = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.01, 0.19), frameMat);
-      temple.position.set(side * 0.145, 0.284, 0.15);
-      head.add(rim, lens, temple);
-    }
-    const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.012, 0.012), frameMat);
-    bridge.position.set(0, 0.286, 0.244);
-    head.add(bridge);
-  }
-
-  // Articulated 3D Mouth for Audio Lip-Sync
   const mouthJaw = new THREE.Group();
-  mouthJaw.position.set(0, 0.148, 0.216);
-  const mouthCavity = new THREE.Mesh(
-    new THREE.BoxGeometry(0.085, 0.026, 0.024),
-    new THREE.MeshStandardMaterial({ color: '#6D1A22', roughness: 0.65 })
-  );
-  const teethMesh = new THREE.Mesh(
-    new THREE.BoxGeometry(0.062, 0.009, 0.026),
-    new THREE.MeshStandardMaterial({ color: '#FFFBEB', roughness: 0.3 })
-  );
-  teethMesh.position.y = 0.006;
-  mouthJaw.add(mouthCavity, teethMesh);
-  head.add(mouthJaw);
+  let photoJawMesh: THREE.Mesh | undefined;
+  let photoJawBaseY: number | undefined;
 
-  // Facial hair
-  if (spec.facialHair === 'beard' || spec.archetype === 'priest' || spec.archetype === 'mystic') {
-    const beard = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.24, 10), hairMat);
-    beard.rotation.x = Math.PI;
-    beard.position.set(0, 0.08, 0.13);
-    head.add(beard);
-  } else if (spec.facialHair === 'mustache') {
-    const stache = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.035, 0.05), hairMat);
-    stache.position.set(0, 0.18, 0.22);
-    head.add(stache);
+  if (faceRig) {
+    // 3D Contoured Exact-Face Photo Hemisphere projected from Gemini Vision facial landmarks
+    const faceR = 0.242;
+    const faceGeo = new THREE.SphereGeometry(
+      faceR,
+      36,
+      28,
+      Math.PI * 0.14,
+      Math.PI * 0.72,
+      Math.PI * 0.12,
+      Math.PI * 0.76
+    );
+    const posAttr = faceGeo.getAttribute('position') as THREE.BufferAttribute;
+    const uvAttr = faceGeo.getAttribute('uv') as THREE.BufferAttribute;
+    const fCenterU = faceRig.faceCenter.x / faceRig.size;
+    const fCenterV = 1 - faceRig.faceCenter.y / faceRig.size;
+    const uSpan = 0.34;
+    const vSpan = 0.36;
+
+    for (let vi = 0; vi < posAttr.count; vi++) {
+      const vx = posAttr.getX(vi);
+      const vy = posAttr.getY(vi);
+      const u = clamp(fCenterU + (vx / faceR) * uSpan, 0.02, 0.98);
+      const v = clamp(fCenterV + (vy / faceR) * vSpan, 0.02, 0.98);
+      uvAttr.setXY(vi, u, v);
+    }
+    uvAttr.needsUpdate = true;
+
+    const headPhotoTex = new THREE.CanvasTexture(faceRig.headCanvas);
+    headPhotoTex.colorSpace = THREE.SRGBColorSpace;
+    const faceCapMat = new THREE.MeshStandardMaterial({
+      map: headPhotoTex,
+      transparent: true,
+      roughness: 0.48,
+      metalness: 0.02,
+      alphaTest: 0.04,
+    });
+    const faceCapMesh = new THREE.Mesh(faceGeo, faceCapMat);
+    faceCapMesh.position.y = 0.25;
+    head.add(faceCapMesh);
+
+    const mapRigToSphere = (rx: number, ry: number, lift = 0.011) => {
+      const duNorm = (rx - faceRig.faceCenter.x) / faceRig.size;
+      const dvNorm = (faceRig.faceCenter.y - ry) / faceRig.size;
+      const vx = clamp((duNorm / uSpan) * faceR, -faceR * 0.72, faceR * 0.72);
+      const vy = clamp((dvNorm / vSpan) * faceR, -faceR * 0.78, faceR * 0.78);
+      const vz = Math.sqrt(Math.max(0.008, faceR * faceR - vx * vx - vy * vy)) + lift;
+      return { vx, vy: 0.25 + vy, vz };
+    };
+
+    // Skin-sampled blinking eyelids anchored at exact 3D eye coordinates
+    for (const eyePt of [faceRig.leftEye, faceRig.rightEye]) {
+      const p3 = mapRigToSphere(eyePt.x, eyePt.y, 0.012);
+      const eyeW = Math.max(0.046, ((eyePt.rx * 2.1) / faceRig.size / uSpan) * faceR);
+      const lid = new THREE.Mesh(new THREE.BoxGeometry(eyeW, 0.007, 0.016), skinMat);
+      lid.position.set(p3.vx, p3.vy + 0.008, p3.vz);
+      lid.scale.y = 0.05;
+      eyelids.push(lid);
+      head.add(lid);
+    }
+
+    // Oral cavity behind exact photographic lower jaw/chin
+    const m3 = mapRigToSphere(faceRig.mouth.x, faceRig.mouth.y, 0.006);
+    const mW = Math.max(0.048, (faceRig.mouth.width / faceRig.size / uSpan) * faceR * 0.78);
+    mouthJaw.position.set(m3.vx, m3.vy, m3.vz);
+    const mouthCavity = new THREE.Mesh(
+      new THREE.BoxGeometry(mW, 0.022, 0.016),
+      new THREE.MeshStandardMaterial({ color: '#450A0E', roughness: 0.7 })
+    );
+    const teethMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(mW * 0.74, 0.008, 0.018),
+      new THREE.MeshStandardMaterial({ color: '#FFFBEB', roughness: 0.3 })
+    );
+    teethMesh.position.y = 0.005;
+    mouthJaw.add(mouthCavity, teethMesh);
+    head.add(mouthJaw);
+
+    // Animated lower-lip + chin photographic shell driven smoothly by audio RMS
+    const jPlaneW = Math.max(0.09, (faceRig.jawWidth / faceRig.size / uSpan) * faceR);
+    const jPlaneH = Math.max(0.06, (faceRig.jawHeight / faceRig.size / vSpan) * faceR);
+    const jawTex = new THREE.CanvasTexture(faceRig.jawCanvas);
+    jawTex.colorSpace = THREE.SRGBColorSpace;
+    const jawGeo = new THREE.PlaneGeometry(jPlaneW, jPlaneH, 6, 4);
+    const jPos = jawGeo.getAttribute('position') as THREE.BufferAttribute;
+    for (let ji = 0; ji < jPos.count; ji++) {
+      const lx = jPos.getX(ji);
+      const curveZ = -(lx * lx) * 1.35;
+      jPos.setZ(ji, curveZ);
+    }
+    jPos.needsUpdate = true;
+    photoJawMesh = new THREE.Mesh(
+      jawGeo,
+      new THREE.MeshStandardMaterial({
+        map: jawTex,
+        transparent: true,
+        roughness: 0.5,
+        metalness: 0.02,
+      })
+    );
+    photoJawBaseY = m3.vy - jPlaneH * 0.48;
+    photoJawMesh.position.set(m3.vx, photoJawBaseY, m3.vz + 0.013);
+    head.add(photoJawMesh);
+  } else {
+    // Stylized Nose
+    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.038, 0.09, 8), skinMat);
+    nose.rotation.x = Math.PI / 2;
+    nose.position.set(0, 0.23, 0.24);
+    head.add(nose);
+
+    // Eyes + blinking eyelids + eyebrows
+    const scleraMat = new THREE.MeshStandardMaterial({ color: '#FFFFFF', roughness: 0.2 });
+    const irisMat = new THREE.MeshStandardMaterial({ color: '#0F172A', roughness: 0.15 });
+    for (const side of [-1, 1]) {
+      const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.042, 10, 10), scleraMat);
+      sclera.position.set(side * 0.082, 0.28, 0.195);
+      const iris = new THREE.Mesh(new THREE.SphereGeometry(0.024, 8, 8), irisMat);
+      iris.position.set(side * 0.084, 0.28, 0.225);
+      const lid = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.012, 0.06), skinMat);
+      lid.position.set(side * 0.082, 0.315, 0.215);
+      lid.scale.y = 0.05;
+      eyelids.push(lid);
+
+      const brow = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.018, 0.025), hairMat);
+      brow.position.set(side * 0.082, 0.342, 0.216);
+      brow.rotation.z = side * -0.06;
+      eyebrows.push(brow);
+
+      head.add(sclera, iris, lid, brow);
+    }
+
+    if (spec.hasGlasses) {
+      const frameMat = makeMaterial(style, { color: '#1E293B', roughness: 0.25, metalness: 0.72 });
+      const lensMat = new THREE.MeshStandardMaterial({
+        color: '#BAE6FD',
+        transparent: true,
+        opacity: 0.24,
+        roughness: 0.1,
+        metalness: 0.1,
+      });
+      for (const side of [-1, 1]) {
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(0.058, 0.008, 8, 18), frameMat);
+        rim.position.set(side * 0.084, 0.28, 0.244);
+        const lens = new THREE.Mesh(new THREE.CircleGeometry(0.052, 16), lensMat);
+        lens.position.set(side * 0.084, 0.28, 0.242);
+        const temple = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.01, 0.19), frameMat);
+        temple.position.set(side * 0.145, 0.284, 0.15);
+        head.add(rim, lens, temple);
+      }
+      const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.012, 0.012), frameMat);
+      bridge.position.set(0, 0.286, 0.244);
+      head.add(bridge);
+    }
+
+    mouthJaw.position.set(0, 0.148, 0.216);
+    const mouthCavity = new THREE.Mesh(
+      new THREE.BoxGeometry(0.085, 0.026, 0.024),
+      new THREE.MeshStandardMaterial({ color: '#6D1A22', roughness: 0.65 })
+    );
+    const teethMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.062, 0.009, 0.026),
+      new THREE.MeshStandardMaterial({ color: '#FFFBEB', roughness: 0.3 })
+    );
+    teethMesh.position.y = 0.006;
+    mouthJaw.add(mouthCavity, teethMesh);
+    head.add(mouthJaw);
+
+    if (spec.facialHair === 'beard' || spec.archetype === 'priest' || spec.archetype === 'mystic') {
+      const beard = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.24, 10), hairMat);
+      beard.rotation.x = Math.PI;
+      beard.position.set(0, 0.08, 0.13);
+      head.add(beard);
+    } else if (spec.facialHair === 'mustache') {
+      const stache = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.035, 0.05), hairMat);
+      stache.position.set(0, 0.18, 0.22);
+      head.add(stache);
+    }
   }
 
-  // Headwear / Hair
+  // Headwear / Hair Crown (only full back/crown volume when photo face is mounted so front face stays unobstructed)
   const hw = spec.headwear || 'short';
   if (hw === 'crown') {
     const band = new THREE.Mesh(new THREE.CylinderGeometry(0.235, 0.22, 0.11, 12), propGold);
@@ -676,9 +788,11 @@ function build3dCharacterRig(
     hood.position.set(0, 0.28, -0.04);
     head.add(hood);
   } else {
-    // Hair cap (short, long, bun)
-    const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.242, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.56), hairMat);
-    hairCap.position.y = 0.27;
+    const hairCap = new THREE.Mesh(
+      new THREE.SphereGeometry(faceRig ? 0.236 : 0.242, 14, 12, 0, Math.PI * 2, 0, Math.PI * (faceRig ? 0.45 : 0.56)),
+      hairMat
+    );
+    hairCap.position.set(0, faceRig ? 0.26 : 0.27, faceRig ? -0.03 : 0);
     head.add(hairCap);
     if (hw === 'bun') {
       const bun = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 10), hairMat);
@@ -707,6 +821,8 @@ function build3dCharacterRig(
     eyelids,
     eyebrows,
     mouthJaw,
+    photoJawMesh,
+    photoJawBaseY,
     spec,
     baseX: spreadX,
     baseZ,
@@ -1492,8 +1608,13 @@ function pose3dCharacterRig(
       : isTalker
         ? clamp(0.32 + 0.28 * Math.sin(theta * 5 + idx) + 0.16 * Math.cos(theta * 8), 0.05, 0.9)
         : 0.04;
-  rig.mouthJaw.scale.y = 0.35 + effectiveSpeech * 2.25;
-  rig.mouthJaw.position.y = 0.148 - effectiveSpeech * 0.015;
+  if (rig.photoJawMesh && rig.photoJawBaseY !== undefined) {
+    rig.mouthJaw.scale.y = 0.2 + effectiveSpeech * 1.45;
+    rig.photoJawMesh.position.y = rig.photoJawBaseY - effectiveSpeech * 0.028;
+  } else {
+    rig.mouthJaw.scale.y = 0.35 + effectiveSpeech * 2.25;
+    rig.mouthJaw.position.y = 0.148 - effectiveSpeech * 0.015;
+  }
   for (const brow of rig.eyebrows) {
     brow.position.y = 0.342 + effectiveSpeech * 0.02;
   }
@@ -1706,8 +1827,17 @@ export function createScene3dController(params: {
   height: number;
   aspectRatio: AspectRatio;
   topicStillImg?: HTMLImageElement | null;
+  presenterPortraitImg?: HTMLImageElement | null;
 }): Scene3dController {
-  const { scene, asset, width, height, aspectRatio, topicStillImg = null } = params;
+  const {
+    scene,
+    asset,
+    width,
+    height,
+    aspectRatio,
+    topicStillImg = null,
+    presenterPortraitImg = null,
+  } = params;
   const accent = sanitizeColorHex(asset.colorPalette?.[2], '#F59E0B');
   const realistic = asset.realisticScene;
   const isRealisticEnvOnly = !asset.characterScene && Boolean(realistic);
@@ -1786,10 +1916,22 @@ export function createScene3dController(params: {
       return built;
     });
 
-  // Build Articulated 3D Characters
+  // Build Articulated 3D Characters (mount exact photographic face onto presenter when photo is attached)
+  const presenterFaceRig =
+    plan.presenterProfile?.enabled && presenterPortraitImg
+      ? buildExactFacePortraitRig(presenterPortraitImg, plan.presenterProfile)
+      : null;
   const charList = (plan.characters || []).slice(0, 2);
   const rigs: AnimatedRig3D[] = charList.map((spec, idx) => {
-    const built = build3dCharacterRig(spec, idx, charList.length, style, contactTex, accent);
+    const built = build3dCharacterRig(
+      spec,
+      idx,
+      charList.length,
+      style,
+      contactTex,
+      accent,
+      idx === 0 && (spec.isPresenter || plan.presenterProfile?.enabled) ? presenterFaceRig : null
+    );
     threeScene.add(built.root);
     return built;
   });
@@ -1800,7 +1942,13 @@ export function createScene3dController(params: {
   }
 
   const baseFov = aspectRatio === '16:9' ? 42 : 52;
-  const baseDist = aspectRatio === '16:9' ? 7.2 : 8.6;
+  const baseDist = presenterName
+    ? aspectRatio === '16:9'
+      ? 5.95
+      : 7.45
+    : aspectRatio === '16:9'
+      ? 7.2
+      : 8.6;
   const camMotion: CameraMotion = asset.cameraMotion || 'zoom-in';
 
   return {
@@ -1871,7 +2019,7 @@ export function createScene3dController(params: {
         camera.fov = targetFov;
         camera.updateProjectionMatrix();
       }
-      _lookAt.set(0, 1.35, -0.35);
+      _lookAt.set(presenterName ? 0.14 : 0, presenterName ? 1.48 : 1.35, -0.35);
       camera.position.copy(_camPos);
       camera.lookAt(_lookAt);
 

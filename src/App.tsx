@@ -520,7 +520,7 @@ export default function App() {
         voiceovers.push({ ...voData, status: 'completed' });
         updateLocalRun((r) => ({ ...r, voiceovers: [...voiceovers] }));
       }
-      markStage('voiceover', 'completed', `Generated ${voiceovers.length} Gemini TTS WAV tracks.`);
+      markStage('voiceover', 'completed', `Generated ${voiceovers.length} narration audio tracks.`);
 
       // 5. Video Agent (Free Open LTX-Video Diffusion + Stock Footage + 30fps Optical FX)
       markStage('video', 'running', 'Rendering AI generated video clips...');
@@ -583,6 +583,11 @@ export default function App() {
           asset,
           durationSec: vo ? vo.durationSec + 0.35 : scene.targetDurationSec,
           aspectRatio: payload.aspectRatio,
+          presenterImageUrl:
+            uiMasterPlan.presenterProfile?.sourceImageDataUrl ||
+            payload.personImagePreviewUrl ||
+            undefined,
+          voiceoverAudioUrl: vo?.audioUrl,
         });
         videoClips.push(clip);
         updateLocalRun((r) => ({ ...r, videoClips: [...videoClips] }));
@@ -613,7 +618,7 @@ export default function App() {
         voiceovers,
         aspectRatio: payload.aspectRatio,
         burnSubtitles: payload.burnSubtitles,
-        masterPlan,
+        masterPlan: uiMasterPlan,
         language: payload.language,
       });
       updateLocalRun((r) => ({ ...r, finalVideo, status: 'completed' }));

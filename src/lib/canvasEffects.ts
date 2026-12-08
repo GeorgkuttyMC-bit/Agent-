@@ -737,6 +737,207 @@ function shadeHexColor(hex: string, factor: number): string {
   return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
 }
 
+export interface ExactFacePortraitRig {
+  size: number;
+  opaqueFaceCanvas: HTMLCanvasElement;
+  headCanvas: HTMLCanvasElement;
+  jawCanvas: HTMLCanvasElement;
+  jawWidth: number;
+  jawHeight: number;
+  leftEye: { x: number; y: number; rx: number };
+  rightEye: { x: number; y: number; rx: number };
+  mouth: { x: number; y: number; width: number };
+  chinY: number;
+  faceCenter: { x: number; y: number };
+  sampledSkinHex: string;
+}
+
+const faceRigCache = new WeakMap<HTMLImageElement, ExactFacePortraitRig>();
+
+function rgbToHex(r: number, g: number, b: number): string {
+  const c = (n: number) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0');
+  return `#${c(r)}${c(g)}${c(b)}`;
+}
+
+export function buildExactFacePortraitRig(
+  photoImg: HTMLImageElement | null | undefined,
+  presenter: PresenterProfile
+): ExactFacePortraitRig | null {
+  if (!photoImg || !photoImg.complete || photoImg.naturalWidth < 16 || photoImg.naturalHeight < 16) {
+    return null;
+  }
+  const cached = faceRigCache.get(photoImg);
+  if (cached) return cached;
+
+  try {
+    const srcW = photoImg.naturalWidth;
+    const srcH = photoImg.naturalHeight;
+    const lm = presenter.faceLandmarks || {
+      faceCenterX: 0.5,
+      faceCenterY: 0.42,
+      faceWidth: 0.44,
+      faceHeight: 0.56,
+      leftEyeX: 0.42,
+      leftEyeY: 0.37,
+      rightEyeX: 0.58,
+      rightEyeY: 0.37,
+      mouthCenterX: 0.5,
+      mouthCenterY: 0.58,
+      mouthWidth: 0.16,
+    };
+
+    const faceWpx = clamp(lm.faceWidth, 0.18, 0.85) * srcW;
+    const faceHpx = clamp(lm.faceHeight, 0.22, 0.9) * srcH;
+    const cropSize = clamp(
+      Math.max(faceWpx * 1.48, faceHpx * 1.38),
+      Math.min(srcW, srcH) * 0.34,
+      Math.max(srcW, srcH) * 1.15
+    );
+    const cxPx = clamp(lm.faceCenterX, 0.15, 0.85) * srcW;
+    const cyPx = clamp(lm.faceCenterY - 0.035, 0.15, 0.82) * srcH;
+    const srcX0 = cxPx - cropSize / 2;
+    const srcY0 = cyPx - cropSize / 2;
+    const size = 320;
+
+    const toRig = (nx: number, ny: number) => ({
+      x: clamp(((nx * srcW - srcX0) / cropSize) * size, 24, size - 24),
+      y: clamp(((ny * srcH - srcY0) / cropSize) * size, 24, size - 24),
+    });
+
+    const opaqueFaceCanvas = document.createElement('canvas');
+    opaqueFaceCanvas.width = size;
+    opaqueFaceCanvas.height = size;
+    const oCtx = opaqueFaceCanvas.getContext('2d')!;
+
+    // Softly blurred edge backdrop so slight frame overhang never leaves blank transparent edges
+    oCtx.fillStyle = presenter.hairColor || '#1E293B';
+    oCtx.fillRect(0, 0, size, size);
+    oCtx.save();
+    oCtx.filter = 'blur(14px)';
+    const destX = (-srcX0 / cropSize) * size;
+    const destY = (-srcY0 / cropSize) * size;
+    const destW = (srcW / cropSize) * size;
+    const destH = (srcH / cropSize) * size;
+    oCtx.drawImage(photoImg, destX, destY, destW, destH);
+    oCtx.restore();
+
+    // Crisp exact-face photo pass mapped cleanly onto [0..320]
+    oCtx.drawImage(photoImg, destX, destY, destW, destH);
+
+    // Map detected landmarks into 320x320 rig coordinates
+    let leftEye = toRig(lm.leftEyeX, lm.leftEyeY);
+    let rightEye = toRig(lm.rightEyeX, lm.rightEyeY);
+    if (leftEye.x > rightEye.x) {
+      const tmp = leftEye;
+      leftEye = rightEye;
+      rightEye = tmp;
+    }
+    const interEye = Math.max(24, rightEye.x - leftEye.x);
+    const eyeRx = clamp(interEye * 0.24, 9, 22);
+
+    const mouthPt = toRig(lm.mouthCenterX, lm.mouthCenterY);
+    const mouthW = clamp(((lm.mouthWidth * srcW) / cropSize) * size, interEye * 0.56, interEye * 1.15);
+    const faceCenter = toRig(lm.faceCenterX, lm.faceCenterY);
+    const faceRigH = clamp((faceHpx / cropSize) * size, 90, size * 0.86);
+    const chinY = clamp(faceCenter.y + faceRigH * 0.48, mouthPt.y + 18, size - 8);
+
+    // Sample authentic cheek + forehead skin tone directly from the photo
+    let sampledSkinHex = presenter.skinTone || '#D99B72';
+    try {
+      const samplePts = [
+        { x: Math.round(lerp(leftEye.x, faceCenter.x, 0.35)), y: Math.round(lerp(leftEye.y, mouthPt.y, 0.42)) },
+        { x: Math.round(lerp(rightEye.x, faceCenter.x, 0.35)), y: Math.round(lerp(rightEye.y, mouthPt.y, 0.42)) },
+        { x: Math.round((leftEye.x + rightEye.x) * 0.5), y: Math.round(Math.max(16, (leftEye.y + rightEye.y) * 0.5 - interEye * 0.42)) },
+      ];
+      let rSum = 0;
+      let gSum = 0;
+      let bSum = 0;
+      let count = 0;
+      for (const pt of samplePts) {
+        const pxData = oCtx.getImageData(clamp(pt.x - 2, 0, size - 5), clamp(pt.y - 2, 0, size - 5), 5, 5).data;
+        for (let i = 0; i < pxData.length; i += 4) {
+          rSum += pxData[i];
+          gSum += pxData[i + 1];
+          bSum += pxData[i + 2];
+          count++;
+        }
+      }
+      if (count > 0) {
+        sampledSkinHex = rgbToHex(rSum / count, gSum / count, bSum / count);
+      }
+    } catch {
+      // Canvas pixel read fallback keeps presenter.skinTone
+    }
+
+    // Feathered full-head cutout (retains hair, ears, cheekbones, and chin smoothly)
+    const headCanvas = document.createElement('canvas');
+    headCanvas.width = size;
+    headCanvas.height = size;
+    const hCtx = headCanvas.getContext('2d')!;
+    hCtx.drawImage(opaqueFaceCanvas, 0, 0);
+    hCtx.save();
+    hCtx.globalCompositeOperation = 'destination-in';
+    const maskCenterX = faceCenter.x;
+    const maskCenterY = clamp(faceCenter.y - faceRigH * 0.04, size * 0.25, size * 0.65);
+    const rx = clamp(faceRigH * 0.52, size * 0.3, size * 0.47);
+    const ry = clamp(faceRigH * 0.64, size * 0.34, size * 0.48);
+    hCtx.translate(maskCenterX, maskCenterY);
+    hCtx.scale(1, ry / Math.max(1, rx));
+    const maskGrad = hCtx.createRadialGradient(0, 0, rx * 0.68, 0, 0, rx);
+    maskGrad.addColorStop(0, 'rgba(255, 255, 255, 1)');
+    maskGrad.addColorStop(0.84, 'rgba(255, 255, 255, 0.96)');
+    maskGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    hCtx.fillStyle = maskGrad;
+    hCtx.beginPath();
+    hCtx.arc(0, 0, rx, 0, Math.PI * 2);
+    hCtx.fill();
+    hCtx.restore();
+
+    // Photographic lower-lip + chin patch for realistic audio-driven jaw motion
+    const jawWidth = Math.round(clamp(mouthW * 2.15, 92, 168));
+    const jawHeight = Math.round(clamp((chinY - mouthPt.y) * 1.48, 56, 112));
+    const jawCanvas = document.createElement('canvas');
+    jawCanvas.width = jawWidth;
+    jawCanvas.height = jawHeight;
+    const jCtx = jawCanvas.getContext('2d')!;
+    const jSrcX = clamp(mouthPt.x - jawWidth / 2, 0, size - jawWidth);
+    const jSrcY = clamp(mouthPt.y + 1, 0, size - jawHeight);
+    jCtx.drawImage(opaqueFaceCanvas, jSrcX, jSrcY, jawWidth, jawHeight, 0, 0, jawWidth, jawHeight);
+    jCtx.save();
+    jCtx.globalCompositeOperation = 'destination-in';
+    jCtx.translate(jawWidth / 2, jawHeight * 0.44);
+    jCtx.scale(1, (jawHeight * 0.48) / Math.max(1, jawWidth * 0.48));
+    const jawMask = jCtx.createRadialGradient(0, 0, jawWidth * 0.22, 0, 0, jawWidth * 0.48);
+    jawMask.addColorStop(0, 'rgba(255,255,255,1)');
+    jawMask.addColorStop(0.7, 'rgba(255,255,255,0.92)');
+    jawMask.addColorStop(1, 'rgba(255,255,255,0)');
+    jCtx.fillStyle = jawMask;
+    jCtx.beginPath();
+    jCtx.arc(0, 0, jawWidth * 0.48, 0, Math.PI * 2);
+    jCtx.fill();
+    jCtx.restore();
+
+    const rig: ExactFacePortraitRig = {
+      size,
+      opaqueFaceCanvas,
+      headCanvas,
+      jawCanvas,
+      jawWidth,
+      jawHeight,
+      leftEye: { x: leftEye.x, y: leftEye.y, rx: eyeRx },
+      rightEye: { x: rightEye.x, y: rightEye.y, rx: eyeRx },
+      mouth: { x: mouthPt.x, y: mouthPt.y, width: mouthW },
+      chinY,
+      faceCenter,
+      sampledSkinHex,
+    };
+    faceRigCache.set(photoImg, rig);
+    return rig;
+  } catch {
+    return null;
+  }
+}
+
 export function drawAnimatedPresenter2dCharacter(params: {
   ctx: CanvasRenderingContext2D;
   x: number;
@@ -744,6 +945,7 @@ export function drawAnimatedPresenter2dCharacter(params: {
   scale: number;
   progress: number;
   presenter: PresenterProfile;
+  presenterPhotoImg?: HTMLImageElement | null;
   action?: CharacterAction;
   speechAmplitude?: number;
   speechCue?: string;
@@ -755,6 +957,7 @@ export function drawAnimatedPresenter2dCharacter(params: {
     scale,
     progress,
     presenter,
+    presenterPhotoImg = null,
     action = 'speaking',
     speechAmplitude = 0,
     speechCue,
@@ -767,122 +970,164 @@ export function drawAnimatedPresenter2dCharacter(params: {
       ? clamp(speechAmplitude, 0, 1)
       : clamp(0.32 + 0.3 * Math.sin(theta * 5) + 0.16 * Math.cos(theta * 8), 0.06, 0.9);
 
-  const skin = presenter.skinTone || '#D99B72';
+  const faceRig = buildExactFacePortraitRig(presenterPhotoImg, presenter);
+  const skin = faceRig?.sampledSkinHex || presenter.skinTone || '#D99B72';
   const skinShade = shadeHexColor(skin, 0.84);
   const hair = presenter.hairColor || '#1E1B18';
   const outfit = presenter.outfitColor || '#2563EB';
-  const outfitDark = shadeHexColor(outfit, 0.72);
-  const outfitLight = shadeHexColor(outfit, 1.15);
+  const outfitDark = shadeHexColor(outfit, 0.68);
+  const outfitLight = shadeHexColor(outfit, 1.18);
   const accent = presenter.accentColor || '#F59E0B';
   const ink = '#090D16';
 
   const bounce =
     action === 'celebrating'
-      ? Math.abs(Math.sin(theta * 3)) * 12
-      : Math.sin(theta * 2) * 3.5;
+      ? Math.abs(Math.sin(theta * 3)) * 10
+      : Math.sin(theta * 2) * (faceRig ? 2.4 : 3.5);
   const leanRad =
     action === 'pointing'
-      ? 0.06
+      ? 0.045
       : action === 'thinking'
-        ? -0.04
-        : Math.sin(theta * 1.5) * 0.025;
-  const headNod = Math.sin(theta * 3) * (0.04 + amp * 0.04);
+        ? -0.035
+        : Math.sin(theta * 1.5) * 0.022;
+  const headNod = Math.sin(theta * 3) * (faceRig ? 0.032 + amp * 0.032 : 0.04 + amp * 0.04);
 
   const blinkCycle = (p * 3.2 + 0.25) % 1;
   const isBlinking = blinkCycle > 0.93;
+  const blinkAmount = isBlinking ? Math.sin(((blinkCycle - 0.93) / 0.07) * Math.PI) : 0;
 
   ctx.save();
   ctx.translate(x, baseY - bounce * scale);
   ctx.scale(scale, scale);
 
   // Studio floor contact shadow
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
   ctx.beginPath();
-  ctx.ellipse(0, 6, 76, 14, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 6, 82, 15, 0, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.rotate(leanRad);
 
-  // Back hair for long / veil / hood styles
-  if (presenter.headwear === 'long') {
-    ctx.fillStyle = hair;
-    ctx.strokeStyle = ink;
-    ctx.lineWidth = 3;
+  if (faceRig) {
+    // Soft studio rim glow behind shoulders & head for lifelike separation
+    const rimGrad = ctx.createRadialGradient(0, -185, 22, 0, -185, 145);
+    rimGrad.addColorStop(0, hexToRgba(accent, 0.28));
+    rimGrad.addColorStop(0.65, hexToRgba(outfitLight, 0.12));
+    rimGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = rimGrad;
     ctx.beginPath();
-    ctx.roundRect(-48, -268, 92, 118, 28);
+    ctx.arc(0, -185, 145, 0, Math.PI * 2);
     ctx.fill();
-    ctx.stroke();
-  } else if (presenter.headwear === 'veil' || presenter.headwear === 'hood') {
-    ctx.fillStyle = presenter.headwear === 'veil' ? accent : outfitDark;
-    ctx.strokeStyle = ink;
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.roundRect(-52, -276, 102, 132, 34);
-    ctx.fill();
-    ctx.stroke();
+  } else {
+    // Vector back hair for long / veil / hood styles
+    if (presenter.headwear === 'long') {
+      ctx.fillStyle = hair;
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.roundRect(-48, -268, 92, 118, 28);
+      ctx.fill();
+      ctx.stroke();
+    } else if (presenter.headwear === 'veil' || presenter.headwear === 'hood') {
+      ctx.fillStyle = presenter.headwear === 'veil' ? accent : outfitDark;
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.roundRect(-52, -276, 102, 132, 34);
+      ctx.fill();
+      ctx.stroke();
+    }
   }
 
-  // Lower torso / Trousers or Robe drape
-  ctx.fillStyle =
-    presenter.outfitStyle === 'robe' || presenter.outfitStyle === 'drape' ? outfitDark : '#1E293B';
-  ctx.strokeStyle = ink;
-  ctx.lineWidth = 3;
+  // Lower torso / Trousers or Robe drape with studio gradient shading
+  const legGrad = ctx.createLinearGradient(-44, -92, 44, 0);
+  const legBase = presenter.outfitStyle === 'robe' || presenter.outfitStyle === 'drape' ? outfitDark : '#1E293B';
+  legGrad.addColorStop(0, shadeHexColor(legBase, 1.15));
+  legGrad.addColorStop(1, shadeHexColor(legBase, 0.72));
+  ctx.fillStyle = legGrad;
+  ctx.strokeStyle = faceRig ? 'rgba(15, 23, 42, 0.55)' : ink;
+  ctx.lineWidth = faceRig ? 1.8 : 3;
   ctx.beginPath();
-  ctx.roundRect(-42, -92, 84, 96, 18);
+  ctx.roundRect(-44, -92, 88, 96, 18);
   ctx.fill();
   ctx.stroke();
 
   // Back (left) arm subtle resting gesture
-  const leftSwing = Math.sin(theta * 2) * 0.14 - amp * 0.08;
+  const leftSwing = Math.sin(theta * 2) * 0.12 - amp * 0.07;
   ctx.save();
-  ctx.translate(-52, -174);
-  ctx.rotate(0.22 + leftSwing);
-  ctx.fillStyle = outfitDark;
-  ctx.strokeStyle = ink;
-  ctx.lineWidth = 3;
+  ctx.translate(-54, -174);
+  ctx.rotate(0.2 + leftSwing);
+  const leftArmGrad = ctx.createLinearGradient(-12, 0, 12, 72);
+  leftArmGrad.addColorStop(0, outfit);
+  leftArmGrad.addColorStop(1, outfitDark);
+  ctx.fillStyle = leftArmGrad;
+  ctx.strokeStyle = faceRig ? 'rgba(15, 23, 42, 0.55)' : ink;
+  ctx.lineWidth = faceRig ? 1.6 : 3;
   ctx.beginPath();
-  ctx.roundRect(-12, 0, 24, 72, 12);
+  ctx.roundRect(-13, 0, 26, 74, 13);
   ctx.fill();
   ctx.stroke();
   ctx.fillStyle = skinShade;
   ctx.beginPath();
-  ctx.arc(0, 78, 12, 0, Math.PI * 2);
+  ctx.ellipse(0, 80, 11, 13, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
   ctx.restore();
 
-  // Torso jacket / suit / tunic / robe
-  ctx.fillStyle = outfit;
-  ctx.strokeStyle = ink;
-  ctx.lineWidth = 3;
+  // Torso jacket / suit / tunic / robe with studio gradient lighting
+  const torsoGrad = ctx.createLinearGradient(-56, -192, 56, -72);
+  torsoGrad.addColorStop(0, outfitLight);
+  torsoGrad.addColorStop(0.5, outfit);
+  torsoGrad.addColorStop(1, outfitDark);
+  ctx.fillStyle = torsoGrad;
+  ctx.strokeStyle = faceRig ? 'rgba(15, 23, 42, 0.6)' : ink;
+  ctx.lineWidth = faceRig ? 1.8 : 3;
   ctx.beginPath();
-  ctx.moveTo(-54, -184);
-  ctx.quadraticCurveTo(0, -196, 54, -184);
-  ctx.lineTo(48, -76);
-  ctx.quadraticCurveTo(0, -68, -48, -76);
+  ctx.moveTo(-58, -182);
+  ctx.quadraticCurveTo(0, -198, 58, -182);
+  ctx.lineTo(50, -76);
+  ctx.quadraticCurveTo(0, -68, -50, -76);
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
 
-  // Outfit tailoring accents
-  if (presenter.outfitStyle === 'suit') {
-    // Shirt collar V + tie
+  // Outfit tailoring accents (sharp collar, lapels, tie or stole)
+  if (presenter.outfitStyle === 'suit' || faceRig) {
     ctx.fillStyle = '#F8FAFC';
     ctx.beginPath();
-    ctx.moveTo(-18, -184);
-    ctx.lineTo(18, -184);
-    ctx.lineTo(0, -138);
+    ctx.moveTo(-20, -184);
+    ctx.lineTo(20, -184);
+    ctx.lineTo(0, -134);
     ctx.closePath();
     ctx.fill();
-    ctx.fillStyle = accent;
+    // Tailored lapels
+    ctx.fillStyle = outfitDark;
     ctx.beginPath();
-    ctx.moveTo(-5, -172);
-    ctx.lineTo(5, -172);
-    ctx.lineTo(7, -112);
-    ctx.lineTo(0, -100);
-    ctx.lineTo(-7, -112);
+    ctx.moveTo(-20, -184);
+    ctx.lineTo(-32, -162);
+    ctx.lineTo(-10, -134);
+    ctx.lineTo(0, -134);
     ctx.closePath();
     ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(20, -184);
+    ctx.lineTo(32, -162);
+    ctx.lineTo(10, -134);
+    ctx.lineTo(0, -134);
+    ctx.closePath();
+    ctx.fill();
+
+    if (presenter.outfitStyle === 'suit') {
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.moveTo(-5, -172);
+      ctx.lineTo(5, -172);
+      ctx.lineTo(7, -112);
+      ctx.lineTo(0, -100);
+      ctx.lineTo(-7, -112);
+      ctx.closePath();
+      ctx.fill();
+    }
   } else {
     ctx.strokeStyle = accent;
     ctx.lineWidth = 6;
@@ -903,17 +1148,20 @@ export function drawAnimatedPresenter2dCharacter(params: {
           : -0.68 - Math.sin(theta * 3) * (0.14 + amp * 0.2);
 
   ctx.save();
-  ctx.translate(50, -174);
+  ctx.translate(52, -174);
   ctx.rotate(rightAngle);
-  ctx.fillStyle = outfitLight;
-  ctx.strokeStyle = ink;
-  ctx.lineWidth = 3;
+  const armGrad = ctx.createLinearGradient(-12, 0, 12, 58);
+  armGrad.addColorStop(0, outfitLight);
+  armGrad.addColorStop(1, outfit);
+  ctx.fillStyle = armGrad;
+  ctx.strokeStyle = faceRig ? 'rgba(15, 23, 42, 0.55)' : ink;
+  ctx.lineWidth = faceRig ? 1.6 : 3;
   ctx.beginPath();
   ctx.roundRect(-12, 0, 24, 58, 12);
   ctx.fill();
   ctx.stroke();
 
-  // Forearm pivot
+  // Forearm pivot + palm
   ctx.translate(0, 56);
   ctx.rotate(action === 'pointing' ? -0.18 : action === 'thinking' ? -0.95 : -0.58 - amp * 0.25);
   ctx.fillStyle = outfitLight;
@@ -924,219 +1172,325 @@ export function drawAnimatedPresenter2dCharacter(params: {
 
   ctx.fillStyle = skin;
   ctx.beginPath();
-  ctx.arc(0, 54, 12.5, 0, Math.PI * 2);
+  ctx.ellipse(0, 54, 11.5, 13.5, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
+  if (action === 'pointing') {
+    ctx.beginPath();
+    ctx.roundRect(-3.5, 58, 7, 16, 3.5);
+    ctx.fill();
+    ctx.stroke();
+  }
   ctx.restore();
 
   // Neck & Head Group
   ctx.save();
-  ctx.translate(0, -196);
+  ctx.translate(0, -192);
   ctx.rotate(headNod);
 
-  // Neck
-  ctx.fillStyle = skinShade;
-  ctx.strokeStyle = ink;
-  ctx.lineWidth = 3;
+  // Anatomically shaded neck matched directly to sampled cheek tone
+  const neckGrad = ctx.createLinearGradient(0, -26, 0, 14);
+  neckGrad.addColorStop(0, shadeHexColor(skin, 0.72));
+  neckGrad.addColorStop(0.6, skin);
+  neckGrad.addColorStop(1, skinShade);
+  ctx.fillStyle = neckGrad;
+  ctx.strokeStyle = faceRig ? 'rgba(15, 23, 42, 0.4)' : ink;
+  ctx.lineWidth = faceRig ? 1.5 : 3;
   ctx.beginPath();
-  ctx.roundRect(-14, -18, 28, 30, 10);
+  ctx.roundRect(-16, -24, 32, 34, 10);
   ctx.fill();
   ctx.stroke();
 
-  // Head Oval
-  ctx.fillStyle = skin;
-  ctx.beginPath();
-  ctx.ellipse(2, -56, 42, 46, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
+  if (faceRig) {
+    // Exact photographic portrait head scaled cleanly so chin aligns over collar
+    const headDrawSize = 148;
+    const chinRatio = faceRig.chinY / faceRig.size;
+    const headLeft = -headDrawSize * (faceRig.faceCenter.x / faceRig.size);
+    const headTop = -headDrawSize * chinRatio - 6;
+    const rigToDraw = headDrawSize / faceRig.size;
 
-  // Ears
-  ctx.fillStyle = skinShade;
-  ctx.beginPath();
-  ctx.ellipse(-40, -54, 8, 12, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.42)';
+    ctx.shadowBlur = 14;
+    ctx.shadowOffsetY = 5;
+    ctx.drawImage(faceRig.headCanvas, headLeft, headTop, headDrawSize, headDrawSize);
+    ctx.restore();
 
-  // Facial hair (beard / mustache)
-  if (presenter.facialHair === 'beard') {
-    ctx.fillStyle = hair;
+    // Subtle rim highlight along head edge
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    const faceGlow = ctx.createRadialGradient(
+      headLeft + faceRig.faceCenter.x * rigToDraw,
+      headTop + faceRig.faceCenter.y * rigToDraw,
+      headDrawSize * 0.25,
+      headLeft + faceRig.faceCenter.x * rigToDraw,
+      headTop + faceRig.faceCenter.y * rigToDraw,
+      headDrawSize * 0.48
+    );
+    faceGlow.addColorStop(0, 'rgba(255, 255, 255, 0)');
+    faceGlow.addColorStop(0.85, hexToRgba(accent, 0.08));
+    faceGlow.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = faceGlow;
+    ctx.fillRect(headLeft, headTop, headDrawSize, headDrawSize);
+    ctx.restore();
+
+    // Realistic skin-matched blinking eyelids over detected eyes
+    if (blinkAmount > 0.06) {
+      for (const eye of [faceRig.leftEye, faceRig.rightEye]) {
+        const ex = headLeft + eye.x * rigToDraw;
+        const ey = headTop + eye.y * rigToDraw;
+        const erx = Math.max(4.5, eye.rx * rigToDraw * 1.08);
+        const ery = Math.max(2.2, erx * 0.56 * blinkAmount);
+        ctx.save();
+        ctx.fillStyle = skinShade;
+        ctx.beginPath();
+        ctx.ellipse(ex, ey, erx, ery, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(15, 10, 8, 0.55)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(ex - erx * 0.85, ey + ery * 0.35);
+        ctx.quadraticCurveTo(ex, ey + ery * 0.65, ex + erx * 0.85, ey + ery * 0.35);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // Audio-RMS photographic jaw & lip-sync articulation on exact mouth coordinates
+    if (amp > 0.08) {
+      const mx = headLeft + faceRig.mouth.x * rigToDraw;
+      const my = headTop + faceRig.mouth.y * rigToDraw;
+      const mw = Math.max(8, faceRig.mouth.width * rigToDraw * 0.48);
+      const jawDrop = amp * 6.5;
+
+      // Soft recessed oral cavity revealed as lower lip/chin drops
+      ctx.save();
+      ctx.fillStyle = 'rgba(54, 12, 16, 0.86)';
+      ctx.beginPath();
+      ctx.ellipse(mx, my + jawDrop * 0.34, mw * 0.85, Math.max(1.8, jawDrop * 0.62), 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (amp > 0.34) {
+        ctx.fillStyle = 'rgba(255, 250, 238, 0.85)';
+        ctx.beginPath();
+        ctx.ellipse(mx, my + jawDrop * 0.14, mw * 0.62, Math.min(2.2, jawDrop * 0.22), 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // Draw actual photographic lower lip + chin shifted downward with audio RMS
+      const drawJawW = faceRig.jawWidth * rigToDraw;
+      const drawJawH = faceRig.jawHeight * rigToDraw;
+      ctx.drawImage(
+        faceRig.jawCanvas,
+        mx - drawJawW / 2,
+        my - 0.5 + jawDrop,
+        drawJawW,
+        drawJawH
+      );
+    }
+
+    if (speechCue) {
+      ctx.font = '700 13px "Plus Jakarta Sans", sans-serif';
+      const tw = Math.min(210, ctx.measureText(speechCue).width + 24);
+      ctx.fillStyle = 'rgba(10, 14, 23, 0.9)';
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.roundRect(-tw / 2, headTop - 32, tw, 28, 8);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#F8FAFC';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(speechCue, 0, headTop - 18, tw - 14);
+    }
+  } else {
+    // Vector fallback when no portrait photo was attached
+    ctx.fillStyle = skin;
     ctx.beginPath();
-    ctx.moveTo(-36, -42);
-    ctx.quadraticCurveTo(4, 4, 42, -40);
-    ctx.quadraticCurveTo(10, -24, -36, -42);
-    ctx.closePath();
+    ctx.ellipse(2, -56, 42, 46, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-  }
 
-  // Eyebrows reactive to voice amplitude
-  const browLift = amp * 5.5;
-  ctx.strokeStyle = hair;
-  ctx.lineWidth = 4.2;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(-16, -74 - browLift);
-  ctx.quadraticCurveTo(-6, -79 - browLift, 4, -74 - browLift);
-  ctx.moveTo(14, -74 - browLift);
-  ctx.quadraticCurveTo(24, -79 - browLift, 34, -74 - browLift);
-  ctx.stroke();
+    ctx.fillStyle = skinShade;
+    ctx.beginPath();
+    ctx.ellipse(-40, -54, 8, 12, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
 
-  // Eyes (facing slightly right toward visual aid)
-  for (const ex of [-6, 24]) {
-    if (isBlinking) {
-      ctx.strokeStyle = ink;
-      ctx.lineWidth = 3;
+    if (presenter.facialHair === 'beard') {
+      ctx.fillStyle = hair;
       ctx.beginPath();
-      ctx.moveTo(ex - 8, -60);
-      ctx.quadraticCurveTo(ex, -55, ex + 8, -60);
+      ctx.moveTo(-36, -42);
+      ctx.quadraticCurveTo(4, 4, 42, -40);
+      ctx.quadraticCurveTo(10, -24, -36, -42);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    const browLift = amp * 5.5;
+    ctx.strokeStyle = hair;
+    ctx.lineWidth = 4.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-16, -74 - browLift);
+    ctx.quadraticCurveTo(-6, -79 - browLift, 4, -74 - browLift);
+    ctx.moveTo(14, -74 - browLift);
+    ctx.quadraticCurveTo(24, -79 - browLift, 34, -74 - browLift);
+    ctx.stroke();
+
+    for (const ex of [-6, 24]) {
+      if (isBlinking) {
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(ex - 8, -60);
+        ctx.quadraticCurveTo(ex, -55, ex + 8, -60);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = '#FFFFFF';
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.ellipse(ex, -60, 8.5, 9.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#0F172A';
+        ctx.beginPath();
+        ctx.arc(ex + 2, -60, 4.4, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.arc(ex + 3.5, -62, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    if (presenter.hasGlasses) {
+      ctx.strokeStyle = '#1E293B';
+      ctx.fillStyle = 'rgba(186, 230, 253, 0.22)';
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.roundRect(-18, -71, 24, 21, 5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.roundRect(12, -71, 24, 21, 5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(6, -61);
+      ctx.lineTo(12, -61);
+      ctx.stroke();
+    }
+
+    ctx.strokeStyle = shadeHexColor(skin, 0.72);
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(10, -56);
+    ctx.lineTo(15, -43);
+    ctx.lineTo(8, -41);
+    ctx.stroke();
+
+    if (presenter.facialHair === 'mustache') {
+      ctx.fillStyle = hair;
+      ctx.beginPath();
+      ctx.moveTo(-4, -36);
+      ctx.quadraticCurveTo(10, -44, 26, -35);
+      ctx.quadraticCurveTo(10, -32, -4, -36);
+      ctx.fill();
+    }
+
+    if (amp > 0.14) {
+      const openH = 3.5 + amp * 10.5;
+      ctx.fillStyle = '#7F1D1D';
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.ellipse(10, -27, 10.5, openH, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      if (amp > 0.36) {
+        ctx.fillStyle = '#FFFBEB';
+        ctx.fillRect(3, -27 - openH + 1.5, 14, 3.5);
+      }
+    } else {
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.moveTo(0, -27);
+      ctx.quadraticCurveTo(10, -21, 20, -27);
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = hair;
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 3;
+    if (presenter.headwear === 'turban') {
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.ellipse(0, -90, 46, 22, -0.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else if (presenter.headwear === 'hat') {
+      ctx.fillStyle = '#78350F';
+      ctx.beginPath();
+      ctx.ellipse(2, -88, 56, 10, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.roundRect(-28, -122, 60, 34, 8);
+      ctx.fill();
+      ctx.stroke();
+    } else if (presenter.headwear === 'crown') {
+      ctx.fillStyle = '#FBBF24';
+      ctx.beginPath();
+      ctx.moveTo(-34, -84);
+      ctx.lineTo(-36, -114);
+      ctx.lineTo(-14, -96);
+      ctx.lineTo(2, -120);
+      ctx.lineTo(18, -96);
+      ctx.lineTo(38, -114);
+      ctx.lineTo(36, -84);
+      ctx.closePath();
+      ctx.fill();
       ctx.stroke();
     } else {
-      ctx.fillStyle = '#FFFFFF';
-      ctx.strokeStyle = ink;
-      ctx.lineWidth = 2.2;
       ctx.beginPath();
-      ctx.ellipse(ex, -60, 8.5, 9.5, 0, 0, Math.PI * 2);
+      ctx.arc(0, -68, 44, Math.PI * 1.02, Math.PI * 1.98);
+      ctx.quadraticCurveTo(22, -92, -38, -70);
+      ctx.closePath();
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = '#0F172A';
-      ctx.beginPath();
-      ctx.arc(ex + 2, -60, 4.4, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#FFFFFF';
-      ctx.beginPath();
-      ctx.arc(ex + 3.5, -62, 1.8, 0, Math.PI * 2);
-      ctx.fill();
+      if (presenter.headwear === 'bun') {
+        ctx.beginPath();
+        ctx.arc(-38, -94, 15, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
     }
-  }
 
-  // Optional Eyeglasses
-  if (presenter.hasGlasses) {
-    ctx.strokeStyle = '#1E293B';
-    ctx.fillStyle = 'rgba(186, 230, 253, 0.22)';
-    ctx.lineWidth = 2.8;
-    ctx.beginPath();
-    ctx.roundRect(-18, -71, 24, 21, 5);
-    ctx.fill();
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.roundRect(12, -71, 24, 21, 5);
-    ctx.fill();
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(6, -61);
-    ctx.lineTo(12, -61);
-    ctx.stroke();
-  }
-
-  // Nose
-  ctx.strokeStyle = shadeHexColor(skin, 0.72);
-  ctx.lineWidth = 2.5;
-  ctx.beginPath();
-  ctx.moveTo(10, -56);
-  ctx.lineTo(15, -43);
-  ctx.lineTo(8, -41);
-  ctx.stroke();
-
-  if (presenter.facialHair === 'mustache') {
-    ctx.fillStyle = hair;
-    ctx.beginPath();
-    ctx.moveTo(-4, -36);
-    ctx.quadraticCurveTo(10, -44, 26, -35);
-    ctx.quadraticCurveTo(10, -32, -4, -36);
-    ctx.fill();
-  }
-
-  // Audio-Driven Mouth Lip-Sync
-  if (amp > 0.14) {
-    const openH = 3.5 + amp * 10.5;
-    ctx.fillStyle = '#7F1D1D';
-    ctx.strokeStyle = ink;
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    ctx.ellipse(10, -27, 10.5, openH, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    if (amp > 0.36) {
-      ctx.fillStyle = '#FFFBEB';
-      ctx.fillRect(3, -27 - openH + 1.5, 14, 3.5);
-    }
-  } else {
-    ctx.strokeStyle = ink;
-    ctx.lineWidth = 2.8;
-    ctx.beginPath();
-    ctx.moveTo(0, -27);
-    ctx.quadraticCurveTo(10, -21, 20, -27);
-    ctx.stroke();
-  }
-
-  // Headwear / Hair Crown
-  ctx.fillStyle = hair;
-  ctx.strokeStyle = ink;
-  ctx.lineWidth = 3;
-  if (presenter.headwear === 'turban') {
-    ctx.fillStyle = accent;
-    ctx.beginPath();
-    ctx.ellipse(0, -90, 46, 22, -0.1, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-  } else if (presenter.headwear === 'hat') {
-    ctx.fillStyle = '#78350F';
-    ctx.beginPath();
-    ctx.ellipse(2, -88, 56, 10, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.roundRect(-28, -122, 60, 34, 8);
-    ctx.fill();
-    ctx.stroke();
-  } else if (presenter.headwear === 'crown') {
-    ctx.fillStyle = '#FBBF24';
-    ctx.beginPath();
-    ctx.moveTo(-34, -84);
-    ctx.lineTo(-36, -114);
-    ctx.lineTo(-14, -96);
-    ctx.lineTo(2, -120);
-    ctx.lineTo(18, -96);
-    ctx.lineTo(38, -114);
-    ctx.lineTo(36, -84);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-  } else {
-    // Styled Hair Cap
-    ctx.beginPath();
-    ctx.arc(0, -68, 44, Math.PI * 1.02, Math.PI * 1.98);
-    ctx.quadraticCurveTo(22, -92, -38, -70);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    if (presenter.headwear === 'bun') {
+    if (speechCue) {
+      ctx.font = '700 13px "Plus Jakarta Sans", sans-serif';
+      const tw = Math.min(200, ctx.measureText(speechCue).width + 24);
+      ctx.fillStyle = 'rgba(10, 14, 23, 0.9)';
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.arc(-38, -94, 15, 0, Math.PI * 2);
+      ctx.roundRect(-tw / 2 + 8, -158, tw, 28, 8);
       ctx.fill();
       ctx.stroke();
+      ctx.fillStyle = '#F8FAFC';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(speechCue, 8, -144, tw - 14);
     }
-  }
-
-  // Optional floating speech cue tag above presenter
-  if (speechCue) {
-    ctx.font = '700 13px "Plus Jakarta Sans", sans-serif';
-    const tw = Math.min(200, ctx.measureText(speechCue).width + 24);
-    ctx.fillStyle = 'rgba(10, 14, 23, 0.9)';
-    ctx.strokeStyle = accent;
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.roundRect(-tw / 2 + 8, -158, tw, 28, 8);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#F8FAFC';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(speechCue, 8, -144, tw - 14);
   }
 
   ctx.restore(); // end head
@@ -1151,6 +1505,7 @@ export function drawAnimatedPresenterExplainerStage(params: {
   scene: StoryboardScene;
   asset: ScenePromptAsset;
   presenter: PresenterProfile;
+  presenterPhotoImg?: HTMLImageElement | null;
   visualSource: HTMLImageElement | HTMLVideoElement | null;
   speechAmplitude?: number;
   caption?: string;
@@ -1163,6 +1518,7 @@ export function drawAnimatedPresenterExplainerStage(params: {
     scene,
     asset,
     presenter,
+    presenterPhotoImg = null,
     visualSource,
     speechAmplitude = 0,
     caption,
@@ -1293,11 +1649,11 @@ export function drawAnimatedPresenterExplainerStage(params: {
   ctx.fillText(scene.title, boardX + 18, boardY + 25, boardW - 36);
   ctx.restore();
 
-  // 3. Animated 2D Presenter Character Foreground Explaining Content
+  // 3. Animated Exact-Face Presenter Character Foreground Explaining Content
   const charSpec = asset.characterScene?.characters?.[0];
-  const charX = isWide ? width * 0.2 : width * 0.28;
-  const charBaseY = isWide ? height * 0.85 : height * 0.88;
-  const charScale = isWide ? Math.min(1.22, height / 590) : Math.min(1.05, width / 640);
+  const charX = isWide ? width * 0.2 : width * 0.3;
+  const charBaseY = isWide ? height * 0.86 : height * 0.9;
+  const charScale = isWide ? Math.min(1.3, height / 550) : Math.min(1.16, width / 590);
 
   drawAnimatedPresenter2dCharacter({
     ctx,
@@ -1306,6 +1662,7 @@ export function drawAnimatedPresenterExplainerStage(params: {
     scale: charScale,
     progress: p,
     presenter,
+    presenterPhotoImg,
     action: charSpec?.action || 'pointing',
     speechAmplitude,
     speechCue: charSpec?.speechCue,

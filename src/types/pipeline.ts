@@ -92,6 +92,20 @@ export interface AgentStageState {
 
 export type PresenterAnimationStyle = '3d-stylized' | '2d-illustrated';
 
+export interface PresenterFaceLandmarks {
+  faceCenterX: number;
+  faceCenterY: number;
+  faceWidth: number;
+  faceHeight: number;
+  leftEyeX: number;
+  leftEyeY: number;
+  rightEyeX: number;
+  rightEyeY: number;
+  mouthCenterX: number;
+  mouthCenterY: number;
+  mouthWidth: number;
+}
+
 export interface PresenterProfile {
   enabled: boolean;
   name: string;
@@ -106,6 +120,7 @@ export interface PresenterProfile {
   facialHair: CharacterFacialHair;
   hasGlasses: boolean;
   archetype: CharacterArchetype;
+  faceLandmarks?: PresenterFaceLandmarks;
   sourceImageDataUrl?: string;
 }
 

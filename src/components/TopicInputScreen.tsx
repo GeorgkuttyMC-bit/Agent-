@@ -147,7 +147,7 @@ export function TopicInputScreen({
   const [personImageFile, setPersonImageFile] = useState<File | null>(null);
   const [personImagePreviewUrl, setPersonImagePreviewUrl] = useState<string | null>(null);
   const [presenterName, setPresenterName] = useState<string>('');
-  const [presenterStyle, setPresenterStyle] = useState<PresenterAnimationStyle>('3d-stylized');
+  const [presenterStyle, setPresenterStyle] = useState<PresenterAnimationStyle>('2d-illustrated');
   const [language, setLanguage] = useState<VideoLanguage>(siteLanguage || 'en');
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>('16:9');
   const [sceneCount, setSceneCount] = useState<number>(4);
@@ -478,8 +478,8 @@ export function TopicInputScreen({
                 <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#13161D] border border-[#232836]">
                   {(
                     [
-                      ['3d-stylized', '3D Character Stage'],
-                      ['2d-illustrated', '2D Illustrated Host'],
+                      ['2d-illustrated', 'Studio Exact-Face Host'],
+                      ['3d-stylized', '3D Exact-Face Stage'],
                     ] as const
                   ).map(([id, label]) => (
                     <button

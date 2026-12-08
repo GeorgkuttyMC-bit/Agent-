@@ -443,3 +443,288 @@ export async function generateSpeechWithFreeFallback(
   }
   throw transientErr ?? dailyErr;
 }
+
+function splitTextForFreeTts(text: string, maxLen = 175): string[] {
+  const cleaned = text.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return [];
+  if (cleaned.length <= maxLen) return [cleaned];
+
+  const chunks: string[] = [];
+  const sentences = cleaned.split(/(?<=[.!?।,;:—])\s+/);
+  let current = '';
+
+  const pushWords = (segment: string) => {
+    const words = segment.split(' ').filter(Boolean);
+    let line = '';
+    for (const word of words) {
+      const candidate = line ? `${line} ${word}` : word;
+      if (candidate.length <= maxLen) {
+        line = candidate;
+      } else {
+        if (line) chunks.push(line);
+        line = word.slice(0, maxLen);
+      }
+    }
+    if (line) chunks.push(line);
+  };
+
+  for (const sentence of sentences) {
+    const candidate = current ? `${current} ${sentence}` : sentence;
+    if (candidate.length <= maxLen) {
+      current = candidate;
+    } else {
+      if (current) chunks.push(current);
+      if (sentence.length > maxLen) {
+        pushWords(sentence);
+        current = '';
+      } else {
+        current = sentence;
+      }
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks.filter(Boolean);
+}
+
+function estimateMp3DurationSec(mp3Buffer: Buffer, textFallback: string): number {
+  try {
+    const BITRATES_V1_L3 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0];
+    const BITRATES_V2_L3 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0];
+    const RATES_V1 = [44100, 48000, 32000];
+    const RATES_V2 = [22050, 24000, 16000];
+    const RATES_V25 = [11025, 12000, 8000];
+
+    let offset = 0;
+    // Skip ID3v2 header if present
+    if (mp3Buffer.length > 10 && mp3Buffer.subarray(0, 3).toString('ascii') === 'ID3') {
+      const size =
+        ((mp3Buffer[6] & 0x7f) << 21) |
+        ((mp3Buffer[7] & 0x7f) << 14) |
+        ((mp3Buffer[8] & 0x7f) << 7) |
+        (mp3Buffer[9] & 0x7f);
+      offset = 10 + size;
+    }
+
+    let totalSec = 0;
+    let frames = 0;
+    while (offset + 4 <= mp3Buffer.length) {
+      if (mp3Buffer[offset] !== 0xff || (mp3Buffer[offset + 1] & 0xe0) !== 0xe0) {
+        offset += 1;
+        continue;
+      }
+      const b1 = mp3Buffer[offset + 1];
+      const b2 = mp3Buffer[offset + 2];
+      const versionBits = (b1 >> 3) & 0x03; // 3 = V1, 2 = V2, 0 = V2.5
+      const layerBits = (b1 >> 1) & 0x03; // 1 = Layer III
+      const bitrateIdx = (b2 >> 4) & 0x0f;
+      const sampleRateIdx = (b2 >> 2) & 0x03;
+      const padding = (b2 >> 1) & 0x01;
+
+      if (versionBits === 1 || layerBits !== 1 || bitrateIdx === 0 || bitrateIdx === 15 || sampleRateIdx === 3) {
+        offset += 1;
+        continue;
+      }
+
+      const isV1 = versionBits === 3;
+      const bitrate = (isV1 ? BITRATES_V1_L3[bitrateIdx] : BITRATES_V2_L3[bitrateIdx]) * 1000;
+      const sampleRate = isV1
+        ? RATES_V1[sampleRateIdx]
+        : versionBits === 2
+          ? RATES_V2[sampleRateIdx]
+          : RATES_V25[sampleRateIdx];
+      const samplesPerFrame = isV1 ? 1152 : 576;
+      const frameLen = Math.floor(((samplesPerFrame / 8) * bitrate) / sampleRate) + padding;
+
+      if (frameLen <= 0 || offset + frameLen > mp3Buffer.length) {
+        break;
+      }
+      totalSec += samplesPerFrame / sampleRate;
+      frames += 1;
+      offset += frameLen;
+    }
+
+    if (frames > 0 && totalSec > 0.3) {
+      return Number(Math.max(1.5, totalSec).toFixed(2));
+    }
+  } catch {
+    // Fallback below
+  }
+  const words = textFallback.trim().split(/\s+/).filter(Boolean).length;
+  return Number(Math.max(2.0, words / 2.3).toFixed(2));
+}
+
+function wrapPcmAsWavIfNeeded(rawBuffer: Buffer, mimeType?: string): Buffer {
+  if (
+    rawBuffer.length > 12 &&
+    rawBuffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    rawBuffer.subarray(8, 12).toString('ascii') === 'WAVE'
+  ) {
+    return rawBuffer;
+  }
+  const rateMatch = mimeType?.match(/rate=(\d+)/i);
+  const chanMatch = mimeType?.match(/channels=(\d+)/i);
+  const sampleRate = rateMatch ? Math.max(8000, parseInt(rateMatch[1], 10)) : 24000;
+  const numChannels = chanMatch ? Math.max(1, parseInt(chanMatch[1], 10)) : 1;
+  const bitsPerSample = 16;
+  const byteRate = sampleRate * numChannels * (bitsPerSample / 8);
+  const blockAlign = numChannels * (bitsPerSample / 8);
+  const dataSize = rawBuffer.length;
+
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0, 'ascii');
+  header.writeUInt32LE(36 + dataSize, 4);
+  header.write('WAVE', 8, 'ascii');
+  header.write('fmt ', 12, 'ascii');
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(numChannels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write('data', 36, 'ascii');
+  header.writeUInt32LE(dataSize, 40);
+  return Buffer.concat([header, rawBuffer]);
+}
+
+function getWavDurationEstimateSec(wavBuffer: Buffer): number {
+  try {
+    if (wavBuffer.length > 44 && wavBuffer.subarray(0, 4).toString('ascii') === 'RIFF') {
+      const byteRate = wavBuffer.readUInt32LE(28);
+      if (byteRate > 0) {
+        return Math.max(1.5, Number(((wavBuffer.length - 44) / byteRate).toFixed(2)));
+      }
+    }
+  } catch {
+    // Ignore
+  }
+  return 4.0;
+}
+
+async function synthesizeFreeGoogleTtsMp3(
+  text: string,
+  language: string
+): Promise<{ buffer: Buffer; durationSec: number }> {
+  const tl = language === 'ml' ? 'ml' : language === 'de' ? 'de' : 'en';
+  const chunks = splitTextForFreeTts(text, 175);
+  if (chunks.length === 0) {
+    throw new Error('Cannot synthesize empty narration.');
+  }
+
+  const parts: Buffer[] = [];
+  for (const chunk of chunks) {
+    let chunkBuf: Buffer | null = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await fetch(
+          `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${encodeURIComponent(tl)}&q=${encodeURIComponent(chunk)}`,
+          {
+            headers: {
+              'User-Agent': 'Mozilla/5.0',
+              Referer: 'https://translate.google.com/',
+            },
+            signal: AbortSignal.timeout(8000),
+          }
+        );
+        if (res.ok) {
+          const arr = Buffer.from(await res.arrayBuffer());
+          if (arr.length > 200) {
+            chunkBuf = arr;
+            break;
+          }
+        }
+      } catch {
+        // Retry once
+      }
+    }
+    if (chunkBuf) {
+      parts.push(chunkBuf);
+    }
+  }
+
+  const combined = Buffer.concat(parts);
+  if (combined.length < 200) {
+    throw new Error('Free neural TTS fallback failed to return audio.');
+  }
+  return {
+    buffer: combined,
+    durationSec: estimateMp3DurationSec(combined, text),
+  };
+}
+
+export async function generateVoiceoverAudioWithFreeFallback(params: {
+  narration: string;
+  voiceName: string;
+  style: string;
+  language: string;
+  sceneIndex?: number;
+}): Promise<{
+  buffer: Buffer;
+  mimeType: 'audio/wav' | 'audio/mpeg';
+  ext: 'wav' | 'mp3';
+  durationSec: number;
+  providerLabel: string;
+}> {
+  const cleanText = params.narration.trim();
+  const sceneIdx = params.sceneIndex ?? 1;
+
+  // 1. Try free-tier Gemini Neural TTS models first
+  if (process.env.GEMINI_API_KEY?.trim()) {
+    try {
+      const ttsResponse = await generateSpeechWithFreeFallback(
+        {
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: cleanText,
+                  speechMetadata: {
+                    style: params.style,
+                  },
+                },
+              ],
+            },
+          ],
+          config: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName: params.voiceName || 'Kore' },
+              },
+            },
+          },
+        },
+        sceneIdx
+      );
+
+      const inlineAudio = ttsResponse.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+      if (inlineAudio?.data) {
+        const wavBuffer = wrapPcmAsWavIfNeeded(
+          Buffer.from(inlineAudio.data, 'base64'),
+          inlineAudio.mimeType
+        );
+        return {
+          buffer: wavBuffer,
+          mimeType: 'audio/wav',
+          ext: 'wav',
+          durationSec: getWavDurationEstimateSec(wavBuffer),
+          providerLabel: 'Gemini Free TTS',
+        };
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn('[geminiClient] Gemini TTS exhausted/busy, switching to free neural TTS:', msg.slice(0, 180));
+    }
+  }
+
+  // 2. Unlimited Zero-Key Free Neural TTS Fallback (prevents 429 RPD pipeline failures)
+  const fallback = await synthesizeFreeGoogleTtsMp3(cleanText, params.language);
+  return {
+    buffer: fallback.buffer,
+    mimeType: 'audio/mpeg',
+    ext: 'mp3',
+    durationSec: fallback.durationSec,
+    providerLabel: 'Free Neural TTS',
+  };
+}

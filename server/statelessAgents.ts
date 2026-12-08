@@ -26,7 +26,7 @@ import {
   formatGeminiError,
   generateContentWithFreeFallback,
   generateLiteContentWithFreeFallback,
-  generateSpeechWithFreeFallback,
+  generateVoiceoverAudioWithFreeFallback,
 } from './geminiClient.js';
 import { findFreeStockVideo, findSubjectStockImages } from './stockImages.js';
 import {
@@ -161,7 +161,7 @@ ${baseSourceSummary}
 ${
   hasPersonImage
     ? `ANIMATED PRESENTER EXPLAINER DIRECTIVE:
-An image of a person is attached. Inspect the person's visual appearance carefully (skin tone, hair color & style, eyeglasses, beard/mustache, clothing color & garment style, overall presenter aura) and populate "presenterProfile" accurately with valid #RRGGBB hex colors and categorical traits so an animated character modeled after this exact person hosts and explains every scene directly to the viewer.`
+An image of a person is attached. Inspect the person's visual appearance carefully (skin tone, hair color & style, eyeglasses, beard/mustache, clothing color & garment style, overall presenter aura) AND measure normalized [0..1] facial coordinates within the image (faceCenterX, faceCenterY, faceWidth, faceHeight, leftEyeX, leftEyeY, rightEyeX, rightEyeY, mouthCenterX, mouthCenterY, mouthWidth where 0,0 is top-left and 1,1 is bottom-right) so an exact-face animated host modeled after this person explains every scene.`
     : ''
 }
 
@@ -207,6 +207,35 @@ Return JSON strictly matching the schema with clear, concrete directives for:
         facialHair: { type: Type.STRING },
         hasGlasses: { type: Type.BOOLEAN },
         archetype: { type: Type.STRING },
+        faceLandmarks: {
+          type: Type.OBJECT,
+          properties: {
+            faceCenterX: { type: Type.NUMBER },
+            faceCenterY: { type: Type.NUMBER },
+            faceWidth: { type: Type.NUMBER },
+            faceHeight: { type: Type.NUMBER },
+            leftEyeX: { type: Type.NUMBER },
+            leftEyeY: { type: Type.NUMBER },
+            rightEyeX: { type: Type.NUMBER },
+            rightEyeY: { type: Type.NUMBER },
+            mouthCenterX: { type: Type.NUMBER },
+            mouthCenterY: { type: Type.NUMBER },
+            mouthWidth: { type: Type.NUMBER },
+          },
+          required: [
+            'faceCenterX',
+            'faceCenterY',
+            'faceWidth',
+            'faceHeight',
+            'leftEyeX',
+            'leftEyeY',
+            'rightEyeX',
+            'rightEyeY',
+            'mouthCenterX',
+            'mouthCenterY',
+            'mouthWidth',
+          ],
+        },
       },
       required: [
         'name',
@@ -220,6 +249,7 @@ Return JSON strictly matching the schema with clear, concrete directives for:
         'facialHair',
         'hasGlasses',
         'archetype',
+        'faceLandmarks',
       ],
     };
   }
@@ -1117,49 +1147,23 @@ export async function statelessVoiceover(params: {
   const langInfo = VIDEO_LANGUAGES[language];
   const combinedStyle = `${langInfo.ttsDirective} ${params.voiceStyle || 'Clear, authoritative documentary narrator'}`.trim();
   try {
-    const ttsResponse = await generateSpeechWithFreeFallback(
-      {
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              {
-                text: params.narration,
-                speechMetadata: {
-                  style: combinedStyle,
-                },
-              },
-            ],
-          },
-        ],
-        config: {
-          responseModalities: ['AUDIO'],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: { voiceName: params.voiceName || 'Kore' },
-            },
-          },
-        },
-      },
-      params.sceneNumber
-    );
+    const audio = await generateVoiceoverAudioWithFreeFallback({
+      narration: params.narration,
+      voiceName: params.voiceName || 'Kore',
+      style: combinedStyle,
+      language,
+      sceneIndex: params.sceneNumber,
+    });
 
-    const inlineAudio = ttsResponse.candidates?.[0]?.content?.parts?.[0]?.inlineData;
-    const base64Audio = inlineAudio?.data;
-    if (!base64Audio) {
-      throw new Error(`Gemini TTS returned no audio for scene ${params.sceneNumber}.`);
-    }
-
-    const wavBuffer = ensureWavBuffer(Buffer.from(base64Audio, 'base64'), inlineAudio?.mimeType);
-    const wavBase64 = wavBuffer.toString('base64');
+    const base64Audio = audio.buffer.toString('base64');
     return {
       sceneNumber: params.sceneNumber,
       voiceName: params.voiceName,
       styleUsed: params.voiceStyle,
-      durationSec: getWavDurationSec(wavBuffer),
-      fileSizeBytes: wavBuffer.length,
-      audioFile: `voice_${String(params.sceneNumber).padStart(2, '0')}.wav`,
-      audioUrl: `data:audio/wav;base64,${wavBase64}`,
+      durationSec: audio.durationSec,
+      fileSizeBytes: audio.buffer.length,
+      audioFile: `voice_${String(params.sceneNumber).padStart(2, '0')}.${audio.ext}`,
+      audioUrl: `data:${audio.mimeType};base64,${base64Audio}`,
     };
   } catch (err) {
     throw new Error(formatGeminiError(err));
@@ -1679,47 +1683,21 @@ export async function statelessExplainerAudio(params: {
   const combinedStyle = `${langInfo.ttsDirective} ${params.voiceStyle?.trim() || defaultBoldDirective}`.trim();
 
   try {
-    const ttsResponse = await generateSpeechWithFreeFallback(
-      {
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              {
-                text: params.narration.trim(),
-                speechMetadata: {
-                  style: combinedStyle,
-                },
-              },
-            ],
-          },
-        ],
-        config: {
-          responseModalities: ['AUDIO'],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: { voiceName: safeVoice },
-            },
-          },
-        },
-      },
-      safeVoice === 'Charon' ? 1 : 2
-    );
+    const audio = await generateVoiceoverAudioWithFreeFallback({
+      narration: params.narration.trim(),
+      voiceName: safeVoice,
+      style: combinedStyle,
+      language,
+      sceneIndex: safeVoice === 'Charon' ? 1 : 2,
+    });
 
-    const inlineAudio = ttsResponse.candidates?.[0]?.content?.parts?.[0]?.inlineData;
-    const base64Audio = inlineAudio?.data;
-    if (!base64Audio) {
-      throw new Error('Gemini TTS returned no audio for website explainer.');
-    }
-
-    const wavBuffer = ensureWavBuffer(Buffer.from(base64Audio, 'base64'), inlineAudio?.mimeType);
-    const wavBase64 = wavBuffer.toString('base64');
+    const base64Audio = audio.buffer.toString('base64');
     return {
       language,
       voiceName: safeVoice,
-      durationSec: getWavDurationSec(wavBuffer),
-      fileSizeBytes: wavBuffer.length,
-      audioUrl: `data:audio/wav;base64,${wavBase64}`,
+      durationSec: audio.durationSec,
+      fileSizeBytes: audio.buffer.length,
+      audioUrl: `data:${audio.mimeType};base64,${base64Audio}`,
     };
   } catch (err) {
     throw new Error(formatGeminiError(err));

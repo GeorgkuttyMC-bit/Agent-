@@ -438,6 +438,7 @@ function drawCompositeSceneFrame(params: {
   secondaryStillImg: HTMLImageElement | null;
   videoEl: HTMLVideoElement | null;
   aiVideoEl?: HTMLVideoElement | null;
+  presenterImg?: HTMLImageElement | null;
   caption?: string;
   speechAmplitude?: number;
 }) {
@@ -456,6 +457,7 @@ function drawCompositeSceneFrame(params: {
     secondaryStillImg,
     videoEl,
     aiVideoEl = null,
+    presenterImg = null,
     caption,
     speechAmplitude = 0,
   } = params;
@@ -490,6 +492,7 @@ function drawCompositeSceneFrame(params: {
       scene,
       asset,
       presenter: presenterProfile,
+      presenterPhotoImg: presenterImg,
       visualSource,
       speechAmplitude,
       caption,
@@ -784,20 +787,45 @@ export async function synthesizeSceneClipInBrowser(params: {
   asset: ScenePromptAsset;
   durationSec: number;
   aspectRatio: AspectRatio;
+  presenterImageUrl?: string;
+  voiceoverAudioUrl?: string;
 }): Promise<VideoClipAsset> {
-  const { scene, asset, durationSec, aspectRatio } = params;
+  const {
+    scene,
+    asset,
+    durationSec,
+    aspectRatio,
+    presenterImageUrl,
+    voiceoverAudioUrl,
+  } = params;
   const width = aspectRatio === '16:9' ? 1280 : 720;
   const height = aspectRatio === '16:9' ? 720 : 1280;
   const clampedDur = Math.max(2.5, Math.min(12, durationSec));
 
-  const [keyframeImg, aiArtworkImg, stillImg, secondaryStillImg, videoEl, aiVideoEl] = await Promise.all([
-    loadImage(asset.keyframeUrl),
-    loadImageSafe(asset.aiArtworkUrl),
-    loadImageSafe(asset.stockImageUrl),
-    loadImageSafe(asset.secondaryStockImageUrl),
-    loadStockVideo(asset.stockVideoUrl, 6000),
-    loadStockVideo(asset.aiGeneratedVideoUrl, 9000),
-  ]);
+  const resolvedPresenterSrc =
+    presenterImageUrl || asset.characterScene?.presenterProfile?.sourceImageDataUrl;
+
+  const [keyframeImg, aiArtworkImg, stillImg, secondaryStillImg, presenterImg, videoEl, aiVideoEl] =
+    await Promise.all([
+      loadImage(asset.keyframeUrl),
+      loadImageSafe(asset.aiArtworkUrl),
+      loadImageSafe(asset.stockImageUrl),
+      loadImageSafe(asset.secondaryStockImageUrl),
+      loadImageSafe(resolvedPresenterSrc),
+      loadStockVideo(asset.stockVideoUrl, 6000),
+      loadStockVideo(asset.aiGeneratedVideoUrl, 9000),
+    ]);
+
+  let ampEnvelope: Float32Array | null = null;
+  if (voiceoverAudioUrl) {
+    const tmpAudioCtx = new AudioContext();
+    try {
+      const audioBuf = await decodeWavToBuffer(tmpAudioCtx, voiceoverAudioUrl);
+      ampEnvelope = computeAudioAmplitudeEnvelope(audioBuf, 30);
+    } finally {
+      await tmpAudioCtx.close().catch(() => {});
+    }
+  }
 
   const is2dPresenter = Boolean(
     asset.characterScene?.presenterProfile?.enabled &&
@@ -826,6 +854,7 @@ export async function synthesizeSceneClipInBrowser(params: {
       height,
       aspectRatio,
       topicStillImg: stillImg,
+      presenterPortraitImg: presenterImg,
     });
   }
 
@@ -855,6 +884,14 @@ export async function synthesizeSceneClipInBrowser(params: {
       const tick = () => {
         const elapsed = performance.now() - startMs;
         const progress = Math.min(1, elapsed / totalMs);
+        let speechAmplitude = 0;
+        if (ampEnvelope && ampEnvelope.length > 0) {
+          const frameIdx = Math.min(
+            ampEnvelope.length - 1,
+            Math.max(0, Math.floor((elapsed / 1000) * 30))
+          );
+          speechAmplitude = ampEnvelope[frameIdx];
+        }
         drawCompositeSceneFrame({
           ctx,
           blendCanvas,
@@ -870,6 +907,8 @@ export async function synthesizeSceneClipInBrowser(params: {
           secondaryStillImg,
           videoEl,
           aiVideoEl,
+          presenterImg,
+          speechAmplitude,
         });
         if (elapsed < totalMs) {
           setTimeout(tick, 28);
@@ -949,22 +988,28 @@ export async function assembleFinalVideoInBrowser(params: {
   }
   const dest = audioCtx.createMediaStreamDestination();
 
-  // Preload lightweight keyframe plates, AI artwork, still images, and decoded narration audio buffers
-  const prepared = await Promise.all(
-    storyboard.map(async (scene) => {
-      const asset = assets.find((a) => a.sceneNumber === scene.sceneNumber) || assets[0];
-      const vo = voiceovers.find((v) => v.sceneNumber === scene.sceneNumber);
-      const [keyframeImg, aiArtworkImg, stillImg, secondaryStillImg, audioBuf] = await Promise.all([
-        loadImage(asset.keyframeUrl),
-        loadImageSafe(asset.aiArtworkUrl),
-        loadImageSafe(asset.stockImageUrl),
-        loadImageSafe(asset.secondaryStockImageUrl),
-        vo ? decodeWavToBuffer(audioCtx, vo.audioUrl) : Promise.resolve(null),
-      ]);
-      const dur = Math.max(2.5, audioBuf ? audioBuf.duration + 0.35 : vo?.durationSec || scene.targetDurationSec);
-      return { scene, asset, keyframeImg, aiArtworkImg, stillImg, secondaryStillImg, audioBuf, dur };
-    })
-  );
+  // Preload lightweight keyframe plates, presenter portrait photo, still images, and decoded narration audio buffers
+  const presenterPortraitSrc =
+    masterPlan?.presenterProfile?.sourceImageDataUrl ||
+    assets[0]?.characterScene?.presenterProfile?.sourceImageDataUrl;
+  const [presenterImg, prepared] = await Promise.all([
+    loadImageSafe(presenterPortraitSrc),
+    Promise.all(
+      storyboard.map(async (scene) => {
+        const asset = assets.find((a) => a.sceneNumber === scene.sceneNumber) || assets[0];
+        const vo = voiceovers.find((v) => v.sceneNumber === scene.sceneNumber);
+        const [keyframeImg, aiArtworkImg, stillImg, secondaryStillImg, audioBuf] = await Promise.all([
+          loadImage(asset.keyframeUrl),
+          loadImageSafe(asset.aiArtworkUrl),
+          loadImageSafe(asset.stockImageUrl),
+          loadImageSafe(asset.secondaryStockImageUrl),
+          vo ? decodeWavToBuffer(audioCtx, vo.audioUrl) : Promise.resolve(null),
+        ]);
+        const dur = Math.max(2.5, audioBuf ? audioBuf.duration + 0.35 : vo?.durationSec || scene.targetDurationSec);
+        return { scene, asset, keyframeImg, aiArtworkImg, stillImg, secondaryStillImg, audioBuf, dur };
+      })
+    ),
+  ]);
 
   // Render crisp still poster thumbnail (at peak clarity before fade) for <video poster=...>
   const firstAsset = prepared[0]?.asset;
@@ -1081,6 +1126,7 @@ export async function assembleFinalVideoInBrowser(params: {
           height,
           aspectRatio,
           topicStillImg: item.stillImg,
+          presenterPortraitImg: presenterImg,
         });
       }
 
@@ -1119,6 +1165,7 @@ export async function assembleFinalVideoInBrowser(params: {
             secondaryStillImg: item.secondaryStillImg,
             videoEl,
             aiVideoEl,
+            presenterImg,
             caption: burnSubtitles ? item.scene.onScreenCaption || item.scene.title : undefined,
             speechAmplitude,
           });

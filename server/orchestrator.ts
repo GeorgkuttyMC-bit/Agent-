@@ -28,7 +28,7 @@ import {
   formatGeminiError,
   generateContentWithFreeFallback,
   generateLiteContentWithFreeFallback,
-  generateSpeechWithFreeFallback,
+  generateVoiceoverAudioWithFreeFallback,
 } from './geminiClient.js';
 import { findFreeStockVideo, findSubjectStockImages } from './stockImages.js';
 import {
@@ -223,6 +223,15 @@ export async function createAndStartRun(params: StartPipelineParams): Promise<Pi
   if (params.pdfBuffer) {
     await fs.writeFile(path.join(runDir, 'source.pdf'), params.pdfBuffer);
   }
+  if (params.personImageBuffer && params.personImageMimeType) {
+    const ext =
+      params.personImageMimeType === 'image/png'
+        ? 'png'
+        : params.personImageMimeType === 'image/webp'
+          ? 'webp'
+          : 'jpg';
+    await fs.writeFile(path.join(runDir, `presenter_photo.${ext}`), params.personImageBuffer);
+  }
 
   const run: PipelineRun = {
     runId,
@@ -326,7 +335,7 @@ ${baseSourceSummary}
 ${
   hasPersonImage
     ? `ANIMATED PRESENTER EXPLAINER DIRECTIVE:
-An image of a person is attached. Inspect the person's visual appearance carefully (skin tone, hair color & style, eyeglasses, beard/mustache, clothing color & garment style, overall presenter aura) and populate "presenterProfile" accurately with valid #RRGGBB hex colors and categorical traits so an animated character modeled after this exact person hosts and explains every scene directly to the viewer.`
+An image of a person is attached. Inspect the person's visual appearance carefully (skin tone, hair color & style, eyeglasses, beard/mustache, clothing color & garment style, overall presenter aura) AND measure normalized [0..1] facial coordinates within the image (faceCenterX, faceCenterY, faceWidth, faceHeight, leftEyeX, leftEyeY, rightEyeX, rightEyeY, mouthCenterX, mouthCenterY, mouthWidth where 0,0 is top-left and 1,1 is bottom-right) so an exact-face animated host modeled after this person explains every scene.`
     : ''
 }
 
@@ -378,6 +387,35 @@ Return JSON strictly matching the schema with clear, concrete directives for:
           facialHair: { type: Type.STRING },
           hasGlasses: { type: Type.BOOLEAN },
           archetype: { type: Type.STRING },
+          faceLandmarks: {
+            type: Type.OBJECT,
+            properties: {
+              faceCenterX: { type: Type.NUMBER },
+              faceCenterY: { type: Type.NUMBER },
+              faceWidth: { type: Type.NUMBER },
+              faceHeight: { type: Type.NUMBER },
+              leftEyeX: { type: Type.NUMBER },
+              leftEyeY: { type: Type.NUMBER },
+              rightEyeX: { type: Type.NUMBER },
+              rightEyeY: { type: Type.NUMBER },
+              mouthCenterX: { type: Type.NUMBER },
+              mouthCenterY: { type: Type.NUMBER },
+              mouthWidth: { type: Type.NUMBER },
+            },
+            required: [
+              'faceCenterX',
+              'faceCenterY',
+              'faceWidth',
+              'faceHeight',
+              'leftEyeX',
+              'leftEyeY',
+              'rightEyeX',
+              'rightEyeY',
+              'mouthCenterX',
+              'mouthCenterY',
+              'mouthWidth',
+            ],
+          },
         },
         required: [
           'name',
@@ -391,6 +429,7 @@ Return JSON strictly matching the schema with clear, concrete directives for:
           'facialHair',
           'hasGlasses',
           'archetype',
+          'faceLandmarks',
         ],
       };
     }
@@ -432,14 +471,25 @@ Return JSON strictly matching the schema with clear, concrete directives for:
       },
     });
 
+    const presenterPhotoExt =
+      personImageMimeType === 'image/png'
+        ? 'png'
+        : personImageMimeType === 'image/webp'
+          ? 'webp'
+          : 'jpg';
+    const sanitizedPresenter = hasPersonImage
+      ? sanitizePresenterProfile(parsedPlan.presenterProfile as Partial<PresenterProfile>, {
+          overrideName: presenterNameHint || undefined,
+          animationStyle: presenterStyle,
+        })
+      : undefined;
+    if (sanitizedPresenter) {
+      sanitizedPresenter.sourceImageDataUrl = `/api/runs/${encodeURIComponent(run.runId)}/files/presenter_photo.${presenterPhotoExt}`;
+    }
+
     const masterPlan: MasterPlan = {
       ...parsedPlan,
-      presenterProfile: hasPersonImage
-        ? sanitizePresenterProfile(parsedPlan.presenterProfile as Partial<PresenterProfile>, {
-            overrideName: presenterNameHint || undefined,
-            animationStyle: presenterStyle,
-          })
-        : undefined,
+      presenterProfile: sanitizedPresenter,
     };
 
     run.masterPlan = masterPlan;
@@ -1378,80 +1428,28 @@ export async function runDownstreamProductionStages(run: PipelineRun): Promise<v
     for (let idx = 0; idx < storyboard.length; idx++) {
       const scene = storyboard[idx];
       if (idx > 0) {
-        await new Promise((resolve) => setTimeout(resolve, 1200));
+        await new Promise((resolve) => setTimeout(resolve, 750));
       }
-      const audioFile = `voice_${String(scene.sceneNumber).padStart(2, '0')}.wav`;
+
+      const audio = await generateVoiceoverAudioWithFreeFallback({
+        narration: scene.narration,
+        voiceName: input.voiceName || 'Kore',
+        style: combinedVoiceStyle,
+        language: input.language || 'en',
+        sceneIndex: scene.sceneNumber,
+      });
+
+      const audioFile = `voice_${String(scene.sceneNumber).padStart(2, '0')}.${audio.ext}`;
       const audioPath = path.join(runDir, audioFile);
-
-      const ttsResponse = await generateSpeechWithFreeFallback(
-        {
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                {
-                  text: scene.narration,
-                  speechMetadata: {
-                    style: combinedVoiceStyle,
-                  },
-                },
-              ],
-            },
-          ],
-          config: {
-            responseModalities: ['AUDIO'],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: { voiceName: input.voiceName || 'Kore' },
-              },
-            },
-          },
-        },
-        scene.sceneNumber
-      );
-
-      const inlineAudio = ttsResponse.candidates?.[0]?.content?.parts?.[0]?.inlineData;
-      const base64Audio = inlineAudio?.data;
-      if (!base64Audio) {
-        throw new Error(`Gemini TTS returned no audio for scene ${scene.sceneNumber}.`);
-      }
-
-      const rawBuf = Buffer.from(base64Audio, 'base64');
-      let wavBuffer = rawBuf;
-      if (
-        rawBuf.length <= 12 ||
-        rawBuf.subarray(0, 4).toString('ascii') !== 'RIFF' ||
-        rawBuf.subarray(8, 12).toString('ascii') !== 'WAVE'
-      ) {
-        const rateMatch = inlineAudio?.mimeType?.match(/rate=(\d+)/i);
-        const chanMatch = inlineAudio?.mimeType?.match(/channels=(\d+)/i);
-        const sampleRate = rateMatch ? Math.max(8000, parseInt(rateMatch[1], 10)) : 24000;
-        const numChannels = chanMatch ? Math.max(1, parseInt(chanMatch[1], 10)) : 1;
-        const header = Buffer.alloc(44);
-        header.write('RIFF', 0, 'ascii');
-        header.writeUInt32LE(36 + rawBuf.length, 4);
-        header.write('WAVE', 8, 'ascii');
-        header.write('fmt ', 12, 'ascii');
-        header.writeUInt32LE(16, 16);
-        header.writeUInt16LE(1, 20);
-        header.writeUInt16LE(numChannels, 22);
-        header.writeUInt32LE(sampleRate, 24);
-        header.writeUInt32LE(sampleRate * numChannels * 2, 28);
-        header.writeUInt16LE(numChannels * 2, 32);
-        header.writeUInt16LE(16, 34);
-        header.write('data', 36, 'ascii');
-        header.writeUInt32LE(rawBuf.length, 40);
-        wavBuffer = Buffer.concat([header, rawBuf]);
-      }
-      await fs.writeFile(audioPath, wavBuffer);
-      const actualDur = await probeMediaDuration(audioPath);
+      await fs.writeFile(audioPath, audio.buffer);
+      const actualDur = await probeMediaDuration(audioPath).catch(() => audio.durationSec);
 
       voiceovers.push({
         sceneNumber: scene.sceneNumber,
         voiceName: input.voiceName,
         styleUsed: input.voiceStyle,
-        durationSec: Number(actualDur.toFixed(2)),
-        fileSizeBytes: wavBuffer.length,
+        durationSec: Number((actualDur || audio.durationSec).toFixed(2)),
+        fileSizeBytes: audio.buffer.length,
         audioFile,
         audioUrl: `/api/runs/${encodeURIComponent(run.runId)}/files/${audioFile}`,
         status: 'completed',
@@ -1466,7 +1464,7 @@ export async function runDownstreamProductionStages(run: PipelineRun): Promise<v
       run,
       'voiceover',
       'completed',
-      `Generated ${voiceovers.length} WAV tracks (${totalVoSec.toFixed(1)}s total) using ${input.voiceName}.`
+      `Generated ${voiceovers.length} audio tracks (${totalVoSec.toFixed(1)}s total) using ${input.voiceName}.`
     );
 
     // ------------------------------------------------------------------

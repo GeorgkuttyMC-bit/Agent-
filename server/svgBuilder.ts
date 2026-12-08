@@ -495,6 +495,30 @@ export function sanitizePresenterProfile(
   const animationStyle: PresenterAnimationStyle =
     opts?.animationStyle || (raw?.animationStyle === '2d-illustrated' ? '2d-illustrated' : '3d-stylized');
 
+  const clampNorm = (val: unknown, fallback: number, min = 0.05, max = 0.95) =>
+    typeof val === 'number' && Number.isFinite(val)
+      ? Math.max(min, Math.min(max, Number(val.toFixed(4))))
+      : fallback;
+
+  const rawLm = raw?.faceLandmarks;
+  const fcx = clampNorm(rawLm?.faceCenterX, 0.5, 0.15, 0.85);
+  const fcy = clampNorm(rawLm?.faceCenterY, 0.42, 0.12, 0.82);
+  const fw = clampNorm(rawLm?.faceWidth, 0.36, 0.12, 0.85);
+  const fh = clampNorm(rawLm?.faceHeight, 0.44, 0.15, 0.88);
+  const faceLandmarks = {
+    faceCenterX: fcx,
+    faceCenterY: fcy,
+    faceWidth: fw,
+    faceHeight: fh,
+    leftEyeX: clampNorm(rawLm?.leftEyeX, Math.max(0.08, fcx - fw * 0.2), 0.06, 0.94),
+    leftEyeY: clampNorm(rawLm?.leftEyeY, Math.max(0.08, fcy - fh * 0.12), 0.06, 0.94),
+    rightEyeX: clampNorm(rawLm?.rightEyeX, Math.min(0.92, fcx + fw * 0.2), 0.06, 0.94),
+    rightEyeY: clampNorm(rawLm?.rightEyeY, Math.max(0.08, fcy - fh * 0.12), 0.06, 0.94),
+    mouthCenterX: clampNorm(rawLm?.mouthCenterX, fcx, 0.08, 0.92),
+    mouthCenterY: clampNorm(rawLm?.mouthCenterY, Math.min(0.92, fcy + fh * 0.24), 0.1, 0.94),
+    mouthWidth: clampNorm(rawLm?.mouthWidth, Math.min(0.32, fw * 0.4), 0.05, 0.45),
+  };
+
   return {
     enabled: true,
     name: name.slice(0, 32),
@@ -520,6 +544,7 @@ export function sanitizePresenterProfile(
     archetype: (raw?.archetype && validArchetypes.has(raw.archetype)
       ? raw.archetype
       : 'narrator') as PresenterProfile['archetype'],
+    faceLandmarks,
   };
 }
 
