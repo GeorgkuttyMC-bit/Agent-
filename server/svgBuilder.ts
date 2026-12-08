@@ -1,18 +1,20 @@
-import type {
-  AnimatedVectorMotif,
-  AnimationEffectType,
-  ArtStyle,
-  AspectRatio,
-  LayoutVariant,
-  MotifMotionType,
-  PresenterAnimationStyle,
-  PresenterProfile,
-  RealisticColorGrade,
-  RealisticEnvironmentType,
-  RealisticLightingStyle,
-  RealisticSceneBlueprint,
-  SceneAnimationPlan,
-  StoryboardScene,
+import {
+  PRESENTER_COSTUME_OPTIONS,
+  type AnimatedVectorMotif,
+  type AnimationEffectType,
+  type ArtStyle,
+  type AspectRatio,
+  type LayoutVariant,
+  type MotifMotionType,
+  type PresenterAnimationStyle,
+  type PresenterCostumePreset,
+  type PresenterProfile,
+  type RealisticColorGrade,
+  type RealisticEnvironmentType,
+  type RealisticLightingStyle,
+  type RealisticSceneBlueprint,
+  type SceneAnimationPlan,
+  type StoryboardScene,
 } from '../src/types/pipeline.js';
 
 const VALID_EFFECTS = new Set<AnimationEffectType>([
@@ -457,6 +459,7 @@ export function sanitizePresenterProfile(
   opts?: {
     overrideName?: string;
     animationStyle?: PresenterAnimationStyle;
+    costumePreset?: PresenterCostumePreset;
     accentFallback?: string;
   }
 ): PresenterProfile {
@@ -519,21 +522,31 @@ export function sanitizePresenterProfile(
     mouthWidth: clampNorm(rawLm?.mouthWidth, Math.min(0.32, fw * 0.4), 0.05, 0.45),
   };
 
+  const validCostumes = new Set<PresenterCostumePreset>(PRESENTER_COSTUME_OPTIONS.map((o) => o.id));
+  const rawCostume = opts?.costumePreset || raw?.costumePreset;
+  const costumePreset: PresenterCostumePreset =
+    rawCostume && validCostumes.has(rawCostume) ? rawCostume : 'exact-photo';
+  const presetMeta = PRESENTER_COSTUME_OPTIONS.find((o) => o.id === costumePreset);
+  const usePresetOutfit = costumePreset !== 'exact-photo' && Boolean(presetMeta);
+
   return {
     enabled: true,
     name: name.slice(0, 32),
     animationStyle,
+    costumePreset,
     appearanceSummary:
       typeof raw?.appearanceSummary === 'string' && raw.appearanceSummary.trim()
         ? raw.appearanceSummary.trim().slice(0, 220)
         : 'Expressive animated explainer host styled from the attached person photo.',
     skinTone: sanitizeHexColor(raw?.skinTone || '', '#D99B72'),
     hairColor: sanitizeHexColor(raw?.hairColor || '', '#1E1B18'),
-    outfitColor: sanitizeHexColor(raw?.outfitColor || '', '#2563EB'),
-    accentColor: sanitizeHexColor(raw?.accentColor || '', opts?.accentFallback || '#F59E0B'),
-    outfitStyle: (raw?.outfitStyle && validOutfitStyles.has(raw.outfitStyle)
-      ? raw.outfitStyle
-      : 'suit') as PresenterProfile['outfitStyle'],
+    outfitColor: usePresetOutfit && presetMeta ? presetMeta.outfitColor : sanitizeHexColor(raw?.outfitColor || '', '#2563EB'),
+    accentColor: usePresetOutfit && presetMeta ? presetMeta.accentColor : sanitizeHexColor(raw?.accentColor || '', opts?.accentFallback || '#F59E0B'),
+    outfitStyle: (usePresetOutfit && presetMeta
+      ? presetMeta.outfitStyle
+      : raw?.outfitStyle && validOutfitStyles.has(raw.outfitStyle)
+        ? raw.outfitStyle
+        : 'suit') as PresenterProfile['outfitStyle'],
     headwear: (raw?.headwear && validHeadwear.has(raw.headwear)
       ? raw.headwear
       : 'short') as PresenterProfile['headwear'],
@@ -552,7 +565,8 @@ export function sanitizeCharacterScene(
   raw: Partial<import('../src/types/pipeline.js').CharacterScenePlan> | undefined,
   accent: string,
   sceneIndex = 0,
-  presenterProfile?: PresenterProfile
+  presenterProfile?: PresenterProfile,
+  defaultCostumePreset?: PresenterCostumePreset
 ): import('../src/types/pipeline.js').CharacterScenePlan {
   const validStyles = new Set(['stylized-pbr', 'clay-3d', 'cel-3d', 'cinematic-cgi']);
   const validSettings = new Set([
@@ -742,16 +756,25 @@ export function sanitizeCharacterScene(
     };
   });
 
+  const validCostumeIds = new Set<PresenterCostumePreset>(PRESENTER_COSTUME_OPTIONS.map((o) => o.id));
+  const resolvedDefaultCostume: PresenterCostumePreset | undefined =
+    presenterProfile?.costumePreset && validCostumeIds.has(presenterProfile.costumePreset)
+      ? presenterProfile.costumePreset
+      : defaultCostumePreset && validCostumeIds.has(defaultCostumePreset)
+        ? defaultCostumePreset
+        : undefined;
+
   if (characters.length === 0) {
     characters.push({
       name: presenterProfile?.name || 'Storyteller',
       archetype: presenterProfile?.archetype || 'narrator',
-      action: 'speaking',
+      action: 'walking',
       facing: 'right',
       poseX: 0.34,
       skinTone: presenterProfile?.skinTone || '#E0AC69',
       outfitColor: sanitizeHexColor(presenterProfile?.outfitColor || accent, '#2563EB'),
       outfitStyle: presenterProfile?.outfitStyle || 'tunic',
+      costumePreset: resolvedDefaultCostume,
       hairColor: presenterProfile?.hairColor || '#1E1B18',
       facialHair: presenterProfile?.facialHair || 'none',
       headwear: presenterProfile?.headwear || 'short',
@@ -761,17 +784,17 @@ export function sanitizeCharacterScene(
     });
   }
 
-  // Enforce consistent animated presenter appearance on characters[0] across every scene
+  // Enforce consistent animated presenter appearance + costume on characters[0] across every scene
   if (presenterProfile?.enabled && characters[0]) {
     const explainerActions: import('../src/types/pipeline.js').CharacterAction[] = [
-      'speaking',
+      'walking',
       'pointing',
       'speaking',
-      'thinking',
+      'walking',
       'observing',
     ];
     const leadAction =
-      characters[0].action && ['speaking', 'pointing', 'thinking', 'observing', 'celebrating'].includes(characters[0].action)
+      characters[0].action && ['speaking', 'walking', 'pointing', 'thinking', 'observing', 'celebrating'].includes(characters[0].action)
         ? characters[0].action
         : explainerActions[sceneIndex % explainerActions.length];
 
@@ -785,11 +808,20 @@ export function sanitizeCharacterScene(
       skinTone: presenterProfile.skinTone,
       outfitColor: presenterProfile.outfitColor,
       outfitStyle: presenterProfile.outfitStyle,
+      costumePreset: resolvedDefaultCostume || 'exact-photo',
       hairColor: presenterProfile.hairColor,
       facialHair: presenterProfile.facialHair,
       headwear: presenterProfile.headwear,
       hasGlasses: presenterProfile.hasGlasses,
       isPresenter: true,
+    };
+  } else if (characters[0] && resolvedDefaultCostume && resolvedDefaultCostume !== 'exact-photo') {
+    const presetMeta = PRESENTER_COSTUME_OPTIONS.find((o) => o.id === resolvedDefaultCostume);
+    characters[0] = {
+      ...characters[0],
+      costumePreset: resolvedDefaultCostume,
+      outfitColor: presetMeta?.outfitColor || characters[0].outfitColor,
+      outfitStyle: presetMeta?.outfitStyle || characters[0].outfitStyle,
     };
   }
 
@@ -799,7 +831,11 @@ export function sanitizeCharacterScene(
     timeOfDay,
     presenterStyle: presenterProfile?.enabled ? presenterProfile.animationStyle : raw?.presenterStyle,
     presenterProfile: presenterProfile?.enabled
-      ? { ...presenterProfile, sourceImageDataUrl: undefined }
+      ? {
+          ...presenterProfile,
+          costumePreset: resolvedDefaultCostume || presenterProfile.costumePreset || 'exact-photo',
+          sourceImageDataUrl: undefined,
+        }
       : undefined,
     storyObjects,
     characters,

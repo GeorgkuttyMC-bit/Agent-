@@ -1,5 +1,6 @@
 import { Type } from '@google/genai';
 import {
+  PRESENTER_COSTUME_OPTIONS,
   VIDEO_LANGUAGES,
   type ArtStyle,
   type AspectRatio,
@@ -7,6 +8,7 @@ import {
   type FactEntry,
   type MasterPlan,
   type PresenterAnimationStyle,
+  type PresenterCostumePreset,
   type PresenterProfile,
   type PresentationAspectRatio,
   type PresentationDeck,
@@ -112,6 +114,7 @@ export async function statelessOrchestrate(params: {
   personImageMimeType?: string;
   presenterName?: string;
   presenterStyle?: PresenterAnimationStyle;
+  presenterCostume?: PresenterCostumePreset;
   language?: VideoLanguage;
   aspectRatio: AspectRatio;
   sceneCount: number;
@@ -123,6 +126,8 @@ export async function statelessOrchestrate(params: {
   const hasPersonImage = Boolean(params.personImageBuffer && params.personImageMimeType);
   const presenterNameHint = params.presenterName?.trim() || '';
   const presenterStyle: PresenterAnimationStyle = params.presenterStyle || '3d-stylized';
+  const presenterCostume: PresenterCostumePreset = params.presenterCostume || 'exact-photo';
+  const costumeMeta = PRESENTER_COSTUME_OPTIONS.find((c) => c.id === presenterCostume);
 
   const baseSourceSummary = [
     params.topic ? `Topic Brief:\n${params.topic}` : '',
@@ -161,7 +166,11 @@ ${baseSourceSummary}
 ${
   hasPersonImage
     ? `ANIMATED PRESENTER EXPLAINER DIRECTIVE:
-An image of a person is attached. Inspect the person's visual appearance carefully (skin tone, hair color & style, eyeglasses, beard/mustache, clothing color & garment style, overall presenter aura) AND measure normalized [0..1] facial coordinates within the image (faceCenterX, faceCenterY, faceWidth, faceHeight, leftEyeX, leftEyeY, rightEyeX, rightEyeY, mouthCenterX, mouthCenterY, mouthWidth where 0,0 is top-left and 1,1 is bottom-right) so an exact-face animated host modeled after this person explains every scene.`
+An image of a person is attached. Inspect the person's visual appearance carefully (skin tone, hair color & style, eyeglasses, beard/mustache, EXACT shirt/suit/dress primary outfitColor hex, secondary collar/tie/trim accentColor hex, garment outfitStyle, overall presenter aura) AND measure normalized [0..1] facial coordinates within the image (faceCenterX, faceCenterY, faceWidth, faceHeight, leftEyeX, leftEyeY, rightEyeX, rightEyeY, mouthCenterX, mouthCenterY, mouthWidth where 0,0 is top-left and 1,1 is bottom-right) so an exact-face animated host modeled after this person explains every scene.${
+        presenterCostume !== 'exact-photo' && costumeMeta
+          ? ` Requested wardrobe override: "${costumeMeta.label}" (${costumeMeta.outfitStyle}).`
+          : ' Preserve the exact clothing/costume worn in the attached photo.'
+      }`
     : ''
 }
 
@@ -298,10 +307,12 @@ Return JSON strictly matching the schema with clear, concrete directives for:
 
   const masterPlan: MasterPlan = {
     ...parsedPlan,
+    characterCostume: presenterCostume !== 'exact-photo' ? presenterCostume : undefined,
     presenterProfile: hasPersonImage
       ? sanitizePresenterProfile(parsedPlan.presenterProfile as Partial<PresenterProfile>, {
           overrideName: presenterNameHint || undefined,
           animationStyle: presenterStyle,
+          costumePreset: presenterCostume,
         })
       : undefined,
   };
@@ -604,12 +615,19 @@ export async function statelessAssets(params: {
           .map((f) => `- ${f.category}: ${f.claim} (${f.metricOrDetail})`)
           .join('\n')}`
       : '';
+  const costumeDirective = masterPlan.characterCostume
+    ? PRESENTER_COSTUME_OPTIONS.find((c) => c.id === masterPlan.characterCostume)
+    : undefined;
   const presenterAssetNotes = presenterProfile
     ? `\nANIMATED PRESENTER EXPLAINER CASTING (MANDATORY FOR ALL SCENES):
-- Cast "${presenterProfile.name}" as characters[0] in EVERY scene so the same animated presenter explains the content continuously.
-- Visual spec for characters[0]: skinTone=${presenterProfile.skinTone}, hairColor=${presenterProfile.hairColor}, outfitColor=${presenterProfile.outfitColor}, outfitStyle=${presenterProfile.outfitStyle}, headwear=${presenterProfile.headwear}, facialHair=${presenterProfile.facialHair}, hasGlasses=${presenterProfile.hasGlasses}, archetype=${presenterProfile.archetype}, facing="right", poseX=0.32.
-- Vary characters[0].action cleanly across scenes between "speaking", "pointing", "thinking", "observing", and "celebrating" as they explain the topic visual aids & storyObjects!\n`
-    : '';
+- Cast "${presenterProfile.name}" as characters[0] in EVERY scene so the same animated presenter walks across the stage and explains the content continuously.
+- Visual spec for characters[0]: skinTone=${presenterProfile.skinTone}, hairColor=${presenterProfile.hairColor}, outfitColor=${presenterProfile.outfitColor}, outfitStyle=${presenterProfile.outfitStyle}, costumePreset=${presenterProfile.costumePreset || 'exact-photo'}, headwear=${presenterProfile.headwear}, facialHair=${presenterProfile.facialHair}, hasGlasses=${presenterProfile.hasGlasses}, archetype=${presenterProfile.archetype}, facing="right", poseX=0.32.
+- Vary characters[0].action cleanly across scenes, prioritizing "walking", "pointing", and "speaking" (with occasional "thinking" or "observing") so the presenter actively walks around and gestures toward the explainer board & storyObjects!\n`
+    : costumeDirective
+      ? `\nLEAD CHARACTER COSTUME & MOVEMENT DIRECTIVE:
+- Dress characters[0] in "${costumeDirective.label}" (outfitColor=${costumeDirective.outfitColor}, outfitStyle=${costumeDirective.outfitStyle}).
+- Prioritize dynamic locomotion ("walking", "pointing", "speaking") across scenes so the character visibly walks around the scene while presenting.\n`
+      : '';
   let resp;
   try {
     if (is3dCharacterMode) {
@@ -964,7 +982,13 @@ For each scene, return JSON matching the schema:
         i
       );
       const characterScene = is3dCharacterMode
-        ? sanitizeCharacterScene(spec?.characterScene, palette[2], i, presenterProfile)
+        ? sanitizeCharacterScene(
+            spec?.characterScene,
+            palette[2],
+            i,
+            presenterProfile,
+            masterPlan.characterCostume
+          )
         : undefined;
       const realisticScene = !is3dCharacterMode
         ? sanitizeRealisticScene(spec?.realisticScene, palette[2], i)

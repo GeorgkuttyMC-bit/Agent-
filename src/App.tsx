@@ -269,6 +269,7 @@ export default function App() {
         hasPresenterImage: Boolean(payload.personImageFile),
         presenterName: payload.presenterName.trim() || undefined,
         presenterStyle: payload.personImageFile ? payload.presenterStyle : undefined,
+        presenterCostume: payload.presenterCostume,
       },
       stages: buildInitialStages(),
       factDb: [],
@@ -337,6 +338,7 @@ export default function App() {
         }
         orchForm.append('presenterStyle', payload.presenterStyle);
       }
+      orchForm.append('presenterCostume', payload.presenterCostume);
 
       const orchData = await fetchAgentWithRetry<{
         masterPlan?: MasterPlan;
@@ -664,6 +666,7 @@ export default function App() {
         }
         formData.append('presenterStyle', payload.presenterStyle);
       }
+      formData.append('presenterCostume', payload.presenterCostume);
 
       const res = await fetch('/api/pipeline/start', {
         method: 'POST',

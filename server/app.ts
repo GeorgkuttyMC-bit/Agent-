@@ -17,6 +17,7 @@ import { mountStatelessAgentRoutes } from './serverlessApp.js';
 import {
   parseUrlsField,
   sanitizeExternalUrls,
+  sanitizePresenterCostume,
   sanitizePresenterStyle,
   sanitizeVideoLanguage,
   validatePdfUpload,
@@ -197,6 +198,7 @@ export function createApiApp(): Express {
         const presenterName =
           typeof req.body.presenterName === 'string' ? req.body.presenterName.trim().slice(0, 32) : '';
         const presenterStyle = sanitizePresenterStyle(req.body.presenterStyle);
+        const presenterCostume = sanitizePresenterCostume(req.body.presenterCostume);
 
         const input: PipelineInputConfig = {
           topic,
@@ -206,6 +208,7 @@ export function createApiApp(): Express {
           hasPresenterImage: Boolean(personImageBuffer),
           presenterName: presenterName || undefined,
           presenterStyle: personImageBuffer ? presenterStyle : undefined,
+          presenterCostume,
           language,
           aspectRatio,
           sceneCount,

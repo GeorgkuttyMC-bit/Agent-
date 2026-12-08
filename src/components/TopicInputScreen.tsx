@@ -1,9 +1,11 @@
 import { ExternalLink, FileText, Globe, Play, Plus, Sparkles, Trash2, Upload, User } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import {
+  PRESENTER_COSTUME_OPTIONS,
   VIDEO_LANGUAGES,
   type AspectRatio,
   type PresenterAnimationStyle,
+  type PresenterCostumePreset,
   type ServerCapabilities,
   type VideoLanguage,
   type VideoProvider,
@@ -18,6 +20,7 @@ export interface TopicSubmissionPayload {
   personImagePreviewUrl: string | null;
   presenterName: string;
   presenterStyle: PresenterAnimationStyle;
+  presenterCostume: PresenterCostumePreset;
   language: VideoLanguage;
   aspectRatio: AspectRatio;
   sceneCount: number;
@@ -148,6 +151,7 @@ export function TopicInputScreen({
   const [personImagePreviewUrl, setPersonImagePreviewUrl] = useState<string | null>(null);
   const [presenterName, setPresenterName] = useState<string>('');
   const [presenterStyle, setPresenterStyle] = useState<PresenterAnimationStyle>('2d-illustrated');
+  const [presenterCostume, setPresenterCostume] = useState<PresenterCostumePreset>('exact-photo');
   const [language, setLanguage] = useState<VideoLanguage>(siteLanguage || 'en');
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>('16:9');
   const [sceneCount, setSceneCount] = useState<number>(4);
@@ -238,6 +242,7 @@ export function TopicInputScreen({
       personImagePreviewUrl,
       presenterName: presenterName.trim(),
       presenterStyle,
+      presenterCostume,
       language,
       aspectRatio,
       sceneCount,
@@ -497,16 +502,66 @@ export function TopicInputScreen({
                   ))}
                 </div>
               </div>
+
+              <div className="md:col-span-12 flex flex-wrap items-center gap-3 pt-1 border-t border-[#1E2330]">
+                <label
+                  htmlFor="presenter-costume-select"
+                  className="text-xs font-medium text-slate-300 shrink-0"
+                >
+                  Character Costume:
+                </label>
+                <select
+                  id="presenter-costume-select"
+                  value={presenterCostume}
+                  onChange={(e) => setPresenterCostume(e.target.value as PresenterCostumePreset)}
+                  className="flex-1 min-w-[220px] rounded-lg border border-[#262C3A] bg-[#13161D] px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-amber-400"
+                >
+                  {PRESENTER_COSTUME_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+                <span className="text-[11px] text-slate-400">
+                  Matches photo outfit automatically or applies chosen wardrobe in 2D &amp; 3D scenes with live walking &amp; gestures.
+                </span>
+              </div>
             </div>
           ) : (
-            <button
-              type="button"
-              onClick={() => personInputRef.current?.click()}
-              className="w-full flex items-center justify-center gap-2.5 rounded-lg border border-dashed border-[#2C3344] bg-[#13161D] px-4 py-3 text-sm text-slate-400 hover:text-slate-200 hover:border-amber-500/60 transition-colors"
-            >
-              <Upload className="w-4 h-4 text-amber-400" />
-              <span>Attach Person Photo (PNG / JPEG / WebP) to Create an Animated Explainer Character</span>
-            </button>
+            <div className="space-y-3">
+              <button
+                type="button"
+                onClick={() => personInputRef.current?.click()}
+                className="w-full flex items-center justify-center gap-2.5 rounded-lg border border-dashed border-[#2C3344] bg-[#13161D] px-4 py-3 text-sm text-slate-400 hover:text-slate-200 hover:border-amber-500/60 transition-colors"
+              >
+                <Upload className="w-4 h-4 text-amber-400" />
+                <span>Attach Person Photo (PNG / JPEG / WebP) to Create an Animated Explainer Character</span>
+              </button>
+              {['character-3d', 'blender', 'blockbench', 'spline', 'mixamo', 'threejs'].includes(
+                videoProvider
+              ) && (
+                <div className="flex flex-wrap items-center gap-3 pt-1">
+                  <label
+                    htmlFor="presenter-costume-select-nophoto"
+                    className="text-xs font-medium text-slate-400 shrink-0"
+                  >
+                    Lead Character Costume:
+                  </label>
+                  <select
+                    id="presenter-costume-select-nophoto"
+                    value={presenterCostume}
+                    onChange={(e) => setPresenterCostume(e.target.value as PresenterCostumePreset)}
+                    className="flex-1 min-w-[220px] rounded-lg border border-[#262C3A] bg-[#13161D] px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-blue-500"
+                  >
+                    {PRESENTER_COSTUME_OPTIONS.filter((o) => o.id !== 'exact-photo').map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
           )}
         </div>
 

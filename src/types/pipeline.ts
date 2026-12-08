@@ -92,6 +92,81 @@ export interface AgentStageState {
 
 export type PresenterAnimationStyle = '3d-stylized' | '2d-illustrated';
 
+export type PresenterCostumePreset =
+  | 'exact-photo'
+  | 'executive-suit'
+  | 'casual-shirt'
+  | 'hoodie-creator'
+  | 'lab-coat'
+  | 'traditional-kasavu'
+  | 'academic-robe'
+  | 'explorer-jacket';
+
+export const PRESENTER_COSTUME_OPTIONS: Array<{
+  id: PresenterCostumePreset;
+  label: string;
+  outfitStyle: CharacterOutfitStyle;
+  outfitColor: string;
+  accentColor: string;
+}> = [
+  {
+    id: 'exact-photo',
+    label: 'Exact Costume from Photo (Auto)',
+    outfitStyle: 'suit',
+    outfitColor: '#1E293B',
+    accentColor: '#F59E0B',
+  },
+  {
+    id: 'executive-suit',
+    label: 'Executive Suit & Silk Tie',
+    outfitStyle: 'suit',
+    outfitColor: '#1E293B',
+    accentColor: '#3B82F6',
+  },
+  {
+    id: 'casual-shirt',
+    label: 'Smart Casual Linen Shirt',
+    outfitStyle: 'tunic',
+    outfitColor: '#2563EB',
+    accentColor: '#F59E0B',
+  },
+  {
+    id: 'hoodie-creator',
+    label: 'Modern Studio Hoodie',
+    outfitStyle: 'tunic',
+    outfitColor: '#374151',
+    accentColor: '#10B981',
+  },
+  {
+    id: 'lab-coat',
+    label: 'Medical / Research Lab Coat',
+    outfitStyle: 'suit',
+    outfitColor: '#F1F5F9',
+    accentColor: '#0284C7',
+  },
+  {
+    id: 'traditional-kasavu',
+    label: 'Traditional Silk Kasavu & Gold',
+    outfitStyle: 'drape',
+    outfitColor: '#FAF5E8',
+    accentColor: '#D97706',
+  },
+  {
+    id: 'academic-robe',
+    label: 'Scholarly Academic Robe',
+    outfitStyle: 'robe',
+    outfitColor: '#312E81',
+    accentColor: '#F59E0B',
+  },
+  {
+    id: 'explorer-jacket',
+    label: 'Documentary Field Jacket',
+    outfitStyle: 'tunic',
+    outfitColor: '#785A3C',
+    accentColor: '#D97706',
+  },
+];
+
 export interface PresenterFaceLandmarks {
   faceCenterX: number;
   faceCenterY: number;
@@ -110,6 +185,7 @@ export interface PresenterProfile {
   enabled: boolean;
   name: string;
   animationStyle: PresenterAnimationStyle;
+  costumePreset?: PresenterCostumePreset;
   appearanceSummary: string;
   skinTone: string;
   hairColor: string;
@@ -132,6 +208,7 @@ export interface PipelineInputConfig {
   hasPresenterImage?: boolean;
   presenterName?: string;
   presenterStyle?: PresenterAnimationStyle;
+  presenterCostume?: PresenterCostumePreset;
   language?: VideoLanguage;
   aspectRatio: AspectRatio;
   sceneCount: number;
@@ -154,6 +231,7 @@ export interface MasterPlan {
     assetStyle: string;
   };
   presenterProfile?: PresenterProfile;
+  characterCostume?: PresenterCostumePreset;
 }
 
 export interface FactEntry {
@@ -298,6 +376,7 @@ export interface CharacterActorSpec {
   skinTone: string;
   outfitColor: string;
   outfitStyle?: CharacterOutfitStyle;
+  costumePreset?: PresenterCostumePreset;
   hairColor: string;
   facialHair?: CharacterFacialHair;
   headwear: CharacterHeadwear;

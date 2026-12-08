@@ -60,6 +60,26 @@ export function sanitizePresenterStyle(
   return raw === '2d-illustrated' ? '2d-illustrated' : '3d-stylized';
 }
 
+const VALID_COSTUME_PRESETS = new Set<import('../src/types/pipeline.js').PresenterCostumePreset>([
+  'exact-photo',
+  'executive-suit',
+  'casual-shirt',
+  'hoodie-creator',
+  'lab-coat',
+  'traditional-kasavu',
+  'academic-robe',
+  'explorer-jacket',
+]);
+
+export function sanitizePresenterCostume(
+  raw: unknown
+): import('../src/types/pipeline.js').PresenterCostumePreset {
+  if (typeof raw === 'string' && VALID_COSTUME_PRESETS.has(raw as import('../src/types/pipeline.js').PresenterCostumePreset)) {
+    return raw as import('../src/types/pipeline.js').PresenterCostumePreset;
+  }
+  return 'exact-photo';
+}
+
 export function validatePdfUpload(file: Express.Multer.File | undefined): {
   pdfBuffer?: Buffer;
   pdfName?: string;

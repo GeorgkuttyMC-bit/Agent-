@@ -7,6 +7,7 @@ import type {
   CharacterActorSpec,
   CharacterScenePlan,
   DrawingStyle,
+  PresenterCostumePreset,
   SceneAnimationPlan,
   ScenePromptAsset,
   SceneStoryObject,
@@ -231,6 +232,7 @@ interface AnimatedRig3D {
   spec: CharacterActorSpec;
   baseX: number;
   baseZ: number;
+  baseRotY: number;
   localLight?: THREE.PointLight;
 }
 
@@ -279,7 +281,8 @@ function build3dCharacterRig(
   style: DrawingStyle,
   contactTex: THREE.CanvasTexture,
   accentColor: string,
-  faceRig: ExactFacePortraitRig | null = null
+  faceRig: ExactFacePortraitRig | null = null,
+  defaultCostumePreset?: PresenterCostumePreset
 ): AnimatedRig3D {
   const root = new THREE.Group();
   const spreadX =
@@ -291,8 +294,9 @@ function build3dCharacterRig(
           ? -1.65
           : 1.65;
   const baseZ = idx === 0 ? 0.35 : -0.45;
+  const baseRotY = spec.facing === 'left' ? -0.42 : 0.42;
   root.position.set(spreadX, 0, baseZ);
-  root.rotation.y = spec.facing === 'left' ? -0.42 : 0.42;
+  root.rotation.y = baseRotY;
 
   // Soft contact shadow grounded on y = 0.012
   const shadowDisc = new THREE.Mesh(
@@ -308,52 +312,129 @@ function build3dCharacterRig(
   shadowDisc.position.y = 0.015;
   root.add(shadowDisc);
 
-  const skinHex = faceRig?.sampledSkinHex || sanitizeColorHex(spec.skinTone, '#D99B72');
-  const outfitHex = sanitizeColorHex(spec.outfitColor, '#2563EB');
-  const hairHex = sanitizeColorHex(spec.hairColor, '#1F2937');
-  const outfitStyle = spec.outfitStyle || (spec.archetype === 'priest' || spec.archetype === 'mystic' ? 'robe' : spec.archetype === 'warrior' ? 'armor' : 'tunic');
+  const activeCostume: PresenterCostumePreset =
+    spec.costumePreset || defaultCostumePreset || 'exact-photo';
 
-  const skinMat = makeMaterial(style, { color: skinHex, roughness: 0.58, metalness: 0.02 });
+  const costumeTheme: Record<
+    PresenterCostumePreset,
+    { outfit: string; sleeve: string; pants: string; accent: string; shoe: string }
+  > = {
+    'exact-photo': {
+      outfit: faceRig?.sampledOutfitHex || sanitizeColorHex(spec.outfitColor, '#2563EB'),
+      sleeve: faceRig?.sampledSleeveHex || faceRig?.sampledOutfitHex || sanitizeColorHex(spec.outfitColor, '#2563EB'),
+      pants: spec.outfitStyle === 'drape' ? '#F5ECD5' : '#1E293B',
+      accent: accentColor,
+      shoe: '#1F1612',
+    },
+    'executive-suit': {
+      outfit: '#1E293B',
+      sleeve: '#1E293B',
+      pants: '#0F172A',
+      accent: '#3B82F6',
+      shoe: '#17110E',
+    },
+    'casual-shirt': {
+      outfit: '#2563EB',
+      sleeve: '#2563EB',
+      pants: '#334155',
+      accent: '#F59E0B',
+      shoe: '#27272A',
+    },
+    'hoodie-creator': {
+      outfit: '#374151',
+      sleeve: '#374151',
+      pants: '#111827',
+      accent: '#10B981',
+      shoe: '#E2E8F0',
+    },
+    'lab-coat': {
+      outfit: '#F1F5F9',
+      sleeve: '#F1F5F9',
+      pants: '#1E293B',
+      accent: '#0284C7',
+      shoe: '#18181B',
+    },
+    'traditional-kasavu': {
+      outfit: '#FAF5E8',
+      sleeve: '#FAF5E8',
+      pants: '#F7F0DC',
+      accent: '#D97706',
+      shoe: '#451A03',
+    },
+    'academic-robe': {
+      outfit: '#312E81',
+      sleeve: '#312E81',
+      pants: '#1E1B4B',
+      accent: '#F59E0B',
+      shoe: '#111827',
+    },
+    'explorer-jacket': {
+      outfit: '#785A3C',
+      sleeve: '#785A3C',
+      pants: '#4B5340',
+      accent: '#D97706',
+      shoe: '#3B2818',
+    },
+  };
+
+  const theme = costumeTheme[activeCostume] || costumeTheme['exact-photo'];
+  const skinHex = faceRig?.sampledSkinHex || sanitizeColorHex(spec.skinTone, '#D99B72');
+  const outfitHex = theme.outfit;
+  const sleeveHex = theme.sleeve;
+  const hairHex = sanitizeColorHex(spec.hairColor, '#1F2937');
+  const outfitStyle =
+    spec.outfitStyle ||
+    (spec.archetype === 'priest' || spec.archetype === 'mystic'
+      ? 'robe'
+      : spec.archetype === 'warrior'
+        ? 'armor'
+        : 'tunic');
+
+  const skinMat = makeMaterial(style, { color: skinHex, roughness: 0.48, metalness: 0.02, clearcoat: 0.1 });
   const clothMat = makeMaterial(style, {
     color: outfitHex,
     roughness: outfitStyle === 'armor' ? 0.25 : 0.72,
-    metalness: outfitStyle === 'armor' ? 0.85 : 0.05,
+    metalness: outfitStyle === 'armor' ? 0.85 : 0.04,
   });
-  const trimMat = makeMaterial(style, { color: accentColor, roughness: 0.26, metalness: 0.78 });
+  const sleeveMat = makeMaterial(style, { color: sleeveHex, roughness: 0.72, metalness: 0.04 });
+  const trimMat = makeMaterial(style, { color: theme.accent, roughness: 0.28, metalness: 0.68 });
   const pantsMat = makeMaterial(style, {
-    color: outfitStyle === 'robe' || outfitStyle === 'drape' ? outfitHex : '#1E293B',
+    color: outfitStyle === 'robe' || outfitStyle === 'drape' ? outfitHex : theme.pants,
     roughness: 0.74,
-    metalness: 0.05,
+    metalness: 0.04,
   });
-  const bootMat = makeMaterial(style, { color: '#3F2312', roughness: 0.45, metalness: 0.15 });
-  const hairMat = makeMaterial(style, { color: hairHex, roughness: 0.78, metalness: 0.04 });
+  const bootMat = makeMaterial(style, { color: theme.shoe, roughness: 0.36, metalness: 0.14, clearcoat: 0.22 });
+  const hairMat = makeMaterial(style, { color: hairHex, roughness: 0.76, metalness: 0.04 });
 
   const pelvis = new THREE.Group();
   pelvis.position.y = 0.96;
   root.add(pelvis);
 
   // Pelvis / belt
-  const hipMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.26, 0.22, 14), clothMat);
+  const hipMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.23, 0.245, 0.22, 18), pantsMat);
   hipMesh.castShadow = true;
   hipMesh.receiveShadow = true;
   pelvis.add(hipMesh);
 
-  const beltMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.255, 0.255, 0.07, 14), trimMat);
+  const beltMat =
+    activeCostume === 'traditional-kasavu'
+      ? makeMaterial(style, { color: '#D97706', roughness: 0.28, metalness: 0.72 })
+      : makeMaterial(style, { color: '#1F2937', roughness: 0.42, metalness: 0.2 });
+  const beltMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.242, 0.242, 0.06, 18), beltMat);
   beltMesh.position.y = 0.08;
   pelvis.add(beltMesh);
 
-  // Helper to build 2-bone leg
+  // Helper to build anatomically proportioned 2-bone walking leg with rounded shoe
   const buildLeg = (side: -1 | 1): { thigh: THREE.Group; shin: THREE.Group } => {
     const thigh = new THREE.Group();
-    thigh.position.set(side * 0.14, -0.06, 0);
+    thigh.position.set(side * 0.135, -0.06, 0);
 
-    const upperGeo = new THREE.CylinderGeometry(0.095, 0.08, 0.44, 12);
-    const upper = new THREE.Mesh(upperGeo, pantsMat);
+    const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.092, 0.076, 0.44, 16), pantsMat);
     upper.position.y = -0.22;
     upper.castShadow = true;
     thigh.add(upper);
 
-    const kneeSphere = new THREE.Mesh(new THREE.SphereGeometry(0.082, 10, 10), pantsMat);
+    const kneeSphere = new THREE.Mesh(new THREE.SphereGeometry(0.078, 12, 12), pantsMat);
     kneeSphere.position.y = -0.44;
     thigh.add(kneeSphere);
 
@@ -361,15 +442,33 @@ function build3dCharacterRig(
     shin.position.y = -0.44;
     thigh.add(shin);
 
-    const lower = new THREE.Mesh(new THREE.CylinderGeometry(0.078, 0.062, 0.38, 12), pantsMat);
+    const lower = new THREE.Mesh(new THREE.CylinderGeometry(0.074, 0.058, 0.38, 16), pantsMat);
     lower.position.y = -0.19;
     lower.castShadow = true;
     shin.add(lower);
 
-    const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.1, 0.26), bootMat);
-    shoe.position.set(0, -0.41, 0.05);
-    shoe.castShadow = true;
-    shin.add(shoe);
+    if (activeCostume === 'traditional-kasavu') {
+      const zariHem = new THREE.Mesh(new THREE.CylinderGeometry(0.066, 0.064, 0.045, 14), trimMat);
+      zariHem.position.y = -0.34;
+      shin.add(zariHem);
+    }
+
+    // Contoured rounded shoe (heel + midsole + toe cap)
+    const shoeGroup = new THREE.Group();
+    shoeGroup.position.set(0, -0.41, 0.03);
+    const heel = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.06, 0.09, 12), bootMat);
+    const toe = new THREE.Mesh(new THREE.SphereGeometry(0.062, 12, 10), bootMat);
+    toe.scale.set(0.95, 0.65, 1.55);
+    toe.position.set(0, -0.01, 0.08);
+    const sole = new THREE.Mesh(
+      new THREE.BoxGeometry(0.115, 0.024, 0.24),
+      makeMaterial(style, { color: activeCostume === 'hoodie-creator' ? '#F8FAFC' : '#0F172A', roughness: 0.7 })
+    );
+    sole.position.set(0, -0.04, 0.055);
+    heel.castShadow = true;
+    toe.castShadow = true;
+    shoeGroup.add(heel, toe, sole);
+    shin.add(shoeGroup);
 
     pelvis.add(thigh);
     return { thigh, shin };
@@ -378,13 +477,24 @@ function build3dCharacterRig(
   const leftLegBuilt = buildLeg(-1);
   const rightLegBuilt = buildLeg(1);
 
-  // Flowing robe skirt cone when robe or drape
-  if (outfitStyle === 'robe' || outfitStyle === 'drape') {
-    const robeSkirt = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.42, 0.82, 16), clothMat);
-    robeSkirt.position.y = -0.36;
+  // Flowing robe skirt or Kerala Kasavu mundu lower drape
+  if (activeCostume === 'traditional-kasavu' || activeCostume === 'academic-robe' || outfitStyle === 'robe') {
+    const drapeCol = activeCostume === 'traditional-kasavu' ? '#F7F0DC' : outfitHex;
+    const drapeMat = makeMaterial(style, { color: drapeCol, roughness: 0.72, metalness: 0.03 });
+    const robeSkirt = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.34, 0.74, 20), drapeMat);
+    robeSkirt.position.y = -0.35;
     robeSkirt.castShadow = true;
     robeSkirt.receiveShadow = true;
     pelvis.add(robeSkirt);
+
+    if (activeCostume === 'traditional-kasavu') {
+      const kasavuBorder = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.328, 0.342, 0.055, 20),
+        makeMaterial(style, { color: '#D97706', roughness: 0.24, metalness: 0.78 })
+      );
+      kasavuBorder.position.y = -0.68;
+      pelvis.add(kasavuBorder);
+    }
   }
 
   // Torso group
@@ -392,17 +502,109 @@ function build3dCharacterRig(
   torso.position.y = 0.11;
   pelvis.add(torso);
 
-  const chestMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.29, 0.23, 0.62, 16), clothMat);
+  const chestMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.285, 0.225, 0.62, 22), clothMat);
   chestMesh.position.y = 0.31;
   chestMesh.castShadow = true;
   chestMesh.receiveShadow = true;
   torso.add(chestMesh);
 
-  // Outfit-specific 3D accents (stole, armor chestplate, lapels, shawl)
-  if (outfitStyle === 'robe' || outfitStyle === 'drape') {
+  // Exact-costume curved chest photography shell when user selects "Exact Costume from Photo (Auto)"
+  if (activeCostume === 'exact-photo' && faceRig?.torsoCanvas) {
+    const torsoTex = new THREE.CanvasTexture(faceRig.torsoCanvas);
+    torsoTex.colorSpace = THREE.SRGBColorSpace;
+    const shellGeo = new THREE.CylinderGeometry(
+      0.292,
+      0.232,
+      0.60,
+      24,
+      1,
+      true,
+      -Math.PI * 0.42,
+      Math.PI * 0.84
+    );
+    const shellMat = new THREE.MeshStandardMaterial({
+      map: torsoTex,
+      transparent: true,
+      alphaTest: 0.05,
+      roughness: 0.62,
+      metalness: 0.04,
+      side: THREE.FrontSide,
+    });
+    const chestPhotoShell = new THREE.Mesh(shellGeo, shellMat);
+    chestPhotoShell.position.y = 0.31;
+    torso.add(chestPhotoShell);
+  } else if (activeCostume === 'executive-suit') {
+    const shirtV = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.11, 0.02, 0.32, 10),
+      makeMaterial(style, { color: '#F8FAFC', roughness: 0.65 })
+    );
+    shirtV.position.set(0, 0.44, 0.19);
+    const tie = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.36, 6), trimMat);
+    tie.rotation.x = Math.PI;
+    tie.position.set(0, 0.36, 0.26);
+    torso.add(shirtV, tie);
+  } else if (activeCostume === 'lab-coat') {
+    const innerShirt = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.11, 0.04, 0.38, 10),
+      makeMaterial(style, { color: '#1E293B', roughness: 0.68 })
+    );
+    innerShirt.position.set(0, 0.42, 0.19);
+    const steth = new THREE.Mesh(
+      new THREE.TorusGeometry(0.14, 0.018, 8, 18, Math.PI * 1.15),
+      makeMaterial(style, { color: '#334155', roughness: 0.4, metalness: 0.45 })
+    );
+    steth.rotation.set(Math.PI * 0.42, 0, Math.PI);
+    steth.position.set(0, 0.52, 0.14);
+    const badge = new THREE.Mesh(
+      new THREE.BoxGeometry(0.08, 0.1, 0.02),
+      trimMat
+    );
+    badge.position.set(0.16, 0.42, 0.26);
+    torso.add(innerShirt, steth, badge);
+  } else if (activeCostume === 'traditional-kasavu') {
+    const kasavuSash = new THREE.Mesh(
+      new THREE.BoxGeometry(0.13, 0.64, 0.48),
+      makeMaterial(style, { color: '#FAF5E8', roughness: 0.68 })
+    );
+    kasavuSash.position.set(-0.04, 0.31, 0.01);
+    kasavuSash.rotation.z = -0.32;
+    const goldEdge = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.64, 0.49), trimMat);
+    goldEdge.position.set(0.01, 0.31, 0.01);
+    goldEdge.rotation.z = -0.32;
+    torso.add(kasavuSash, goldEdge);
+  } else if (activeCostume === 'hoodie-creator') {
+    const hoodRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.16, 0.055, 10, 18),
+      makeMaterial(style, { color: '#1F2937', roughness: 0.8 })
+    );
+    hoodRing.rotation.x = Math.PI / 2;
+    hoodRing.position.set(0, 0.59, -0.02);
+    const drawL = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.008, 0.008, 0.22, 6),
+      makeMaterial(style, { color: '#F8FAFC', roughness: 0.5 })
+    );
+    drawL.position.set(-0.055, 0.48, 0.26);
+    const drawR = drawL.clone();
+    drawR.position.x = 0.055;
+    torso.add(hoodRing, drawL, drawR);
+  } else if (activeCostume === 'academic-robe' || outfitStyle === 'robe' || outfitStyle === 'drape') {
     const stole = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.64, 0.49), trimMat);
     stole.position.y = 0.31;
     torso.add(stole);
+  } else if (activeCostume === 'explorer-jacket') {
+    const pocketMat = makeMaterial(style, { color: '#5C422B', roughness: 0.78 });
+    for (const px of [-0.14, 0.14]) {
+      const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.12, 0.04), pocketMat);
+      pocket.position.set(px, 0.38, 0.26);
+      torso.add(pocket);
+    }
+    const strap = new THREE.Mesh(
+      new THREE.BoxGeometry(0.055, 0.66, 0.49),
+      makeMaterial(style, { color: '#451A03', roughness: 0.45 })
+    );
+    strap.rotation.z = -0.38;
+    strap.position.y = 0.31;
+    torso.add(strap);
   } else if (outfitStyle === 'armor') {
     const breastplate = new THREE.Mesh(
       new THREE.CylinderGeometry(0.31, 0.25, 0.46, 12),
@@ -423,15 +625,16 @@ function build3dCharacterRig(
     torso.add(tie);
   }
 
-  // Arms
+  // Arms with matched sleeve & forearm fabric
+  const bareForearms = activeCostume === 'casual-shirt' || activeCostume === 'traditional-kasavu';
   const buildArm = (side: -1 | 1): { shoulder: THREE.Group; forearm: THREE.Group; handSocket: THREE.Group } => {
     const shoulder = new THREE.Group();
-    shoulder.position.set(side * 0.33, 0.56, 0);
+    shoulder.position.set(side * 0.32, 0.56, 0);
 
-    const shoulderCap = new THREE.Mesh(new THREE.SphereGeometry(0.095, 10, 10), clothMat);
+    const shoulderCap = new THREE.Mesh(new THREE.SphereGeometry(0.092, 12, 12), sleeveMat);
     shoulder.add(shoulderCap);
 
-    const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.065, 0.34, 10), clothMat);
+    const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.062, 0.34, 14), sleeveMat);
     upper.position.y = -0.17;
     upper.castShadow = true;
     shoulder.add(upper);
@@ -440,15 +643,17 @@ function build3dCharacterRig(
     forearm.position.y = -0.34;
     shoulder.add(forearm);
 
-    const elbow = new THREE.Mesh(new THREE.SphereGeometry(0.064, 10, 10), skinMat);
+    const foreMat = bareForearms ? skinMat : sleeveMat;
+    const elbow = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 10), foreMat);
     forearm.add(elbow);
 
-    const lower = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.052, 0.31, 10), skinMat);
+    const lower = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.048, 0.31, 14), foreMat);
     lower.position.y = -0.16;
     lower.castShadow = true;
     forearm.add(lower);
 
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.068, 10, 10), skinMat);
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.064, 12, 12), skinMat);
+    hand.scale.set(0.85, 1.15, 0.9);
     hand.position.y = -0.33;
     hand.castShadow = true;
     forearm.add(hand);
@@ -826,6 +1031,7 @@ function build3dCharacterRig(
     spec,
     baseX: spreadX,
     baseZ,
+    baseRotY,
     localLight,
   };
 }
@@ -1578,6 +1784,7 @@ function pose3dCharacterRig(
   const theta = progress * Math.PI * 2;
   const action = rig.spec.action;
   const breath = Math.sin(theta * 2 + idx) * 0.015;
+  const isPatrolWalker = rig.spec.isPresenter || action === 'walking';
 
   // Reset base transforms
   rig.pelvis.position.set(0, 0.96 + breath, 0);
@@ -1619,22 +1826,65 @@ function pose3dCharacterRig(
     brow.position.y = 0.342 + effectiveSpeech * 0.02;
   }
 
-  switch (action) {
-    case 'walking': {
-      const stride = Math.sin(theta * 3);
-      const strideOpp = -stride;
-      const dir = rig.spec.facing === 'left' ? -1 : 1;
-      rig.root.position.x = rig.baseX + (progress - 0.5) * 1.6 * dir;
-      rig.pelvis.position.y = 0.96 + Math.abs(Math.sin(theta * 3)) * 0.06;
-      rig.leftLeg.rotation.x = stride * 0.55;
-      rig.rightLeg.rotation.x = strideOpp * 0.55;
-      rig.leftShin.rotation.x = Math.max(0, -stride * 0.65);
-      rig.rightShin.rotation.x = Math.max(0, -strideOpp * 0.65);
-      rig.leftArm.rotation.x = strideOpp * 0.5;
-      rig.rightArm.rotation.x = stride * 0.5;
-      rig.torso.rotation.x = 0.08;
-      break;
+  // Smooth stage patrol walking locomotion for lead presenter or walking characters
+  if (isPatrolWalker) {
+    const pathAt = (t: number) => {
+      const ph = t * Math.PI * 2 + idx * 1.1;
+      const xOff = Math.sin(ph) * 0.95;
+      const zOff = Math.cos(ph * 1.5) * 0.38;
+      return { x: rig.baseX + xOff, z: rig.baseZ + zOff };
+    };
+    const curr = pathAt(progress);
+    const next = pathAt(Math.min(1, progress + 0.012));
+    const prev = pathAt(Math.max(0, progress - 0.012));
+    const vx = next.x - prev.x;
+    const vz = next.z - prev.z;
+    const speed = Math.hypot(vx, vz);
+
+    rig.root.position.x = curr.x;
+    rig.root.position.z = curr.z;
+
+    const strideIntensity = clamp(speed * 22 + (action === 'walking' ? 0.45 : 0.2), 0.2, 1.15);
+    const walkPhase = progress * Math.PI * 8 + idx;
+    const stride = Math.sin(walkPhase) * strideIntensity;
+
+    // Orient character subtly into walking direction while keeping face visible to audience
+    const moveYaw = clamp(Math.atan2(vx, vz + 0.03) * 0.32, -0.55, 0.65);
+    rig.root.rotation.y = lerp(rig.baseRotY, moveYaw, 0.45);
+
+    rig.pelvis.position.y = 0.96 + Math.abs(Math.cos(walkPhase)) * 0.055 * strideIntensity + breath;
+    rig.pelvis.rotation.z = Math.sin(walkPhase) * 0.032 * strideIntensity;
+    rig.torso.rotation.x = 0.05 * strideIntensity;
+    rig.torso.rotation.y = Math.cos(walkPhase) * 0.045 * strideIntensity;
+
+    rig.leftLeg.rotation.x = stride * 0.52;
+    rig.rightLeg.rotation.x = -stride * 0.52;
+    rig.leftShin.rotation.x = Math.max(0, -stride) * 0.68 + 0.08 * strideIntensity;
+    rig.rightShin.rotation.x = Math.max(0, stride) * 0.68 + 0.08 * strideIntensity;
+
+    // Arms counter-swing naturally while speaking or pointing toward explainer monitor
+    const gest = Math.sin(theta * 3 + idx) * (0.45 + effectiveSpeech * 0.55);
+    rig.leftArm.rotation.x = -stride * 0.44 - gest * 0.14;
+    rig.leftForearm.rotation.x = -0.45 - Math.max(0, stride) * 0.22;
+
+    if (action === 'pointing' || curr.x > rig.baseX + 0.18) {
+      rig.rightArm.rotation.x = -1.18 + stride * 0.16;
+      rig.rightArm.rotation.z = -0.22 - effectiveSpeech * 0.14;
+      rig.rightForearm.rotation.x = -0.18;
+    } else if (action === 'celebrating') {
+      rig.leftArm.rotation.z = 2.3 + Math.sin(theta * 4) * 0.18;
+      rig.rightArm.rotation.z = -2.3 - Math.sin(theta * 4) * 0.18;
+    } else {
+      rig.rightArm.rotation.x = stride * 0.36 - 0.52 + gest * 0.24;
+      rig.rightForearm.rotation.x = -0.72 - gest * 0.18;
     }
+
+    rig.head.rotation.x = Math.sin(theta * 3) * (0.04 + effectiveSpeech * 0.055);
+    rig.head.rotation.y = -rig.root.rotation.y * 0.35 + Math.cos(theta * 1.5) * 0.12;
+    return;
+  }
+
+  switch (action) {
     case 'casting':
     case 'blessing': {
       const lift = Math.sin(theta * 2) * 0.25;
@@ -1930,7 +2180,8 @@ export function createScene3dController(params: {
       style,
       contactTex,
       accent,
-      idx === 0 && (spec.isPresenter || plan.presenterProfile?.enabled) ? presenterFaceRig : null
+      idx === 0 && (spec.isPresenter || plan.presenterProfile?.enabled) ? presenterFaceRig : null,
+      idx === 0 ? plan.presenterProfile?.costumePreset : undefined
     );
     threeScene.add(built.root);
     return built;

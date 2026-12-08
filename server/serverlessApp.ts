@@ -25,6 +25,7 @@ import {
 } from './statelessAgents.js';
 import {
   parseUrlsField,
+  sanitizePresenterCostume,
   sanitizePresenterStyle,
   sanitizeVideoLanguage,
   validatePdfUpload,
@@ -195,6 +196,7 @@ export function mountStatelessAgentRoutes(app: Express): void {
         const presenterName =
           typeof req.body.presenterName === 'string' ? req.body.presenterName.trim().slice(0, 32) : '';
         const presenterStyle = sanitizePresenterStyle(req.body.presenterStyle);
+        const presenterCostume = sanitizePresenterCostume(req.body.presenterCostume);
 
         const result = await statelessOrchestrate({
           topic,
@@ -205,6 +207,7 @@ export function mountStatelessAgentRoutes(app: Express): void {
           personImageMimeType,
           presenterName,
           presenterStyle,
+          presenterCostume,
           language,
           aspectRatio,
           sceneCount,
