@@ -551,7 +551,7 @@ export default function App() {
             sceneTitle: scene.title,
             narration: scene.narration,
             aspectRatio: payload.aspectRatio,
-            timeoutMs: 45_000,
+            timeoutMs: 85_000,
           }).catch(() => null);
           if (freeAiClip?.videoUrl) {
             asset = {

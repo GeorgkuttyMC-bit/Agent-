@@ -766,12 +766,6 @@ function build3dCharacterRig(
   neck.position.y = 0.02;
   head.add(neck);
 
-  const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.23, 20, 18), skinMat);
-  cranium.position.y = 0.25;
-  cranium.castShadow = true;
-  cranium.receiveShadow = true;
-  head.add(cranium);
-
   const eyelids: THREE.Mesh[] = [];
   const eyebrows: THREE.Mesh[] = [];
   const mouthJaw = new THREE.Group();
@@ -779,108 +773,111 @@ function build3dCharacterRig(
   let photoJawBaseY: number | undefined;
 
   if (faceRig) {
-    // 3D Contoured Exact-Face Photo Hemisphere projected from Gemini Vision facial landmarks
-    const faceR = 0.242;
-    const faceGeo = new THREE.SphereGeometry(
-      faceR,
-      36,
-      28,
-      Math.PI * 0.14,
-      Math.PI * 0.72,
-      Math.PI * 0.12,
-      Math.PI * 0.76
-    );
-    const posAttr = faceGeo.getAttribute('position') as THREE.BufferAttribute;
-    const uvAttr = faceGeo.getAttribute('uv') as THREE.BufferAttribute;
-    const fCenterU = faceRig.faceCenter.x / faceRig.size;
-    const fCenterV = 1 - faceRig.faceCenter.y / faceRig.size;
-    const uSpan = 0.34;
-    const vSpan = 0.36;
+    // Natural back cranium volume behind the high-resolution contoured portrait shield (no flesh distortion)
+    const backHead = new THREE.Mesh(new THREE.SphereGeometry(0.21, 18, 16), hairMat);
+    backHead.position.set(0, 0.255, -0.05);
+    backHead.castShadow = true;
+    head.add(backHead);
 
+    // Gently contoured 1:1 UV portrait shield preserving exact photo likeness, proportions, and colors
+    const planeSize = 0.56;
+    const faceGeo = new THREE.PlaneGeometry(planeSize, planeSize, 16, 16);
+    const posAttr = faceGeo.getAttribute('position') as THREE.BufferAttribute;
+    const shieldZ = (vx: number, vyRel: number) => {
+      const nx = vx / (planeSize * 0.5);
+      const ny = vyRel / (planeSize * 0.5);
+      const r2 = Math.min(1, nx * nx + ny * ny);
+      return 0.205 + (1 - r2) * 0.046;
+    };
     for (let vi = 0; vi < posAttr.count; vi++) {
       const vx = posAttr.getX(vi);
       const vy = posAttr.getY(vi);
-      const u = clamp(fCenterU + (vx / faceR) * uSpan, 0.02, 0.98);
-      const v = clamp(fCenterV + (vy / faceR) * vSpan, 0.02, 0.98);
-      uvAttr.setXY(vi, u, v);
+      posAttr.setZ(vi, shieldZ(vx, vy));
     }
-    uvAttr.needsUpdate = true;
+    posAttr.needsUpdate = true;
+    faceGeo.computeVertexNormals();
 
     const headPhotoTex = new THREE.CanvasTexture(faceRig.headCanvas);
     headPhotoTex.colorSpace = THREE.SRGBColorSpace;
+    headPhotoTex.anisotropy = 8;
     const faceCapMat = new THREE.MeshStandardMaterial({
       map: headPhotoTex,
+      emissiveMap: headPhotoTex,
+      emissive: new THREE.Color('#ffffff'),
+      emissiveIntensity: 0.48,
       transparent: true,
-      roughness: 0.48,
-      metalness: 0.02,
-      alphaTest: 0.04,
+      roughness: 0.78,
+      metalness: 0.0,
+      alphaTest: 0.03,
     });
     const faceCapMesh = new THREE.Mesh(faceGeo, faceCapMat);
     faceCapMesh.position.y = 0.25;
     head.add(faceCapMesh);
 
-    const mapRigToSphere = (rx: number, ry: number, lift = 0.011) => {
-      const duNorm = (rx - faceRig.faceCenter.x) / faceRig.size;
-      const dvNorm = (faceRig.faceCenter.y - ry) / faceRig.size;
-      const vx = clamp((duNorm / uSpan) * faceR, -faceR * 0.72, faceR * 0.72);
-      const vy = clamp((dvNorm / vSpan) * faceR, -faceR * 0.78, faceR * 0.78);
-      const vz = Math.sqrt(Math.max(0.008, faceR * faceR - vx * vx - vy * vy)) + lift;
-      return { vx, vy: 0.25 + vy, vz };
+    const mapRigToShield = (rx: number, ry: number, lift = 0.008) => {
+      const vx = (rx / faceRig.size - 0.5) * planeSize;
+      const vyRel = (0.5 - ry / faceRig.size) * planeSize;
+      const vz = shieldZ(vx, vyRel) + lift;
+      return { vx, vy: 0.25 + vyRel, vz };
     };
 
-    // Skin-sampled blinking eyelids anchored at exact 3D eye coordinates
+    // Ultra-thin blink lash arcs hidden until active blink phase so eyes remain 100% pure photo
+    const lashMat = new THREE.MeshStandardMaterial({
+      color: '#2A1812',
+      transparent: true,
+      opacity: 0.65,
+      roughness: 0.75,
+    });
     for (const eyePt of [faceRig.leftEye, faceRig.rightEye]) {
-      const p3 = mapRigToSphere(eyePt.x, eyePt.y, 0.012);
-      const eyeW = Math.max(0.046, ((eyePt.rx * 2.1) / faceRig.size / uSpan) * faceR);
-      const lid = new THREE.Mesh(new THREE.BoxGeometry(eyeW, 0.007, 0.016), skinMat);
-      lid.position.set(p3.vx, p3.vy + 0.008, p3.vz);
-      lid.scale.y = 0.05;
+      const p3 = mapRigToShield(eyePt.x, eyePt.y, 0.007);
+      const eyeW = Math.max(0.038, ((eyePt.rx * 1.9) / faceRig.size) * planeSize);
+      const lid = new THREE.Mesh(new THREE.BoxGeometry(eyeW, 0.006, 0.004), lashMat);
+      lid.position.set(p3.vx, p3.vy, p3.vz);
+      lid.visible = false;
       eyelids.push(lid);
       head.add(lid);
     }
 
-    // Oral cavity behind exact photographic lower jaw/chin
-    const m3 = mapRigToSphere(faceRig.mouth.x, faceRig.mouth.y, 0.006);
-    const mW = Math.max(0.048, (faceRig.mouth.width / faceRig.size / uSpan) * faceR * 0.78);
+    // Oral cavity + 1:1 photographic jaw piece activated subtly only when speaking
+    const m3 = mapRigToShield(faceRig.mouth.x, faceRig.mouth.y, 0.004);
+    const mW = Math.max(0.04, (faceRig.mouth.width / faceRig.size) * planeSize * 0.76);
     mouthJaw.position.set(m3.vx, m3.vy, m3.vz);
+    mouthJaw.visible = false;
     const mouthCavity = new THREE.Mesh(
-      new THREE.BoxGeometry(mW, 0.022, 0.016),
-      new THREE.MeshStandardMaterial({ color: '#450A0E', roughness: 0.7 })
+      new THREE.PlaneGeometry(mW, 0.018),
+      new THREE.MeshBasicMaterial({ color: '#3B080C', transparent: true, opacity: 0.85 })
     );
-    const teethMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(mW * 0.74, 0.008, 0.018),
-      new THREE.MeshStandardMaterial({ color: '#FFFBEB', roughness: 0.3 })
-    );
-    teethMesh.position.y = 0.005;
-    mouthJaw.add(mouthCavity, teethMesh);
+    mouthJaw.add(mouthCavity);
     head.add(mouthJaw);
 
-    // Animated lower-lip + chin photographic shell driven smoothly by audio RMS
-    const jPlaneW = Math.max(0.09, (faceRig.jawWidth / faceRig.size / uSpan) * faceR);
-    const jPlaneH = Math.max(0.06, (faceRig.jawHeight / faceRig.size / vSpan) * faceR);
+    const jPlaneW = Math.max(0.08, (faceRig.jawWidth / faceRig.size) * planeSize);
+    const jPlaneH = Math.max(0.05, (faceRig.jawHeight / faceRig.size) * planeSize);
     const jawTex = new THREE.CanvasTexture(faceRig.jawCanvas);
     jawTex.colorSpace = THREE.SRGBColorSpace;
-    const jawGeo = new THREE.PlaneGeometry(jPlaneW, jPlaneH, 6, 4);
-    const jPos = jawGeo.getAttribute('position') as THREE.BufferAttribute;
-    for (let ji = 0; ji < jPos.count; ji++) {
-      const lx = jPos.getX(ji);
-      const curveZ = -(lx * lx) * 1.35;
-      jPos.setZ(ji, curveZ);
-    }
-    jPos.needsUpdate = true;
+    jawTex.anisotropy = 8;
+    const jawGeo = new THREE.PlaneGeometry(jPlaneW, jPlaneH, 4, 4);
     photoJawMesh = new THREE.Mesh(
       jawGeo,
       new THREE.MeshStandardMaterial({
         map: jawTex,
+        emissiveMap: jawTex,
+        emissive: new THREE.Color('#ffffff'),
+        emissiveIntensity: 0.48,
         transparent: true,
-        roughness: 0.5,
-        metalness: 0.02,
+        roughness: 0.78,
+        metalness: 0.0,
       })
     );
     photoJawBaseY = m3.vy - jPlaneH * 0.48;
-    photoJawMesh.position.set(m3.vx, photoJawBaseY, m3.vz + 0.013);
+    photoJawMesh.position.set(m3.vx, photoJawBaseY, m3.vz + 0.005);
+    photoJawMesh.visible = false;
     head.add(photoJawMesh);
   } else {
+    const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.23, 20, 18), skinMat);
+    cranium.position.y = 0.25;
+    cranium.castShadow = true;
+    cranium.receiveShadow = true;
+    head.add(cranium);
     // Stylized Nose
     const nose = new THREE.Mesh(new THREE.ConeGeometry(0.038, 0.09, 8), skinMat);
     nose.rotation.x = Math.PI / 2;
@@ -993,12 +990,12 @@ function build3dCharacterRig(
     const hood = new THREE.Mesh(new THREE.SphereGeometry(0.255, 14, 12), clothMat);
     hood.position.set(0, 0.28, -0.04);
     head.add(hood);
-  } else {
+  } else if (!faceRig) {
     const hairCap = new THREE.Mesh(
-      new THREE.SphereGeometry(faceRig ? 0.236 : 0.242, 14, 12, 0, Math.PI * 2, 0, Math.PI * (faceRig ? 0.45 : 0.56)),
+      new THREE.SphereGeometry(0.242, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.56),
       hairMat
     );
-    hairCap.position.set(0, faceRig ? 0.26 : 0.27, faceRig ? -0.03 : 0);
+    hairCap.position.set(0, 0.27, 0);
     head.add(hairCap);
     if (hw === 'bun') {
       const bun = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 10), hairMat);
@@ -1820,7 +1817,12 @@ function pose3dCharacterRig(
   const blinkPhase = (progress * 3 + idx * 0.4) % 1;
   const isBlinking = blinkPhase > 0.92 && blinkPhase < 0.98;
   for (const lid of rig.eyelids) {
-    lid.scale.y = isBlinking ? 5.5 : 0.05;
+    if (rig.photoJawMesh) {
+      lid.visible = isBlinking;
+      lid.scale.y = isBlinking ? 1.8 : 0.05;
+    } else {
+      lid.scale.y = isBlinking ? 5.5 : 0.05;
+    }
   }
 
   // Real-time audio lip-sync & eyebrow lift
@@ -1832,8 +1834,13 @@ function pose3dCharacterRig(
         ? clamp(0.32 + 0.28 * Math.sin(theta * 5 + idx) + 0.16 * Math.cos(theta * 8), 0.05, 0.9)
         : 0.04;
   if (rig.photoJawMesh && rig.photoJawBaseY !== undefined) {
-    rig.mouthJaw.scale.y = 0.2 + effectiveSpeech * 1.45;
-    rig.photoJawMesh.position.y = rig.photoJawBaseY - effectiveSpeech * 0.028;
+    const talking = effectiveSpeech > 0.16;
+    rig.mouthJaw.visible = talking;
+    rig.photoJawMesh.visible = talking;
+    if (talking) {
+      rig.mouthJaw.scale.y = 0.25 + (effectiveSpeech - 0.12) * 1.15;
+      rig.photoJawMesh.position.y = rig.photoJawBaseY - (effectiveSpeech - 0.12) * 0.022;
+    }
   } else {
     rig.mouthJaw.scale.y = 0.35 + effectiveSpeech * 2.25;
     rig.mouthJaw.position.y = 0.148 - effectiveSpeech * 0.015;
@@ -1864,9 +1871,11 @@ function pose3dCharacterRig(
     const walkPhase = progress * Math.PI * 8 + idx;
     const stride = Math.sin(walkPhase) * strideIntensity;
 
-    // Orient character subtly into walking direction while keeping face visible to audience
-    const moveYaw = clamp(Math.atan2(vx, vz + 0.03) * 0.32, -0.55, 0.65);
-    rig.root.rotation.y = lerp(rig.baseRotY, moveYaw, 0.45);
+    // Orient character subtly into walking direction while keeping presenter face front-facing to audience
+    const moveYaw = rig.spec.isPresenter
+      ? clamp(Math.atan2(vx, vz + 0.03) * 0.18, -0.22, 0.22)
+      : clamp(Math.atan2(vx, vz + 0.03) * 0.32, -0.55, 0.65);
+    rig.root.rotation.y = lerp(rig.baseRotY, moveYaw, rig.spec.isPresenter ? 0.35 : 0.45);
 
     rig.pelvis.position.y = 0.96 + Math.abs(Math.cos(walkPhase)) * 0.055 * strideIntensity + breath;
     rig.pelvis.rotation.z = Math.sin(walkPhase) * 0.032 * strideIntensity;
@@ -1895,8 +1904,10 @@ function pose3dCharacterRig(
       rig.rightForearm.rotation.x = -0.72 - gest * 0.18;
     }
 
-    rig.head.rotation.x = Math.sin(theta * 3) * (0.04 + effectiveSpeech * 0.055);
-    rig.head.rotation.y = -rig.root.rotation.y * 0.35 + Math.cos(theta * 1.5) * 0.12;
+    rig.head.rotation.x = Math.sin(theta * 3) * (0.035 + effectiveSpeech * 0.045);
+    rig.head.rotation.y = rig.spec.isPresenter
+      ? clamp(-rig.root.rotation.y * 0.6 + Math.cos(theta * 1.5) * 0.06, -0.1, 0.1)
+      : -rig.root.rotation.y * 0.35 + Math.cos(theta * 1.5) * 0.12;
     return;
   }
 
@@ -2176,14 +2187,14 @@ export function createScene3dController(params: {
     threeScene.add(monitor);
   }
 
-  // Build Story Objects in 3D
-  const storyProps: AnimatedStoryProp3D[] = (plan.storyObjects || [])
-    .slice(0, 4)
-    .map((obj) => {
-      const built = build3dStoryObject(obj, style, accent, contactTex);
-      threeScene.add(built.group);
-      return built;
-    });
+  // Skip low-poly 3D storyProps when compositing directly over realistic video backgrounds
+  const storyProps: AnimatedStoryProp3D[] = transparentBackdrop
+    ? []
+    : (plan.storyObjects || []).slice(0, 4).map((obj) => {
+        const built = build3dStoryObject(obj, style, accent, contactTex);
+        threeScene.add(built.group);
+        return built;
+      });
 
   // Build Articulated 3D Characters (mount exact photographic face onto presenter when photo is attached)
   const presenterFaceRig =

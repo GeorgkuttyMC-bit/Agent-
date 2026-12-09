@@ -39,6 +39,7 @@ import {
   sanitizeRealisticScene,
 } from './svgBuilder.js';
 import { renderCinematicPosterPng, renderSceneKeyframePng } from './svgRenderer.ts';
+import { findSubjectStockImages } from './stockImages.ts';
 import { sanitizeExternalUrls } from './urlUtils.ts';
 import { generateSceneVideoClip } from './videoProviders.ts';
 
@@ -1145,153 +1146,181 @@ For each scene (1..${scenes.length}), return JSON matching the schema:
       'noir-etching',
     ]);
 
-    const assets: ScenePromptAsset[] = await Promise.all(
-      scenes.map(async (scene, i) => {
-        const spec = promptSpecs[i] || promptSpecs[0];
-        const keyframeFile = `keyframe_${String(scene.sceneNumber).padStart(2, '0')}.png`;
-        const palette: [string, string, string] = [
-          spec?.colorPalette?.[0] || '#0D111A',
-          spec?.colorPalette?.[1] || '#172033',
-          spec?.colorPalette?.[2] || '#F59E0B',
-        ];
-        const fallbackMotions: ScenePromptAsset['cameraMotion'][] = is3dCharacterMode
-          ? ['zoom-in', 'pan-right', 'orbit-360', 'crane-up', 'drift']
-          : ['dolly-zoom', 'orbit-360', 'crane-up', 'handheld-cinema', 'zoom-in'];
-        const cameraMotion =
-          spec && validMotions.has(spec.cameraMotion)
-            ? spec.cameraMotion
-            : fallbackMotions[i % fallbackMotions.length];
-        const layoutVariant =
-          spec && validVariants.has(spec.layoutVariant)
-            ? spec.layoutVariant
-            : (['editorial-split', 'metric-spotlight', 'timeline-frame', 'diagram-grid'][
-                i % 4
-              ] as ScenePromptAsset['layoutVariant']);
-        const artStyle: ArtStyle =
-          spec?.artStyle && validArtStyles.has(spec.artStyle)
-            ? spec.artStyle
-            : 'cinematic-film';
+    const usedPhotoUrls = new Set<string>();
+    const presenterPhotoDataUrl =
+      personImageBuffer && personImageMimeType
+        ? `data:${personImageMimeType};base64,${personImageBuffer.toString('base64')}`
+        : undefined;
+    const assets: ScenePromptAsset[] = [];
 
-        const animationPlan = sanitizeAnimationPlan(
-          { environmentEffect: spec?.environmentEffect, animatedMotifs: spec?.animatedMotifs },
-          palette[2],
-          i
-        );
-        const characterScene = is3dCharacterMode
-          ? sanitizeCharacterScene(
-              spec?.characterScene,
-              palette[2],
-              i,
-              presenterProfile,
-              masterPlan.characterCostume
-            )
-          : undefined;
-        const realisticFocalSubject =
-          spec?.realisticScene?.focalSubject ||
-          spec?.focalSubject ||
-          `${scene.title}: ${scene.visualDescription.slice(0, 110)}`;
-        const realisticScene = !is3dCharacterMode
-          ? sanitizeRealisticScene(
-              { ...(spec?.realisticScene || {}), focalSubject: realisticFocalSubject },
-              palette[2],
-              i
-            )
-          : undefined;
+    for (let i = 0; i < scenes.length; i++) {
+      const scene = scenes[i];
+      const spec = promptSpecs[i] || promptSpecs[0];
+      const keyframeFile = `keyframe_${String(scene.sceneNumber).padStart(2, '0')}.png`;
+      const palette: [string, string, string] = [
+        spec?.colorPalette?.[0] || '#0D111A',
+        spec?.colorPalette?.[1] || '#172033',
+        spec?.colorPalette?.[2] || '#F59E0B',
+      ];
+      const fallbackMotions: ScenePromptAsset['cameraMotion'][] = is3dCharacterMode
+        ? ['zoom-in', 'pan-right', 'orbit-360', 'crane-up', 'drift']
+        : ['dolly-zoom', 'orbit-360', 'crane-up', 'handheld-cinema', 'zoom-in'];
+      const cameraMotion =
+        spec && validMotions.has(spec.cameraMotion)
+          ? spec.cameraMotion
+          : fallbackMotions[i % fallbackMotions.length];
+      const layoutVariant =
+        spec && validVariants.has(spec.layoutVariant)
+          ? spec.layoutVariant
+          : (['editorial-split', 'metric-spotlight', 'timeline-frame', 'diagram-grid'][
+              i % 4
+            ] as ScenePromptAsset['layoutVariant']);
+      const artStyle: ArtStyle =
+        spec?.artStyle && validArtStyles.has(spec.artStyle)
+          ? spec.artStyle
+          : 'cinematic-film';
 
-        await renderSceneKeyframePng({
-          scene,
-          projectTitle: masterPlan.projectTitle,
-          aspectRatio: input.aspectRatio,
-          colorPalette: palette,
-          layoutVariant,
-          artStyle,
-          artisticSvgElements: spec?.artisticSvgElements,
-          characterScene,
-          animationPlan,
-          outputPath: path.join(runDir, keyframeFile),
-        });
+      const animationPlan = sanitizeAnimationPlan(
+        { environmentEffect: spec?.environmentEffect, animatedMotifs: spec?.animatedMotifs },
+        palette[2],
+        i
+      );
+      const characterScene = is3dCharacterMode
+        ? sanitizeCharacterScene(
+            spec?.characterScene,
+            palette[2],
+            i,
+            presenterProfile,
+            masterPlan.characterCostume
+          )
+        : undefined;
+      const realisticFocalSubject =
+        spec?.realisticScene?.focalSubject ||
+        spec?.focalSubject ||
+        `${scene.title}: ${scene.visualDescription.slice(0, 110)}`;
+      const realisticScene = !is3dCharacterMode
+        ? sanitizeRealisticScene(
+            { ...(spec?.realisticScene || {}), focalSubject: realisticFocalSubject },
+            palette[2],
+            i
+          )
+        : undefined;
 
-        // Clean full-bleed AI-generated SVG artwork plate (no Wikimedia/NASA stock media)
-        const cleanPlateFile = `ai_plate_${String(scene.sceneNumber).padStart(2, '0')}.png`;
-        await renderSceneKeyframePng({
-          scene,
-          projectTitle: masterPlan.projectTitle,
-          aspectRatio: input.aspectRatio,
-          colorPalette: palette,
-          layoutVariant,
-          artStyle,
-          artisticSvgElements: spec?.artisticSvgElements,
-          animationPlan,
-          cleanPlateOnly: true,
-          outputPath: path.join(runDir, cleanPlateFile),
-        });
-        const aiArtworkUrl = `/api/runs/${encodeURIComponent(run.runId)}/files/${cleanPlateFile}`;
+      const subjectAnchors =
+        masterPlan.subjectKeywords && masterPlan.subjectKeywords.length > 0
+          ? masterPlan.subjectKeywords
+          : [masterPlan.projectTitle];
+      const stockMatches = await findSubjectStockImages({
+        queries: [
+          realisticFocalSubject,
+          scene.title,
+          ...subjectAnchors.slice(0, 2),
+        ],
+        fallbackQuery: masterPlan.projectTitle,
+        subjectAnchors,
+        preferFineArt: false,
+        usedUrls: usedPhotoUrls,
+        maxResults: 1,
+      }).catch(() => []);
+      const matchedPhoto = stockMatches[0];
 
-        const castNames =
-          characterScene?.characters.map((c) => `${c.name} (${c.action})`).join(', ') || 'narrator character';
-        const corePrompt =
-          spec?.masterPrompt ||
-          `${masterPlan.projectTitle} — ${scene.title}: ${scene.visualDescription}`;
-        const styleLabel = characterScene?.drawingStyle || 'stylized-pbr';
-        const settingLabel = characterScene?.setting || 'cinematic';
-        const lighting = spec?.lightingMood || 'Cinematic anamorphic golden-hour lighting';
+      await renderSceneKeyframePng({
+        scene,
+        projectTitle: masterPlan.projectTitle,
+        aspectRatio: input.aspectRatio,
+        colorPalette: palette,
+        layoutVariant,
+        artStyle,
+        stockImageDataUrl: matchedPhoto?.dataUrl,
+        stockCredit: matchedPhoto?.credit,
+        characterScene,
+        animationPlan,
+        presenterPhotoDataUrl,
+        presenterFaceLandmarks: presenterProfile?.faceLandmarks,
+        outputPath: path.join(runDir, keyframeFile),
+      });
 
-        const providerPrompts = is3dCharacterMode
-          ? {
-              higgsfield: `Higgsfield Cinema Studio [Camera: ${cameraMotion}] Full-screen background AI video for "${scene.title}": ${corePrompt}, ${lighting}, 35mm anamorphic lens`,
-              blender: `Blender 3D animation (${scene.targetDurationSec}s): rig & animate ${castNames} over full-bleed "${scene.title}" backdrop (${styleLabel}, EEVEE/Cycles PBR lighting, ${cameraMotion} camera). Scene cue: ${corePrompt}`,
-              blockbench: `Blockbench 3D low-poly scene: model stylized ${castNames} with 3D props in ${settingLabel}, keyframe bone rigs for ${scene.cameraDirection} (${styleLabel}).`,
-              spline: `Spline 3D interactive scene: compose 3D characters (${castNames}) and volumetric elements for "${scene.title}" with smooth ${cameraMotion} camera orbit.`,
-              mixamo: `Adobe Mixamo 3D auto-rig: apply stylized humanoid animations matching ${castNames} onto your 3D character mesh (${settingLabel}).`,
-              threejs: `Three.js WebGL 3D Editor: stage articulated 3D character meshes (${castNames}) over full-screen AI video for "${scene.title}".`,
-              haiper: `Stylized full-frame AI background animation, ${corePrompt}, ${lighting}`,
-              pixverse: `Full-bleed AI film shot, ${corePrompt}, dynamic lighting and atmospheric motion`,
-              ltx: `Full-screen AI background video for "${scene.title}": ${corePrompt}, smooth ${cameraMotion} camera`,
-              pika: `Photorealistic AI cinema background, ${corePrompt} -camera ${cameraMotion}`,
-              hailuo: `Cinematic AI background film shot, ${corePrompt}`,
-              kling: `Full-frame AI documentary background shot, ${corePrompt}, ${scene.cameraDirection}`,
-            }
-          : {
-              higgsfield: `Higgsfield Cinema Studio [Camera Preset: ${cameraMotion}] (${scene.targetDurationSec}s, ${input.aspectRatio}): ${corePrompt}. Optics: 35mm anamorphic f/1.4, Kodak film grain, ${lighting}. Motion: ${scene.cameraDirection}.`,
-              ltx: `LTX Studio / Open LTX-Video (${scene.targetDurationSec}s, ${input.aspectRatio}): ${corePrompt}. Camera: ${cameraMotion} (${scene.cameraDirection}). Lighting: ${lighting}. Ultra-clean 24fps full-frame film motion, shallow depth of field.`,
-              haiper: `Cinematic photorealistic AI video, 35mm anamorphic lens, ${corePrompt}, natural physical motion, ${lighting}, smooth ${cameraMotion} camera`,
-              pixverse: `High-realism AI film sequence, ${corePrompt}, rich atmospheric depth, ${lighting}, fluid camera movement (${scene.cameraDirection})`,
-              pika: `Photorealistic cinematic AI video shot, ${corePrompt}, ${lighting} -camera ${cameraMotion}`,
-              hailuo: `Cinematic AI documentary film shot (${scene.targetDurationSec}s), ${corePrompt}, realistic textures, ${lighting}, ${scene.cameraDirection}`,
-              kling: `Realistic live-action AI video generation, ${corePrompt}, natural motion physics, 50mm f/1.4 shallow depth of field, ${lighting}, ${scene.cameraDirection}`,
-              blender: `Blender photorealistic Cycles film shot (${scene.targetDurationSec}s): ${corePrompt}, ${lighting}, ${cameraMotion}`,
-              blockbench: `Low-poly cinematic scene: ${corePrompt}`,
-              spline: `Interactive 3D backdrop: ${corePrompt}`,
-              mixamo: `Character motion reference: ${corePrompt}`,
-              threejs: `WebGL cinematic scene: ${corePrompt}`,
-            };
+      // Clean full-bleed photorealistic backdrop plate (zero 2D vector cartoons)
+      const cleanPlateFile = `ai_plate_${String(scene.sceneNumber).padStart(2, '0')}.png`;
+      await renderSceneKeyframePng({
+        scene,
+        projectTitle: masterPlan.projectTitle,
+        aspectRatio: input.aspectRatio,
+        colorPalette: palette,
+        layoutVariant,
+        artStyle,
+        stockImageDataUrl: matchedPhoto?.dataUrl,
+        stockCredit: matchedPhoto?.credit,
+        animationPlan,
+        cleanPlateOnly: true,
+        outputPath: path.join(runDir, cleanPlateFile),
+      });
+      const aiArtworkUrl = `/api/runs/${encodeURIComponent(run.runId)}/files/${cleanPlateFile}`;
 
-        return {
-          sceneNumber: scene.sceneNumber,
-          masterPrompt: corePrompt,
-          negativePrompt:
-            spec?.negativePrompt ||
-            'off-topic, unrelated scenery, border, frame, tv monitor, blurry, distorted anatomy, jitter, text artifacts, watermark',
-          cameraMotion,
-          lightingMood: lighting,
-          colorPalette: palette,
-          providerPrompts,
-          layoutVariant,
-          artStyle,
-          characterScene,
-          realisticScene,
-          focalSubject: realisticFocalSubject,
-          stillImageFile: cleanPlateFile,
-          stockCredit: is3dCharacterMode
-            ? 'Animated Character + Full-Screen AI Background Video'
-            : 'Full-Screen AI Generated Video',
-          animationPlan,
-          aiArtworkUrl,
-          keyframeFile,
-          keyframeUrl: `/api/runs/${encodeURIComponent(run.runId)}/files/${keyframeFile}`,
-        };
-      })
-    );
+      const castNames =
+        characterScene?.characters.map((c) => `${c.name} (${c.action})`).join(', ') || 'narrator character';
+      const corePrompt =
+        spec?.masterPrompt ||
+        `${masterPlan.projectTitle} — ${scene.title}: ${scene.visualDescription}`;
+      const styleLabel = characterScene?.drawingStyle || 'stylized-pbr';
+      const settingLabel = characterScene?.setting || 'cinematic';
+      const lighting = spec?.lightingMood || 'Cinematic anamorphic golden-hour lighting';
+
+      const providerPrompts = is3dCharacterMode
+        ? {
+            higgsfield: `Higgsfield Cinema Studio [Camera: ${cameraMotion}] Full-screen background AI video for "${scene.title}": ${corePrompt}, ${lighting}, 35mm anamorphic lens`,
+            blender: `Blender 3D animation (${scene.targetDurationSec}s): rig & animate ${castNames} over full-bleed "${scene.title}" backdrop (${styleLabel}, EEVEE/Cycles PBR lighting, ${cameraMotion} camera). Scene cue: ${corePrompt}`,
+            blockbench: `Blockbench 3D low-poly scene: model stylized ${castNames} with 3D props in ${settingLabel}, keyframe bone rigs for ${scene.cameraDirection} (${styleLabel}).`,
+            spline: `Spline 3D interactive scene: compose 3D characters (${castNames}) and volumetric elements for "${scene.title}" with smooth ${cameraMotion} camera orbit.`,
+            mixamo: `Adobe Mixamo 3D auto-rig: apply stylized humanoid animations matching ${castNames} onto your 3D character mesh (${settingLabel}).`,
+            threejs: `Three.js WebGL 3D Editor: stage articulated 3D character meshes (${castNames}) over full-screen AI video for "${scene.title}".`,
+            haiper: `Stylized full-frame AI background animation, ${corePrompt}, ${lighting}`,
+            pixverse: `Full-bleed AI film shot, ${corePrompt}, dynamic lighting and atmospheric motion`,
+            ltx: `Full-screen AI background video for "${scene.title}": ${corePrompt}, smooth ${cameraMotion} camera`,
+            pika: `Photorealistic AI cinema background, ${corePrompt} -camera ${cameraMotion}`,
+            hailuo: `Cinematic AI background film shot, ${corePrompt}`,
+            kling: `Full-frame AI documentary background shot, ${corePrompt}, ${scene.cameraDirection}`,
+          }
+        : {
+            higgsfield: `Higgsfield Cinema Studio [Camera Preset: ${cameraMotion}] (${scene.targetDurationSec}s, ${input.aspectRatio}): ${corePrompt}. Optics: 35mm anamorphic f/1.4, Kodak film grain, ${lighting}. Motion: ${scene.cameraDirection}.`,
+            ltx: `LTX Studio / Open LTX-Video (${scene.targetDurationSec}s, ${input.aspectRatio}): ${corePrompt}. Camera: ${cameraMotion} (${scene.cameraDirection}). Lighting: ${lighting}. Ultra-clean 24fps full-frame film motion, shallow depth of field.`,
+            haiper: `Cinematic photorealistic AI video, 35mm anamorphic lens, ${corePrompt}, natural physical motion, ${lighting}, smooth ${cameraMotion} camera`,
+            pixverse: `High-realism AI film sequence, ${corePrompt}, rich atmospheric depth, ${lighting}, fluid camera movement (${scene.cameraDirection})`,
+            pika: `Photorealistic cinematic AI video shot, ${corePrompt}, ${lighting} -camera ${cameraMotion}`,
+            hailuo: `Cinematic AI documentary film shot (${scene.targetDurationSec}s), ${corePrompt}, realistic textures, ${lighting}, ${scene.cameraDirection}`,
+            kling: `Realistic live-action AI video generation, ${corePrompt}, natural motion physics, 50mm f/1.4 shallow depth of field, ${lighting}, ${scene.cameraDirection}`,
+            blender: `Blender photorealistic Cycles film shot (${scene.targetDurationSec}s): ${corePrompt}, ${lighting}, ${cameraMotion}`,
+            blockbench: `Low-poly cinematic scene: ${corePrompt}`,
+            spline: `Interactive 3D backdrop: ${corePrompt}`,
+            mixamo: `Character motion reference: ${corePrompt}`,
+            threejs: `WebGL cinematic scene: ${corePrompt}`,
+          };
+
+      assets.push({
+        sceneNumber: scene.sceneNumber,
+        masterPrompt: corePrompt,
+        negativePrompt:
+          spec?.negativePrompt ||
+          'off-topic, unrelated scenery, 2d drawing, cartoon, illustration, border, frame, tv monitor, blurry, distorted anatomy, jitter, text artifacts, watermark',
+        cameraMotion,
+        lightingMood: lighting,
+        colorPalette: palette,
+        providerPrompts,
+        layoutVariant,
+        artStyle,
+        characterScene,
+        realisticScene,
+        focalSubject: realisticFocalSubject,
+        stillImageFile: cleanPlateFile,
+        stockCredit: is3dCharacterMode
+          ? 'Animated Character + Full-Screen Realistic Video'
+          : 'Full-Screen Realistic AI Video',
+        animationPlan,
+        aiArtworkUrl,
+        keyframeFile,
+        keyframeUrl: `/api/runs/${encodeURIComponent(run.runId)}/files/${keyframeFile}`,
+      });
+    }
 
     run.assets = assets;
     const char3dCount = assets.filter((a) => Boolean(a.characterScene)).length;
@@ -1394,6 +1423,8 @@ export async function runDownstreamProductionStages(run: PipelineRun): Promise<v
     );
 
     const videoClips: VideoClipAsset[] = [];
+    const usedVideoUrls = new Set<string>();
+    const usedPhotoUrlsForVideo = new Set<string>();
     for (let i = 0; i < assets.length; i++) {
       const asset = assets[i];
       const vo = voiceovers.find((v) => v.sceneNumber === asset.sceneNumber);
@@ -1404,6 +1435,10 @@ export async function runDownstreamProductionStages(run: PipelineRun): Promise<v
         asset,
         scene: storyboard[i],
         projectTitle: run.masterPlan?.projectTitle || input.topic || 'SceneFlow Production',
+        subjectKeywords: run.masterPlan?.subjectKeywords,
+        presenterProfile: run.masterPlan?.presenterProfile,
+        usedVideoUrls,
+        usedPhotoUrls: usedPhotoUrlsForVideo,
         runDir,
         durationSec: sceneDur,
         aspectRatio: input.aspectRatio,

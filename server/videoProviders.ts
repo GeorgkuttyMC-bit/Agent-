@@ -2,6 +2,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import type {
   AspectRatio,
+  PresenterProfile,
   ScenePromptAsset,
   ServerCapabilities,
   StoryboardScene,
@@ -15,11 +16,14 @@ import {
   renderMotionClip,
   renderStockVideoClip,
 } from './ffmpegEngine.ts';
-import { renderCharacter3dCelFrames } from './svgRenderer.ts';
+import { renderCharacter3dCelFrames, renderSceneKeyframePng } from './svgRenderer.ts';
+import { findFreeStockVideo, findSubjectStockImages } from './stockImages.ts';
 import {
   buildPollinationsAiBackdropUrl,
   generateFreeHiggsfieldAiVideo,
 } from '../src/lib/freeAiVideoGen.ts';
+
+let lastPollinationsAttemptMs = 0;
 
 function isAllowedAiMediaUrl(rawUrl: string): boolean {
   try {
@@ -30,7 +34,10 @@ function isAllowedAiMediaUrl(rawUrl: string): boolean {
       host.endsWith('.hf.space') ||
       host.endsWith('.huggingface.co') ||
       host.endsWith('.hf.co') ||
-      host === 'image.pollinations.ai'
+      host === 'image.pollinations.ai' ||
+      host.endsWith('.wikimedia.org') ||
+      host === 'images-assets.nasa.gov' ||
+      host === 'images.metmuseum.org'
     );
   } catch {
     return false;
@@ -40,7 +47,7 @@ function isAllowedAiMediaUrl(rawUrl: string): boolean {
 async function downloadAiMediaFile(url: string, destPath: string): Promise<boolean> {
   if (!isAllowedAiMediaUrl(url)) return false;
   const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), 16000);
+  const timer = setTimeout(() => ac.abort(), 35_000);
   try {
     const res = await fetch(url, {
       headers: { 'User-Agent': 'SceneFlowStudio/1.0 (https://sceneflow.local)' },
@@ -56,6 +63,73 @@ async function downloadAiMediaFile(url: string, destPath: string): Promise<boole
   } finally {
     clearTimeout(timer);
   }
+}
+
+function getImageDimensions(buf: Buffer, mime: string): { width: number; height: number } {
+  try {
+    if (mime === 'image/png' && buf.length >= 24 && buf.toString('ascii', 1, 4) === 'PNG') {
+      return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+    }
+    if (mime === 'image/jpeg' && buf.length > 10 && buf[0] === 0xff && buf[1] === 0xd8) {
+      let i = 2;
+      while (i + 9 < buf.length) {
+        if (buf[i] !== 0xff) {
+          i++;
+          continue;
+        }
+        const marker = buf[i + 1];
+        if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2 || marker === 0xc3) {
+          return { width: buf.readUInt16BE(i + 7), height: buf.readUInt16BE(i + 5) };
+        }
+        if (marker === 0xd8 || marker === 0xd9 || (marker >= 0xd0 && marker <= 0xd7)) {
+          i += 2;
+        } else {
+          const segLen = buf.readUInt16BE(i + 2);
+          i += 2 + Math.max(2, segLen);
+        }
+      }
+    }
+    if (mime === 'image/webp' && buf.length >= 30 && buf.toString('ascii', 0, 4) === 'RIFF') {
+      const chunk = buf.toString('ascii', 12, 16);
+      if (chunk === 'VP8X') {
+        return {
+          width: 1 + (buf[24] | (buf[25] << 8) | (buf[26] << 16)),
+          height: 1 + (buf[27] | (buf[28] << 8) | (buf[29] << 16)),
+        };
+      }
+      if (chunk === 'VP8 ' && buf.length >= 30) {
+        return { width: buf.readUInt16LE(26) & 0x3fff, height: buf.readUInt16LE(28) & 0x3fff };
+      }
+    }
+  } catch {
+    // Fallback below
+  }
+  return { width: 512, height: 512 };
+}
+
+async function loadRunPresenterPhoto(
+  runDir: string
+): Promise<{ dataUrl: string; width: number; height: number } | null> {
+  const candidates: Array<{ file: string; mime: string }> = [
+    { file: 'presenter_photo.jpg', mime: 'image/jpeg' },
+    { file: 'presenter_photo.png', mime: 'image/png' },
+    { file: 'presenter_photo.webp', mime: 'image/webp' },
+  ];
+  for (const c of candidates) {
+    try {
+      const buf = await fs.readFile(path.join(runDir, c.file));
+      if (buf.length < 256) continue;
+      const dims = getImageDimensions(buf, c.mime);
+      return {
+        dataUrl: `data:${c.mime};base64,${buf.toString('base64')}`,
+        width: dims.width,
+        height: dims.height,
+      };
+    } catch {
+      // Try next extension
+    }
+  }
+  return null;
 }
 
 export async function getServerCapabilities(): Promise<ServerCapabilities> {
@@ -181,6 +255,10 @@ export interface GenerateSceneVideoParams {
   asset: ScenePromptAsset;
   scene?: StoryboardScene;
   projectTitle?: string;
+  subjectKeywords?: string[];
+  presenterProfile?: PresenterProfile;
+  usedVideoUrls?: Set<string>;
+  usedPhotoUrls?: Set<string>;
   runDir: string;
   durationSec: number;
   aspectRatio: AspectRatio;
@@ -198,7 +276,18 @@ export interface GeneratedSceneVideoResult {
 export async function generateSceneVideoClip(
   params: GenerateSceneVideoParams
 ): Promise<GeneratedSceneVideoResult> {
-  const { asset, scene, projectTitle, runDir, durationSec, aspectRatio } = params;
+  const {
+    asset,
+    scene,
+    projectTitle,
+    subjectKeywords,
+    presenterProfile,
+    usedVideoUrls,
+    usedPhotoUrls,
+    runDir,
+    durationSec,
+    aspectRatio,
+  } = params;
   const width = aspectRatio === '16:9' ? 1280 : 720;
   const height = aspectRatio === '16:9' ? 720 : 1280;
   const nn = String(asset.sceneNumber).padStart(2, '0');
@@ -209,6 +298,7 @@ export async function generateSceneVideoClip(
   const has3d = Boolean(asset.characterScene && scene);
   const tmpAiVideoPath = path.join(runDir, `aivid_${nn}.mp4`);
   const tmpAiBackdropImgPath = path.join(runDir, `aibackdrop_${nn}.jpg`);
+  const tmpCleanGradientPath = path.join(runDir, `bg_grad_${nn}.png`);
   const fullBgVideoPath = path.join(runDir, `part_${nn}_bg.mp4`);
   const frameDir = path.join(runDir, `frames_${nn}`);
 
@@ -224,10 +314,11 @@ export async function generateSceneVideoClip(
         lightingMood: asset.lightingMood,
         focalSubject: asset.focalSubject || asset.realisticScene?.focalSubject,
         projectTitle,
+        subjectKeywords,
         sceneTitle: scene?.title,
         narration: scene?.narration,
         aspectRatio,
-        timeoutMs: 45_000,
+        timeoutMs: 85_000,
       }).catch(() => null);
       if (freeAiRes?.videoUrl) {
         aiVideoUrl = freeAiRes.videoUrl;
@@ -236,9 +327,28 @@ export async function generateSceneVideoClip(
       }
     }
 
-    const downloadedAiVideo = aiVideoUrl
+    let downloadedAiVideo = aiVideoUrl
       ? await downloadAiMediaFile(aiVideoUrl, tmpAiVideoPath)
       : false;
+
+    // If LTX-Video hit ZeroGPU quota or failed, use strictly topic-anchored real live-action documentary video
+    if (!downloadedAiVideo) {
+      const anchors = subjectKeywords?.length ? subjectKeywords : projectTitle ? [projectTitle] : [];
+      const stockVid = await findFreeStockVideo({
+        queries: [
+          asset.focalSubject || scene?.title || asset.masterPrompt.slice(0, 80),
+          scene?.title || '',
+          ...anchors.slice(0, 2),
+        ].filter(Boolean),
+        fallbackQuery: projectTitle,
+        subjectAnchors: anchors,
+        usedVideoUrls,
+      }).catch(() => null);
+
+      if (stockVid?.videoUrl) {
+        downloadedAiVideo = await downloadAiMediaFile(stockVid.videoUrl, tmpAiVideoPath);
+      }
+    }
 
     if (downloadedAiVideo) {
       try {
@@ -257,28 +367,69 @@ export async function generateSceneVideoClip(
     }
 
     if (!hasLiveAiVideoBg) {
-      // Fall back to strictly content-matched Pollinations AI image -> full-bleed 30fps motion clip
-      const seedPrompt = [projectTitle, asset.focalSubject, scene?.title, asset.masterPrompt]
-        .filter(Boolean)
-        .join('. ');
-      const pollinationsUrl = buildPollinationsAiBackdropUrl({
-        prompt: seedPrompt,
-        aspectRatio,
-        seed: asset.sceneNumber * 137 + 19,
-      });
-      const downloadedAiImg = await downloadAiMediaFile(pollinationsUrl, tmpAiBackdropImgPath);
-      const aiPlatePath = asset.aiArtworkUrl?.startsWith('/api/runs/')
-        ? path.join(runDir, `ai_plate_${nn}.png`)
-        : null;
-      let resolvedPlate = imagePath;
+      // Rate-guarded photorealistic AI image or strict topic photography -> cinema optical motion (never 2D vector drawings)
+      let downloadedAiImg = false;
+      if (Date.now() - lastPollinationsAttemptMs >= 46_000) {
+        lastPollinationsAttemptMs = Date.now();
+        const seedPrompt = [projectTitle, asset.focalSubject, scene?.title, asset.masterPrompt]
+          .filter(Boolean)
+          .join('. ');
+        const pollinationsUrl = buildPollinationsAiBackdropUrl({
+          prompt: seedPrompt,
+          aspectRatio,
+          seed: asset.sceneNumber * 137 + 19,
+        });
+        downloadedAiImg = await downloadAiMediaFile(pollinationsUrl, tmpAiBackdropImgPath);
+      }
+
+      if (!downloadedAiImg) {
+        const anchors = subjectKeywords?.length ? subjectKeywords : projectTitle ? [projectTitle] : [];
+        const stockImgs = await findSubjectStockImages({
+          queries: [
+            asset.focalSubject || scene?.title || '',
+            scene?.title || '',
+            ...anchors.slice(0, 2),
+          ].filter(Boolean),
+          fallbackQuery: projectTitle,
+          subjectAnchors: anchors,
+          preferFineArt: false,
+          usedUrls: usedPhotoUrls,
+          maxResults: 1,
+        }).catch(() => []);
+        const match = stockImgs[0];
+        if (match?.dataUrl) {
+          const b64 = match.dataUrl.split(',')[1];
+          if (b64) {
+            await fs.writeFile(tmpAiBackdropImgPath, Buffer.from(b64, 'base64'));
+            downloadedAiImg = true;
+          }
+        }
+      }
+
+      const aiPlatePath = path.join(runDir, `ai_plate_${nn}.png`);
+      let resolvedPlate = '';
       if (downloadedAiImg) {
         resolvedPlate = tmpAiBackdropImgPath;
-      } else if (aiPlatePath) {
+      } else {
         try {
           await fs.access(aiPlatePath);
           resolvedPlate = aiPlatePath;
         } catch {
-          resolvedPlate = imagePath;
+          if (!has3d) {
+            resolvedPlate = imagePath;
+          } else if (scene) {
+            await renderSceneKeyframePng({
+              scene,
+              projectTitle: projectTitle || 'SceneFlow Production',
+              aspectRatio,
+              colorPalette: asset.colorPalette,
+              layoutVariant: asset.layoutVariant,
+              artStyle: asset.artStyle,
+              cleanPlateOnly: true,
+              outputPath: tmpCleanGradientPath,
+            });
+            resolvedPlate = tmpCleanGradientPath;
+          }
         }
       }
 
@@ -294,6 +445,7 @@ export async function generateSceneVideoClip(
     }
 
     if (has3d && scene) {
+      const presenterPhoto = await loadRunPresenterPhoto(runDir);
       try {
         await renderCharacter3dCelFrames({
           frameDir,
@@ -308,6 +460,10 @@ export async function generateSceneVideoClip(
             characterScene: asset.characterScene,
             animationPlan: asset.animationPlan,
             transparentBg: true,
+            presenterPhotoDataUrl: presenterPhoto?.dataUrl,
+            presenterPhotoWidth: presenterPhoto?.width,
+            presenterPhotoHeight: presenterPhoto?.height,
+            presenterFaceLandmarks: presenterProfile?.faceLandmarks,
           },
         });
         await compositeTransparentCelOverVideo({
@@ -334,6 +490,7 @@ export async function generateSceneVideoClip(
   } finally {
     await fs.unlink(tmpAiVideoPath).catch(() => {});
     await fs.unlink(tmpAiBackdropImgPath).catch(() => {});
+    await fs.unlink(tmpCleanGradientPath).catch(() => {});
     await fs.unlink(fullBgVideoPath).catch(() => {});
     await fs.rm(frameDir, { recursive: true, force: true }).catch(() => {});
   }

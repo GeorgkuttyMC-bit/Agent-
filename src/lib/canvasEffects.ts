@@ -810,12 +810,12 @@ export function buildExactFacePortraitRig(
     const faceWpx = clamp(lm.faceWidth, 0.18, 0.85) * srcW;
     const faceHpx = clamp(lm.faceHeight, 0.22, 0.9) * srcH;
     const cropSize = clamp(
-      Math.max(faceWpx * 1.48, faceHpx * 1.38),
-      Math.min(srcW, srcH) * 0.34,
-      Math.max(srcW, srcH) * 1.15
+      Math.max(faceWpx * 1.65, faceHpx * 1.55),
+      Math.min(srcW, srcH) * 0.36,
+      Math.max(srcW, srcH) * 1.2
     );
     const cxPx = clamp(lm.faceCenterX, 0.15, 0.85) * srcW;
-    const cyPx = clamp(lm.faceCenterY - 0.035, 0.15, 0.82) * srcH;
+    const cyPx = clamp(lm.faceCenterY - 0.045, 0.14, 0.82) * srcH;
     const srcX0 = cxPx - cropSize / 2;
     const srcY0 = cyPx - cropSize / 2;
     const size = 320;
@@ -946,14 +946,14 @@ export function buildExactFacePortraitRig(
     hCtx.save();
     hCtx.globalCompositeOperation = 'destination-in';
     const maskCenterX = faceCenter.x;
-    const maskCenterY = clamp(faceCenter.y - faceRigH * 0.04, size * 0.25, size * 0.65);
-    const rx = clamp(faceRigH * 0.52, size * 0.3, size * 0.47);
-    const ry = clamp(faceRigH * 0.64, size * 0.34, size * 0.48);
+    const maskCenterY = clamp(faceCenter.y - faceRigH * 0.05, size * 0.24, size * 0.64);
+    const rx = clamp(faceRigH * 0.56, size * 0.32, size * 0.48);
+    const ry = clamp(faceRigH * 0.67, size * 0.36, size * 0.49);
     hCtx.translate(maskCenterX, maskCenterY);
     hCtx.scale(1, ry / Math.max(1, rx));
-    const maskGrad = hCtx.createRadialGradient(0, 0, rx * 0.68, 0, 0, rx);
+    const maskGrad = hCtx.createRadialGradient(0, 0, rx * 0.78, 0, 0, rx);
     maskGrad.addColorStop(0, 'rgba(255, 255, 255, 1)');
-    maskGrad.addColorStop(0.84, 'rgba(255, 255, 255, 0.96)');
+    maskGrad.addColorStop(0.88, 'rgba(255, 255, 255, 0.97)');
     maskGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
     hCtx.fillStyle = maskGrad;
     hCtx.beginPath();
@@ -1614,8 +1614,8 @@ export function drawAnimatedPresenter2dCharacter(params: {
   ctx.fill();
 
   if (faceRig) {
-    // Exact photographic portrait head scaled so chin aligns seamlessly with neck/collar
-    const headDrawSize = 150;
+    // Exact photographic portrait head scaled cleanly so chin aligns seamlessly with neck/collar
+    const headDrawSize = 158;
     const chinRatio = faceRig.chinY / faceRig.size;
     const headLeft = -headDrawSize * (faceRig.faceCenter.x / faceRig.size);
     const headTop = -headDrawSize * chinRatio - 7;
@@ -1640,53 +1640,46 @@ export function drawAnimatedPresenter2dCharacter(params: {
       headDrawSize * 0.48
     );
     faceGlow.addColorStop(0, 'rgba(255, 255, 255, 0)');
-    faceGlow.addColorStop(0.85, hexToRgba(accent, 0.08));
+    faceGlow.addColorStop(0.85, hexToRgba(accent, 0.06));
     faceGlow.addColorStop(1, 'rgba(255, 255, 255, 0)');
     ctx.fillStyle = faceGlow;
     ctx.fillRect(headLeft, headTop, headDrawSize, headDrawSize);
     ctx.restore();
 
-    // Realistic skin-matched blinking eyelids over detected eyes
-    if (blinkAmount > 0.06) {
+    // Subtle natural lash blink without opaque paint patches
+    if (blinkAmount > 0.25) {
       for (const eye of [faceRig.leftEye, faceRig.rightEye]) {
         const ex = headLeft + eye.x * rigToDraw;
         const ey = headTop + eye.y * rigToDraw;
-        const erx = Math.max(4.5, eye.rx * rigToDraw * 1.08);
-        const ery = Math.max(2.2, erx * 0.56 * blinkAmount);
+        const erx = Math.max(4.5, eye.rx * rigToDraw * 1.04);
+        const ery = Math.max(1.8, erx * 0.45 * blinkAmount);
         ctx.save();
-        ctx.fillStyle = skinShade;
+        ctx.fillStyle = hexToRgba(skinShade, 0.48);
         ctx.beginPath();
         ctx.ellipse(ex, ey, erx, ery, 0, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = 'rgba(15, 10, 8, 0.55)';
-        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = 'rgba(20, 14, 12, 0.6)';
+        ctx.lineWidth = 1.1;
         ctx.beginPath();
-        ctx.moveTo(ex - erx * 0.85, ey + ery * 0.35);
-        ctx.quadraticCurveTo(ex, ey + ery * 0.65, ex + erx * 0.85, ey + ery * 0.35);
+        ctx.moveTo(ex - erx * 0.85, ey + ery * 0.3);
+        ctx.quadraticCurveTo(ex, ey + ery * 0.55, ex + erx * 0.85, ey + ery * 0.3);
         ctx.stroke();
         ctx.restore();
       }
     }
 
-    // Audio-RMS photographic jaw & lip-sync articulation on exact mouth coordinates
-    if (amp > 0.08) {
+    // Smooth photographic jaw & lip-sync articulation (keeps exact photo lips clean at rest)
+    if (amp > 0.14) {
       const mx = headLeft + faceRig.mouth.x * rigToDraw;
       const my = headTop + faceRig.mouth.y * rigToDraw;
-      const mw = Math.max(8, faceRig.mouth.width * rigToDraw * 0.48);
-      const jawDrop = amp * 6.5;
+      const mw = Math.max(8, faceRig.mouth.width * rigToDraw * 0.46);
+      const jawDrop = (amp - 0.1) * 5.8;
 
       ctx.save();
-      ctx.fillStyle = 'rgba(54, 12, 16, 0.86)';
+      ctx.fillStyle = 'rgba(54, 12, 16, 0.78)';
       ctx.beginPath();
-      ctx.ellipse(mx, my + jawDrop * 0.34, mw * 0.85, Math.max(1.8, jawDrop * 0.62), 0, 0, Math.PI * 2);
+      ctx.ellipse(mx, my + jawDrop * 0.34, mw * 0.82, Math.max(1.6, jawDrop * 0.58), 0, 0, Math.PI * 2);
       ctx.fill();
-
-      if (amp > 0.34) {
-        ctx.fillStyle = 'rgba(255, 250, 238, 0.85)';
-        ctx.beginPath();
-        ctx.ellipse(mx, my + jawDrop * 0.14, mw * 0.62, Math.min(2.2, jawDrop * 0.22), 0, 0, Math.PI * 2);
-        ctx.fill();
-      }
       ctx.restore();
 
       const drawJawW = faceRig.jawWidth * rigToDraw;
@@ -1906,9 +1899,8 @@ export function drawAnimatedPresenterExplainerStage(params: {
     ctx.fillRect(0, 0, width, height);
   }
 
-  // Subtle atmospheric grade & bottom ground scrim for presenter legibility (zero boxed frames)
-  drawAnimatedMotifs(ctx, width, height, p, animPlan.animatedMotifs);
-  drawEnvironmentEffect(ctx, width, height, p, animPlan.environmentEffect, accent, scene.sceneNumber, 0.42);
+  // Subtle atmospheric grade & bottom ground scrim for presenter legibility (zero boxed frames or 2D vector drawings)
+  drawEnvironmentEffect(ctx, width, height, p, animPlan.environmentEffect, accent, scene.sceneNumber, 0.36);
 
   const floorScrim = ctx.createLinearGradient(0, height * 0.65, 0, height);
   floorScrim.addColorStop(0, 'rgba(5, 7, 12, 0)');

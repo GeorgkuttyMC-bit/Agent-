@@ -316,7 +316,6 @@ function drawAnimatedSceneFrame(params: {
     ctx.fillRect(0, 0, width, height);
     ctx.restore();
 
-    drawAnimatedMotifs(ctx, width, height, progress, animPlan.animatedMotifs);
     drawEnvironmentEffect(
       ctx,
       width,
@@ -325,7 +324,7 @@ function drawAnimatedSceneFrame(params: {
       animPlan.environmentEffect,
       accentColor,
       scene.sceneNumber,
-      0.65
+      0.5
     );
   } else {
     let scale = 1.04;
@@ -392,7 +391,6 @@ function drawAnimatedSceneFrame(params: {
       offsetY
     );
 
-    drawAnimatedMotifs(ctx, width, height, progress, animPlan.animatedMotifs);
     drawEnvironmentEffect(
       ctx,
       width,
@@ -401,7 +399,7 @@ function drawAnimatedSceneFrame(params: {
       animPlan.environmentEffect,
       accentColor,
       scene.sceneNumber,
-      1.0
+      0.75
     );
   }
 
@@ -634,19 +632,40 @@ export async function synthesizeSceneClipInBrowser(params: {
     loadImageSafe(asset.aiArtworkUrl),
     loadImageSafe(resolvedPresenterSrc),
     hasManualImportedClip ? loadAiMediaVideo(asset.stockVideoUrl, 8000) : Promise.resolve(null),
-    loadAiMediaVideo(asset.aiGeneratedVideoUrl, 12000),
+    loadAiMediaVideo(asset.aiGeneratedVideoUrl, 30000),
   ]);
 
   let pollinationsImg: HTMLImageElement | null = null;
   if (!aiVideoEl && !importedVideoEl) {
-    const aiPromptSeed = [asset.focalSubject, scene.title, asset.masterPrompt].filter(Boolean).join('. ');
-    pollinationsImg = await loadImageSafe(
-      buildPollinationsAiBackdropUrl({
-        prompt: aiPromptSeed,
-        aspectRatio,
-        seed: scene.sceneNumber * 137 + 19,
-      })
-    );
+    try {
+      const fbRes = await fetch('/api/agents/photorealistic-fallback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          queries: [asset.focalSubject || scene.title, scene.title],
+          fallbackQuery: scene.title,
+          subjectAnchors: [asset.focalSubject || scene.title],
+        }),
+      });
+      if (fbRes.ok) {
+        const fbJson = (await fbRes.json()) as { dataUrl?: string };
+        if (fbJson.dataUrl) {
+          pollinationsImg = await loadImageSafe(fbJson.dataUrl);
+        }
+      }
+    } catch {
+      // Fallback safely to pre-attached aiArtworkImg or Pollinations
+    }
+    if (!pollinationsImg && (!aiArtworkImg || (asset.aiArtworkUrl || '').startsWith('data:image/svg+xml'))) {
+      const aiPromptSeed = [asset.focalSubject, scene.title, asset.masterPrompt].filter(Boolean).join('. ');
+      pollinationsImg = await loadImageSafe(
+        buildPollinationsAiBackdropUrl({
+          prompt: aiPromptSeed,
+          aspectRatio,
+          seed: scene.sceneNumber * 137 + 19,
+        })
+      );
+    }
   }
 
   let ampEnvelope: Float32Array | null = null;
@@ -817,25 +836,21 @@ export async function assembleFinalVideoInBrowser(params: {
       storyboard.map(async (scene) => {
         const asset = assets.find((a) => a.sceneNumber === scene.sceneNumber) || assets[0];
         const vo = voiceovers.find((v) => v.sceneNumber === scene.sceneNumber);
-        const aiPromptSeed = [masterPlan?.projectTitle, asset.focalSubject, scene.title, asset.masterPrompt]
-          .filter(Boolean)
-          .join('. ');
-        const [keyframeImg, aiArtworkImg, pollinationsImg, audioBuf] = await Promise.all([
+        const [keyframeImg, aiArtworkImg, audioBuf] = await Promise.all([
           loadImage(asset.keyframeUrl),
           loadImageSafe(asset.aiArtworkUrl),
-          !asset.aiGeneratedVideoUrl
-            ? loadImageSafe(
-                buildPollinationsAiBackdropUrl({
-                  prompt: aiPromptSeed,
-                  aspectRatio,
-                  seed: scene.sceneNumber * 137 + 19,
-                })
-              )
-            : Promise.resolve(null),
           vo ? decodeWavToBuffer(audioCtx, vo.audioUrl) : Promise.resolve(null),
         ]);
         const dur = Math.max(2.5, audioBuf ? audioBuf.duration + 0.35 : vo?.durationSec || scene.targetDurationSec);
-        return { scene, asset, keyframeImg, aiArtworkImg, pollinationsImg, audioBuf, dur };
+        return {
+          scene,
+          asset,
+          keyframeImg,
+          aiArtworkImg,
+          pollinationsImg: null as HTMLImageElement | null,
+          audioBuf,
+          dur,
+        };
       })
     ),
   ]);
@@ -927,20 +942,48 @@ export async function assembleFinalVideoInBrowser(params: {
     );
     const [importedVideoEl, aiVideoEl] = await Promise.all([
       hasManualImportedClip ? loadAiMediaVideo(item.asset.stockVideoUrl, 8000) : Promise.resolve(null),
-      loadAiMediaVideo(item.asset.aiGeneratedVideoUrl, 12000),
+      loadAiMediaVideo(item.asset.aiGeneratedVideoUrl, 30000),
     ]);
     let pollinationsFallbackImg = item.pollinationsImg;
-    if (!aiVideoEl && !importedVideoEl && !pollinationsFallbackImg) {
-      const seedPrompt = [masterPlan?.projectTitle, item.asset.focalSubject, item.scene.title, item.asset.masterPrompt]
-        .filter(Boolean)
-        .join('. ');
-      pollinationsFallbackImg = await loadImageSafe(
-        buildPollinationsAiBackdropUrl({
-          prompt: seedPrompt,
-          aspectRatio,
-          seed: item.scene.sceneNumber * 137 + 19,
-        })
-      );
+    const artworkIsRasterPhoto = Boolean(
+      item.aiArtworkImg &&
+        item.aiArtworkImg.naturalWidth > 0 &&
+        !(item.asset.aiArtworkUrl || '').startsWith('data:image/svg+xml')
+    );
+    if (!aiVideoEl && !importedVideoEl && !pollinationsFallbackImg && !artworkIsRasterPhoto) {
+      try {
+        const fbRes = await fetch('/api/agents/photorealistic-fallback', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            queries: [item.asset.focalSubject || item.scene.title, item.scene.title],
+            fallbackQuery: masterPlan?.projectTitle || item.scene.title,
+            subjectAnchors: masterPlan?.subjectKeywords?.length
+              ? masterPlan.subjectKeywords
+              : [masterPlan?.projectTitle || item.scene.title],
+          }),
+        });
+        if (fbRes.ok) {
+          const fbJson = (await fbRes.json()) as { dataUrl?: string };
+          if (fbJson.dataUrl) {
+            pollinationsFallbackImg = await loadImageSafe(fbJson.dataUrl);
+          }
+        }
+      } catch {
+        // Continue to Pollinations single fallback
+      }
+      if (!pollinationsFallbackImg) {
+        const seedPrompt = [masterPlan?.projectTitle, item.asset.focalSubject, item.scene.title, item.asset.masterPrompt]
+          .filter(Boolean)
+          .join('. ');
+        pollinationsFallbackImg = await loadImageSafe(
+          buildPollinationsAiBackdropUrl({
+            prompt: seedPrompt,
+            aspectRatio,
+            seed: item.scene.sceneNumber * 137 + 19,
+          })
+        );
+      }
     }
 
     let scene3dController: Scene3dController | null = null;

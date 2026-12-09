@@ -934,84 +934,108 @@ For each scene, return JSON matching the schema:
     'noir-etching',
   ]);
 
-  const assets: ScenePromptAsset[] = await Promise.all(
-    storyboard.map(async (scene, i) => {
-      const spec = specs[i] || specs[0];
-      const palette: [string, string, string] = [
-        spec?.colorPalette?.[0] || '#0D111A',
-        spec?.colorPalette?.[1] || '#172033',
-        spec?.colorPalette?.[2] || '#F59E0B',
-      ];
-      const fallbackMotions: ScenePromptAsset['cameraMotion'][] = is3dCharacterMode
-        ? ['zoom-in', 'pan-right', 'orbit-360', 'crane-up', 'drift']
-        : ['dolly-zoom', 'orbit-360', 'crane-up', 'handheld-cinema', 'zoom-in'];
-      const cameraMotion =
-        spec && validMotions.has(spec.cameraMotion)
-          ? spec.cameraMotion
-          : fallbackMotions[i % fallbackMotions.length];
-      const layoutVariant =
-        spec && validVariants.has(spec.layoutVariant)
-          ? spec.layoutVariant
-          : (['editorial-split', 'metric-spotlight', 'timeline-frame', 'diagram-grid'][
-              i % 4
-            ] as ScenePromptAsset['layoutVariant']);
-      const artStyle: ArtStyle =
-        spec?.artStyle && validArtStyles.has(spec.artStyle)
-          ? spec.artStyle
-          : 'cinematic-film';
+  const usedPhotoUrls = new Set<string>();
+  const assets: ScenePromptAsset[] = [];
 
-      const animationPlan = sanitizeAnimationPlan(
-        { environmentEffect: spec?.environmentEffect, animatedMotifs: spec?.animatedMotifs },
-        palette[2],
-        i
-      );
-      const characterScene = is3dCharacterMode
-        ? sanitizeCharacterScene(
-            spec?.characterScene,
-            palette[2],
-            i,
-            presenterProfile,
-            masterPlan.characterCostume
-          )
-        : undefined;
-      const realisticFocalSubject =
-        spec?.realisticScene?.focalSubject ||
-        spec?.focalSubject ||
-        `${scene.title}: ${scene.visualDescription.slice(0, 110)}`;
-      const realisticScene = !is3dCharacterMode
-        ? sanitizeRealisticScene(
-            { ...(spec?.realisticScene || {}), focalSubject: realisticFocalSubject },
-            palette[2],
-            i
-          )
-        : undefined;
+  for (let i = 0; i < storyboard.length; i++) {
+    const scene = storyboard[i];
+    const spec = specs[i] || specs[0];
+    const palette: [string, string, string] = [
+      spec?.colorPalette?.[0] || '#0D111A',
+      spec?.colorPalette?.[1] || '#172033',
+      spec?.colorPalette?.[2] || '#F59E0B',
+    ];
+    const fallbackMotions: ScenePromptAsset['cameraMotion'][] = is3dCharacterMode
+      ? ['zoom-in', 'pan-right', 'orbit-360', 'crane-up', 'drift']
+      : ['dolly-zoom', 'orbit-360', 'crane-up', 'handheld-cinema', 'zoom-in'];
+    const cameraMotion =
+      spec && validMotions.has(spec.cameraMotion)
+        ? spec.cameraMotion
+        : fallbackMotions[i % fallbackMotions.length];
+    const layoutVariant =
+      spec && validVariants.has(spec.layoutVariant)
+        ? spec.layoutVariant
+        : (['editorial-split', 'metric-spotlight', 'timeline-frame', 'diagram-grid'][
+            i % 4
+          ] as ScenePromptAsset['layoutVariant']);
+    const artStyle: ArtStyle =
+      spec?.artStyle && validArtStyles.has(spec.artStyle)
+        ? spec.artStyle
+        : 'cinematic-film';
 
-      // Always build bespoke content-anchored AI SVG keyframe & clean full-bleed AI backdrop plate (no Wikimedia/NASA stock photos)
-      const svg = buildSceneKeyframeSvg({
-        scene,
-        projectTitle: masterPlan.projectTitle,
-        aspectRatio,
-        colorPalette: palette,
-        layoutVariant,
-        artStyle,
-        artisticSvgElements: spec?.artisticSvgElements,
-        characterScene,
-        animationPlan,
-      });
-      const svgDataUrl = `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`;
+    const animationPlan = sanitizeAnimationPlan(
+      { environmentEffect: spec?.environmentEffect, animatedMotifs: spec?.animatedMotifs },
+      palette[2],
+      i
+    );
+    const characterScene = is3dCharacterMode
+      ? sanitizeCharacterScene(
+          spec?.characterScene,
+          palette[2],
+          i,
+          presenterProfile,
+          masterPlan.characterCostume
+        )
+      : undefined;
+    const realisticFocalSubject =
+      spec?.realisticScene?.focalSubject ||
+      spec?.focalSubject ||
+      `${scene.title}: ${scene.visualDescription.slice(0, 110)}`;
+    const realisticScene = !is3dCharacterMode
+      ? sanitizeRealisticScene(
+          { ...(spec?.realisticScene || {}), focalSubject: realisticFocalSubject },
+          palette[2],
+          i
+        )
+      : undefined;
 
-      const cleanArtworkSvg = buildSceneKeyframeSvg({
-        scene,
-        projectTitle: masterPlan.projectTitle,
-        aspectRatio,
-        colorPalette: palette,
-        layoutVariant,
-        artStyle,
-        artisticSvgElements: spec?.artisticSvgElements,
-        animationPlan,
-        cleanPlateOnly: true,
-      });
-      const aiArtworkUrl = `data:image/svg+xml;base64,${Buffer.from(cleanArtworkSvg, 'utf8').toString('base64')}`;
+    const subjectAnchors =
+      masterPlan.subjectKeywords && masterPlan.subjectKeywords.length > 0
+        ? masterPlan.subjectKeywords
+        : [masterPlan.projectTitle];
+    const stockMatches = await findSubjectStockImages({
+      queries: [
+        realisticFocalSubject,
+        scene.title,
+        ...subjectAnchors.slice(0, 2),
+      ],
+      fallbackQuery: masterPlan.projectTitle,
+      subjectAnchors,
+      preferFineArt: false,
+      usedUrls: usedPhotoUrls,
+      maxResults: 1,
+    }).catch(() => []);
+    const matchedPhoto = stockMatches[0];
+
+    const svg = buildSceneKeyframeSvg({
+      scene,
+      projectTitle: masterPlan.projectTitle,
+      aspectRatio,
+      colorPalette: palette,
+      layoutVariant,
+      artStyle,
+      stockImageDataUrl: matchedPhoto?.dataUrl,
+      stockCredit: matchedPhoto?.credit,
+      characterScene,
+      animationPlan,
+    });
+    const svgDataUrl = `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`;
+
+    const cleanArtworkSvg = buildSceneKeyframeSvg({
+      scene,
+      projectTitle: masterPlan.projectTitle,
+      aspectRatio,
+      colorPalette: palette,
+      layoutVariant,
+      artStyle,
+      stockImageDataUrl: matchedPhoto?.dataUrl,
+      stockCredit: matchedPhoto?.credit,
+      animationPlan,
+      cleanPlateOnly: true,
+    });
+    const aiArtworkUrl = matchedPhoto?.dataUrl
+      ? matchedPhoto.dataUrl
+      : `data:image/svg+xml;base64,${Buffer.from(cleanArtworkSvg, 'utf8').toString('base64')}`;
 
       const castNames =
         characterScene?.characters.map((c) => `${c.name} (${c.action})`).join(', ') || 'narrator character';
@@ -1052,12 +1076,12 @@ For each scene, return JSON matching the schema:
             threejs: `WebGL cinematic scene: ${corePrompt}`,
           };
 
-      return {
+      assets.push({
         sceneNumber: scene.sceneNumber,
         masterPrompt: corePrompt,
         negativePrompt:
           spec?.negativePrompt ||
-          'off-topic, unrelated scenery, border, frame, tv monitor, blurry, distorted anatomy, jitter, text artifacts, watermark',
+          'off-topic, unrelated scenery, 2d drawing, cartoon, illustration, border, frame, tv monitor, blurry, distorted anatomy, jitter, text artifacts, watermark',
         cameraMotion,
         lightingMood: lighting,
         colorPalette: palette,
@@ -1068,15 +1092,14 @@ For each scene, return JSON matching the schema:
         realisticScene,
         focalSubject: realisticFocalSubject,
         stockCredit: is3dCharacterMode
-          ? 'Animated Character + Full-Screen AI Background Video'
-          : 'Full-Screen AI Generated Video',
+          ? 'Animated Character + Full-Screen Realistic Video'
+          : 'Full-Screen Realistic AI Video',
         animationPlan,
         aiArtworkUrl,
         keyframeFile: `keyframe_${String(scene.sceneNumber).padStart(2, '0')}.svg`,
         keyframeUrl: svgDataUrl,
-      };
-    })
-  );
+      });
+  }
 
   return { assets };
 }

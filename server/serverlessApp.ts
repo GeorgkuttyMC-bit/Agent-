@@ -14,6 +14,7 @@ import type {
   VoiceoverClip,
 } from '../src/types/pipeline.js';
 import { generateFreeHiggsfieldAiVideo } from '../src/lib/freeAiVideoGen.js';
+import { findFreeStockVideo, findSubjectStockImages } from './stockImages.js';
 import {
   statelessAssets,
   statelessExplainerAudio,
@@ -520,21 +521,84 @@ export function mountStatelessAgentRoutes(app: Express): void {
         sceneTitle: body.sceneTitle,
         narration: body.narration,
         aspectRatio: body.aspectRatio === '9:16' ? '9:16' : '16:9',
-        timeoutMs: 45_000,
+        timeoutMs: 85_000,
         allowServerProxyFallback: false,
       });
-      if (!result?.videoUrl) {
-        res.json({ videoUrl: null });
+      if (result?.videoUrl) {
+        res.json({
+          videoUrl: `/api/proxy-ai-video?url=${encodeURIComponent(result.videoUrl)}`,
+          rawVideoUrl: result.videoUrl,
+          modelName: result.modelName,
+        });
         return;
       }
-      res.json({
-        videoUrl: `/api/proxy-ai-video?url=${encodeURIComponent(result.videoUrl)}`,
-        rawVideoUrl: result.videoUrl,
-        modelName: result.modelName,
-      });
+
+      // If free AI video quota/timeout hit, fetch strictly subject-anchored live-action video or photo instead of 2D vector art
+      const anchors = [
+        body.projectTitle?.trim() || '',
+        ...(Array.isArray(body.subjectKeywords) ? body.subjectKeywords : []),
+      ].filter(Boolean);
+      const queries = [
+        body.focalSubject?.trim() || '',
+        `${body.projectTitle || ''} ${body.sceneTitle || ''}`.trim(),
+        body.sceneTitle?.trim() || '',
+      ].filter(Boolean);
+
+      const fallbackVideo = await findFreeStockVideo({
+        queries: queries.length > 0 ? queries : anchors,
+        fallbackQuery: body.projectTitle?.trim(),
+        subjectAnchors: anchors,
+      }).catch(() => null);
+
+      if (fallbackVideo?.videoUrl) {
+        res.json({
+          videoUrl: `/api/proxy-ai-video?url=${encodeURIComponent(fallbackVideo.videoUrl)}`,
+          rawVideoUrl: fallbackVideo.videoUrl,
+          modelName: fallbackVideo.credit,
+        });
+        return;
+      }
+
+      res.json({ videoUrl: null });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'AI video generation failed';
       res.status(502).json({ error: msg });
+    }
+  });
+
+  app.post('/api/agents/photorealistic-fallback', async (req, res) => {
+    try {
+      const { projectTitle, subjectKeywords, focalSubject, sceneTitle } = req.body as {
+        projectTitle?: string;
+        subjectKeywords?: string[];
+        focalSubject?: string;
+        sceneTitle?: string;
+      };
+      const anchors = [
+        projectTitle?.trim() || '',
+        ...(Array.isArray(subjectKeywords) ? subjectKeywords : []),
+      ].filter(Boolean);
+      const queries = [
+        focalSubject?.trim() || '',
+        `${projectTitle || ''} ${sceneTitle || ''}`.trim(),
+        sceneTitle?.trim() || '',
+      ].filter(Boolean);
+
+      const photos = await findSubjectStockImages({
+        queries: queries.length > 0 ? queries : anchors,
+        fallbackQuery: projectTitle?.trim(),
+        subjectAnchors: anchors,
+        preferFineArt: false,
+        maxResults: 1,
+      }).catch(() => []);
+
+      res.json({
+        imageDataUrl: photos[0]?.dataUrl || null,
+        credit: photos[0]?.credit || null,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Photorealistic fallback failed';
+      res.status(500).json({ error: msg });
     }
   });
 
@@ -557,16 +621,22 @@ export function mountStatelessAgentRoutes(app: Express): void {
       (host.endsWith('.hf.space') ||
         host.endsWith('.huggingface.co') ||
         host.endsWith('.hf.co') ||
-        host === 'image.pollinations.ai');
+        host === 'image.pollinations.ai' ||
+        host === 'upload.wikimedia.org' ||
+        host === 'thumb.wikimedia.org' ||
+        host === 'images-assets.nasa.gov');
     if (!isAllowedAiHost) {
       res.status(403).json({ error: 'Host not allowlisted for AI media proxy' });
       return;
     }
 
     const ac = new AbortController();
-    const timer = setTimeout(() => ac.abort(), 25_000);
+    const timer = setTimeout(() => ac.abort(), 40_000);
     try {
-      const upstream = await fetch(parsed.toString(), { signal: ac.signal });
+      const upstream = await fetch(parsed.toString(), {
+        headers: { 'User-Agent': 'SceneFlowStudio/1.0 (https://sceneflow.local)' },
+        signal: ac.signal,
+      });
       if (!upstream.ok) {
         res.status(upstream.status).json({ error: `Upstream AI media failed (${upstream.status})` });
         return;

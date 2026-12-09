@@ -240,17 +240,12 @@ function buildFallbackArtisticBackdrop(
   bgSecondary: string,
   sceneNumber: number
 ): string {
-  const sunX = Math.round(width * (sceneNumber % 2 === 0 ? 0.68 : 0.32));
-  const sunY = Math.round(height * 0.3);
-  const h1 = Math.round(height * 0.62);
-  const h2 = Math.round(height * 0.74);
+  const spotX = Math.round(width * (sceneNumber % 2 === 0 ? 0.65 : 0.35));
+  const spotY = Math.round(height * 0.36);
 
   return `
-    <circle cx="${sunX}" cy="${sunY}" r="${Math.round(Math.min(width, height) * 0.34)}" fill="${accent}" fill-opacity="0.11" />
-    <circle cx="${sunX}" cy="${sunY}" r="${Math.round(Math.min(width, height) * 0.14)}" fill="${accent}" fill-opacity="0.2" />
-    <polygon points="${sunX - 35},${sunY} ${sunX + 35},${sunY} ${sunX + 340},${height} ${sunX - 240},${height}" fill="${accent}" fill-opacity="0.06" />
-    <path d="M 0 ${h1} Q ${Math.round(width * 0.25)} ${h1 - 70}, ${Math.round(width * 0.54)} ${h1 - 12} T ${width} ${h1 - 40} L ${width} ${height} L 0 ${height} Z" fill="${bgSecondary}" fill-opacity="0.62" />
-    <path d="M 0 ${h2} Q ${Math.round(width * 0.35)} ${h2 - 48}, ${Math.round(width * 0.68)} ${h2 + 10} T ${width} ${h2 - 28} L ${width} ${height} L 0 ${height} Z" fill="#06080D" fill-opacity="0.72" />
+    <circle cx="${spotX}" cy="${spotY}" r="${Math.round(Math.min(width, height) * 0.45)}" fill="${accent}" fill-opacity="0.1" />
+    <ellipse cx="${Math.round(width * 0.5)}" cy="${Math.round(height * 0.85)}" rx="${Math.round(width * 0.6)}" ry="${Math.round(height * 0.25)}" fill="${bgSecondary}" fill-opacity="0.45" />
   `;
 }
 
@@ -317,6 +312,10 @@ export interface KeyframeSvgParams {
   animPhase?: number;
   cleanPlateOnly?: boolean;
   transparentBg?: boolean;
+  presenterPhotoDataUrl?: string;
+  presenterPhotoWidth?: number;
+  presenterPhotoHeight?: number;
+  presenterFaceLandmarks?: PresenterProfile['faceLandmarks'];
 }
 
 export function sanitizeRealisticScene(
@@ -853,6 +852,13 @@ function shadeHex(hex: string, factor: number): string {
   return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
 }
 
+interface PresenterPhotoRenderOpts {
+  dataUrl: string;
+  width: number;
+  height: number;
+  landmarks?: PresenterProfile['faceLandmarks'];
+}
+
 function renderCharacterSvgActor(
   actor: import('../src/types/pipeline.js').CharacterActorSpec,
   x: number,
@@ -861,7 +867,8 @@ function renderCharacterSvgActor(
   animPhase: number,
   inkColor: string,
   accent: string,
-  actorIndex: number
+  actorIndex: number,
+  presenterPhoto?: PresenterPhotoRenderOpts
 ): string {
   const dir = actor.facing === 'left' ? -1 : 1;
   // Use integer harmonics of 2π * animPhase so cel loops stitch seamlessly
@@ -1196,6 +1203,99 @@ function renderCharacterSvgActor(
     }
   }
 
+  const useExactPhotoFace = Boolean(
+    actorIndex === 0 && presenterPhoto?.dataUrl && presenterPhoto.dataUrl.startsWith('data:image/')
+  );
+
+  let photoHeadMarkup = '';
+  let photoTorsoOverlay = '';
+  if (useExactPhotoFace && presenterPhoto) {
+    const srcW = Math.max(32, presenterPhoto.width || 512);
+    const srcH = Math.max(32, presenterPhoto.height || 512);
+    const lm = presenterPhoto.landmarks || {
+      faceCenterX: 0.5,
+      faceCenterY: 0.42,
+      faceWidth: 0.44,
+      faceHeight: 0.56,
+      leftEyeX: 0.42,
+      leftEyeY: 0.37,
+      rightEyeX: 0.58,
+      rightEyeY: 0.37,
+      mouthCenterX: 0.5,
+      mouthCenterY: 0.58,
+      mouthWidth: 0.16,
+    };
+    const faceWpx = Math.max(0.18, Math.min(0.85, lm.faceWidth)) * srcW;
+    const faceHpx = Math.max(0.22, Math.min(0.9, lm.faceHeight)) * srcH;
+    const headRx = 33;
+    const headRy = 41;
+    // Size image so full face + hair crown + chin fills the oval naturally without distortion
+    const faceFitScale = Math.max((headRx * 2 * 0.64) / Math.max(16, faceWpx), (headRy * 2 * 0.62) / Math.max(16, faceHpx));
+    const coverScale = Math.max(faceFitScale, (headRx * 2.08) / srcW, (headRy * 2.08) / srcH);
+    const imgW = srcW * coverScale;
+    const imgH = srcH * coverScale;
+    const imgX = -(Math.max(0.15, Math.min(0.85, lm.faceCenterX)) * imgW);
+    const imgY = headCenterY - Math.max(0.15, Math.min(0.82, lm.faceCenterY - 0.04)) * imgH;
+    const mouthRelX = Math.max(0.15, Math.min(0.85, lm.mouthCenterX)) * imgW + imgX;
+    const mouthRelY = Math.max(0.2, Math.min(0.88, lm.mouthCenterY)) * imgH + imgY;
+    const clipId = `presenterHeadClip_${actorIndex}`;
+    const photoHeadWear =
+      actor.headwear === 'crown' ||
+      actor.headwear === 'hat' ||
+      actor.headwear === 'helmet' ||
+      actor.headwear === 'turban' ||
+      actor.headwear === 'mitre'
+        ? headwearSvg
+        : '';
+
+    photoHeadMarkup = `
+      <g transform="scale(${dir}, 1)">
+        <defs>
+          <clipPath id="${clipId}">
+            <ellipse cx="0" cy="${headCenterY}" rx="${headRx}" ry="${headRy}" />
+          </clipPath>
+        </defs>
+        <ellipse cx="0" cy="${headCenterY + 2}" rx="${headRx + 2}" ry="${headRy + 2}" fill="#000000" fill-opacity="0.34" />
+        <g clip-path="url(#${clipId})">
+          <image href="${presenterPhoto.dataUrl}" x="${imgX.toFixed(1)}" y="${imgY.toFixed(1)}" width="${imgW.toFixed(1)}" height="${imgH.toFixed(1)}" preserveAspectRatio="none" />
+          ${
+            mouthOpenVal > 0.45
+              ? `<ellipse cx="${mouthRelX.toFixed(1)}" cy="${mouthRelY.toFixed(1)}" rx="5.2" ry="${(1.5 + (mouthOpenVal - 0.35) * 3.8).toFixed(1)}" fill="#4A0E14" fill-opacity="0.72" />`
+              : ''
+          }
+        </g>
+        <ellipse cx="0" cy="${headCenterY}" rx="${headRx}" ry="${headRy}" fill="none" stroke="${skinShadow}" stroke-opacity="0.65" stroke-width="2" />
+        ${photoHeadWear}
+      </g>
+    `;
+
+    if (actor.costumePreset === 'exact-photo') {
+      const chinPy = Math.min(srcH * 0.9, Math.max(faceHpx * 0.3, lm.faceCenterY * srcH + faceHpx * 0.48));
+      const belowChin = srcH - chinPy;
+      if (belowChin >= Math.max(24, faceHpx * 0.22)) {
+        const torsoHeightLocal = 74;
+        const torsoScale = Math.max(54 / Math.max(24, faceWpx * 1.85), torsoHeightLocal / belowChin);
+        const tImgW = srcW * torsoScale;
+        const tImgH = srcH * torsoScale;
+        const tImgX = -(Math.max(0.15, Math.min(0.85, lm.faceCenterX)) * tImgW);
+        const tImgY = shoulderLocalY - (chinPy / srcH) * tImgH;
+        const torsoClipId = `presenterTorsoClip_${actorIndex}`;
+        photoTorsoOverlay = `
+          <g transform="scale(${dir}, 1)">
+            <defs>
+              <clipPath id="${torsoClipId}">
+                <path d="M -22 ${shoulderLocalY + 2} Q 0 ${shoulderLocalY - 5} 22 ${shoulderLocalY + 2} L 25 4 Q 0 10 -25 4 Z" />
+              </clipPath>
+            </defs>
+            <g clip-path="url(#${torsoClipId})">
+              <image href="${presenterPhoto.dataUrl}" x="${tImgX.toFixed(1)}" y="${tImgY.toFixed(1)}" width="${tImgW.toFixed(1)}" height="${tImgH.toFixed(1)}" preserveAspectRatio="none" />
+            </g>
+          </g>
+        `;
+      }
+    }
+  }
+
   const torsoGarmentSvg = isRobeOrDrape
     ? `
       <path d="M -22 ${shoulderLocalY + 2} Q 0 ${shoulderLocalY - 5} 22 ${shoulderLocalY + 2} L ${(32 + clothFlutter * 0.35).toFixed(1)} 64 Q 0 72 ${(-32 - clothFlutter * 0.35).toFixed(1)} 64 Z" fill="${outfit}" stroke="${inkColor}" stroke-width="3" stroke-linejoin="round" />
@@ -1211,14 +1311,15 @@ function renderCharacterSvgActor(
     : `
       <path d="M -22 ${shoulderLocalY + 2} Q 0 ${shoulderLocalY - 5} 22 ${shoulderLocalY + 2} L 25 4 Q 0 10 -25 4 Z" fill="${outfit}" stroke="${inkColor}" stroke-width="3" stroke-linejoin="round" />
       <polygon points="-22,${shoulderLocalY + 2} -6,${shoulderLocalY} -9,6 -24,4" fill="${outfitShadow}" />
-      ${outfitStyle === 'suit'
-        ? `<polygon points="-11,${shoulderLocalY} 0,${shoulderLocalY + 22} 11,${shoulderLocalY}" fill="#F8FAFC" stroke="${inkColor}" stroke-width="1.8" />
-           <polygon points="0,${shoulderLocalY + 8} -3,${shoulderLocalY + 34} 0,${shoulderLocalY + 40} 3,${shoulderLocalY + 34}" fill="${accent}" />`
-        : outfitStyle === 'armor'
-          ? `<rect x="-26" y="${shoulderLocalY - 2}" width="14" height="12" rx="4" fill="#94A3B8" stroke="${inkColor}" stroke-width="2" />
-             <rect x="12" y="${shoulderLocalY - 2}" width="14" height="12" rx="4" fill="#94A3B8" stroke="${inkColor}" stroke-width="2" />`
-          : `<path d="M -12 ${shoulderLocalY - 1} Q 0 ${shoulderLocalY + 12} 12 ${shoulderLocalY - 1} L 8 ${shoulderLocalY + 8} L -8 ${shoulderLocalY + 8} Z" fill="${accent}" stroke="${inkColor}" stroke-width="2" stroke-linejoin="round" />`
-      }
+      ${photoTorsoOverlay || (
+        outfitStyle === 'suit'
+          ? `<polygon points="-11,${shoulderLocalY} 0,${shoulderLocalY + 22} 11,${shoulderLocalY}" fill="#F8FAFC" stroke="${inkColor}" stroke-width="1.8" />
+             <polygon points="0,${shoulderLocalY + 8} -3,${shoulderLocalY + 34} 0,${shoulderLocalY + 40} 3,${shoulderLocalY + 34}" fill="${accent}" />`
+          : outfitStyle === 'armor'
+            ? `<rect x="-26" y="${shoulderLocalY - 2}" width="14" height="12" rx="4" fill="#94A3B8" stroke="${inkColor}" stroke-width="2" />
+               <rect x="12" y="${shoulderLocalY - 2}" width="14" height="12" rx="4" fill="#94A3B8" stroke="${inkColor}" stroke-width="2" />`
+            : `<path d="M -12 ${shoulderLocalY - 1} Q 0 ${shoulderLocalY + 12} 12 ${shoulderLocalY - 1} L 8 ${shoulderLocalY + 8} L -8 ${shoulderLocalY + 8} Z" fill="${accent}" stroke="${inkColor}" stroke-width="2" stroke-linejoin="round" />`
+      )}
       <rect x="-24" y="-10" width="48" height="8" fill="#78350F" stroke="${inkColor}" stroke-width="2.2" />
       <rect x="0" y="-11" width="9" height="10" fill="#FBBF24" stroke="${inkColor}" stroke-width="2" />
     `;
@@ -1245,7 +1346,10 @@ function renderCharacterSvgActor(
           <g transform="translate(0, ${shoulderLocalY - 2}) rotate(${headTiltDeg.toFixed(2)})">
             <rect x="-7.5" y="-16" width="15" height="18" fill="${skin}" stroke="${inkColor}" stroke-width="2.4" />
             <rect x="-7.5" y="-16" width="15" height="6" fill="${skinShadow}" />
-            <path d="M -26 ${headCenterY - 4} C -28 ${headCenterY - 34} 24 ${headCenterY - 36} 26 ${headCenterY - 6} C 28 ${headCenterY + 12} 20 ${headCenterY + 26} 6 ${headCenterY + 27} C -12 ${headCenterY + 28} -24 ${headCenterY + 16} -26 ${headCenterY - 4} Z" fill="${skin}" stroke="${inkColor}" stroke-width="2.8" stroke-linejoin="round" />
+            ${
+              useExactPhotoFace
+                ? photoHeadMarkup
+                : `<path d="M -26 ${headCenterY - 4} C -28 ${headCenterY - 34} 24 ${headCenterY - 36} 26 ${headCenterY - 6} C 28 ${headCenterY + 12} 20 ${headCenterY + 26} 6 ${headCenterY + 27} C -12 ${headCenterY + 28} -24 ${headCenterY + 16} -26 ${headCenterY - 4} Z" fill="${skin}" stroke="${inkColor}" stroke-width="2.8" stroke-linejoin="round" />
             <ellipse cx="-25" cy="${headCenterY + 2}" rx="5.5" ry="8.5" transform="rotate(-6 -25 ${headCenterY + 2})" fill="${skinShadow}" stroke="${inkColor}" stroke-width="2.2" />
             <ellipse cx="12" cy="${headCenterY + 6}" rx="6.5" ry="3.6" fill="#F472B6" fill-opacity="0.28" />
             <path d="M 15 ${headCenterY - 6} Q 22 ${headCenterY + 2} 16 ${headCenterY + 5}" fill="none" stroke="${inkColor}" stroke-opacity="0.65" stroke-width="2" stroke-linecap="round" />
@@ -1253,7 +1357,8 @@ function renderCharacterSvgActor(
             ${browMarkup}
             ${mouthMarkup}
             ${facialHairSvg}
-            ${headwearSvg}
+            ${headwearSvg}`
+            }
           </g>
 
           ${buildArticulatedArmSvg(15, shoulderLocalY + 7, rightUpperDeg, rightElbowDeg, false, true)}
@@ -1923,11 +2028,31 @@ export function buildCharacter3dSceneSvg(params: KeyframeSvgParams): string {
         return `<circle cx="${mx}" cy="${my}" r="${(1.8 + (m % 2) * 1.3).toFixed(1)}" fill="${mColor}" fill-opacity="${ma}" />`;
       }).join('');
 
+  const presenterPhotoOpts: PresenterPhotoRenderOpts | undefined =
+    params.presenterPhotoDataUrl && params.presenterPhotoDataUrl.startsWith('data:image/')
+      ? {
+          dataUrl: params.presenterPhotoDataUrl,
+          width: params.presenterPhotoWidth || 512,
+          height: params.presenterPhotoHeight || 512,
+          landmarks: params.presenterFaceLandmarks,
+        }
+      : undefined;
+
   const actorsMarkup = plan.characters
     .slice(0, 2)
     .map((actor, idx) => {
       const x = width * (actor.poseX || (idx === 0 ? 0.34 : 0.66));
-      return renderCharacterSvgActor(actor, x, groundY, actorScale, animPhase, ink, accent, idx);
+      return renderCharacterSvgActor(
+        actor,
+        x,
+        groundY,
+        actorScale,
+        animPhase,
+        ink,
+        accent,
+        idx,
+        idx === 0 ? presenterPhotoOpts : undefined
+      );
     })
     .join('\n');
 
@@ -1982,8 +2107,8 @@ export function buildCharacter3dSceneSvg(params: KeyframeSvgParams): string {
   <path d="M 0 ${Math.round(height * 0.71)} Q ${Math.round(width * 0.5)} ${Math.round(height * 0.68)} ${width} ${Math.round(height * 0.72)} L ${width} ${height} L 0 ${height} Z" fill="url(#groundGrad)" ${isClay ? '' : `stroke="${ink}" stroke-opacity="0.6" stroke-width="2.5"`} />
   ${terrainDetailSvg}`
   }
-  ${storyObjectsSvg}
-  ${motifsSvg}
+  ${transparentBg ? '' : storyObjectsSvg}
+  ${transparentBg ? '' : motifsSvg}
   ${actorsMarkup}
   ${motesSvg}
   ${transparentBg ? '' : `<rect width="${width}" height="${height}" fill="url(#sceneVig)" />`}
@@ -2142,15 +2267,14 @@ export function buildSceneKeyframeSvg(params: KeyframeSvgParams): string {
       <stop offset="100%" stop-color="${bgSecondary}" />
     </linearGradient>
     <radialGradient id="artGlow" cx="50%" cy="38%" r="68%">
-      <stop offset="0%" stop-color="${accent}" stop-opacity="0.2" />
-      <stop offset="100%" stop-color="${bgPrimary}" stop-opacity="0.48" />
+      <stop offset="0%" stop-color="${accent}" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="${bgPrimary}" stop-opacity="0.4" />
     </radialGradient>
   </defs>
   <rect width="${width}" height="${height}" fill="url(#baseBg)" />
   ${photoLayer}
   ${styleWashLayer}
   <rect width="${width}" height="${height}" fill="url(#artGlow)" />
-  ${aiVectorLayer}
 </svg>`;
   }
 
