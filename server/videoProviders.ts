@@ -11,11 +11,13 @@ import type {
 import {
   checkFfmpegAvailable,
   compositeTransparentCelOverVideo,
+  extractVideoFrameBase64,
   probeMediaDuration,
   renderCharacterCelClip,
   renderMotionClip,
   renderStockVideoClip,
 } from './ffmpegEngine.ts';
+import { verifyImageMatchesSceneContent } from './contentVerifier.ts';
 import { renderCharacter3dCelFrames, renderSceneKeyframePng } from './svgRenderer.ts';
 import { findFreeStockVideo, findSubjectStockImages } from './stockImages.ts';
 import {
@@ -146,16 +148,16 @@ export async function getServerCapabilities(): Promise<ServerCapabilities> {
     providers: {
       higgsfield: {
         available: videoPipelineAvailable,
-        label: 'Higgsfield-Style Cinema AI (Full-Screen LTX-Video)',
+        label: 'Wan 2.2 / Wan 2.1 Cinema AI (Full-Screen Free AI)',
         freeTier: 'Free · Open AI',
-        webUrl: 'https://higgsfield.ai',
-        note: `100% full-screen open-weights LTX-Video AI diffusion anchored strictly to your topic (${fallbackEngineLabel})`,
+        webUrl: 'https://huggingface.co/spaces/Wan-AI/Wan2.1',
+        note: `100% full-screen Wan 2.2 / Wan 2.1 AI video + FLUX frames + strict content cross-check (${fallbackEngineLabel})`,
       },
       'ai-generated': {
         available: videoPipelineAvailable,
-        label: 'Full-Screen AI Generated Video',
+        label: 'Full-Screen Wan 2.2 AI Generated Video',
         freeTier: 'Free · Built-in',
-        note: `100% edge-to-edge AI generated background video strictly matched to scene content (${fallbackEngineLabel})`,
+        note: `100% edge-to-edge Wan 2.2 / Wan 2.1 AI background video cross-checked against scene content (${fallbackEngineLabel})`,
       },
       haiper: {
         available: videoPipelineAvailable,
@@ -306,6 +308,8 @@ export async function generateSceneVideoClip(
 
   try {
     let aiVideoUrl = asset.aiGeneratedVideoUrl;
+    let refinedVerifyQuery: string | undefined;
+
     if (!aiVideoUrl) {
       const freeAiRes = await generateFreeHiggsfieldAiVideo({
         masterPrompt: asset.masterPrompt,
@@ -318,7 +322,25 @@ export async function generateSceneVideoClip(
         sceneTitle: scene?.title,
         narration: scene?.narration,
         aspectRatio,
-        timeoutMs: 85_000,
+        verifySeedImage: async (url: string) => {
+          const check = await verifyImageMatchesSceneContent({
+            imageUrl: url,
+            projectTitle,
+            subjectKeywords,
+            sceneTitle: scene?.title,
+            focalSubject: asset.focalSubject || asset.realisticScene?.focalSubject,
+            narration: scene?.narration,
+            masterPrompt: asset.masterPrompt,
+          });
+          if (check.refinedQuery) refinedVerifyQuery = check.refinedQuery;
+          asset.contentVerified = check.passed;
+          asset.verificationNote = check.reason;
+          return {
+            ok: check.passed,
+            refinedPrompt: check.refinedQuery,
+          };
+        },
+        timeoutMs: 88_000,
       }).catch(() => null);
       if (freeAiRes?.videoUrl) {
         aiVideoUrl = freeAiRes.videoUrl;
@@ -331,11 +353,36 @@ export async function generateSceneVideoClip(
       ? await downloadAiMediaFile(aiVideoUrl, tmpAiVideoPath)
       : false;
 
-    // If LTX-Video hit ZeroGPU quota or failed, use strictly topic-anchored real live-action documentary video
+    // Cross-check the generated Wan/LTX video frame against scene content & realism
+    if (downloadedAiVideo) {
+      const frame = await extractVideoFrameBase64(tmpAiVideoPath, 0.8);
+      if (frame) {
+        const videoCheck = await verifyImageMatchesSceneContent({
+          imageBase64: frame.base64,
+          mimeType: frame.mimeType,
+          projectTitle,
+          subjectKeywords,
+          sceneTitle: scene?.title,
+          focalSubject: asset.focalSubject || asset.realisticScene?.focalSubject,
+          narration: scene?.narration,
+          masterPrompt: asset.masterPrompt,
+        });
+        asset.contentVerified = videoCheck.passed;
+        asset.verificationNote = videoCheck.reason;
+        if (!videoCheck.passed) {
+          if (videoCheck.refinedQuery) refinedVerifyQuery = videoCheck.refinedQuery;
+          downloadedAiVideo = false;
+          await fs.unlink(tmpAiVideoPath).catch(() => {});
+        }
+      }
+    }
+
+    // If Wan/LTX hit ZeroGPU quota or failed content cross-check, fetch strictly verified real documentary video
     if (!downloadedAiVideo) {
       const anchors = subjectKeywords?.length ? subjectKeywords : projectTitle ? [projectTitle] : [];
       const stockVid = await findFreeStockVideo({
         queries: [
+          refinedVerifyQuery || '',
           asset.focalSubject || scene?.title || asset.masterPrompt.slice(0, 80),
           scene?.title || '',
           ...anchors.slice(0, 2),
@@ -347,6 +394,27 @@ export async function generateSceneVideoClip(
 
       if (stockVid?.videoUrl) {
         downloadedAiVideo = await downloadAiMediaFile(stockVid.videoUrl, tmpAiVideoPath);
+        if (downloadedAiVideo) {
+          const frame = await extractVideoFrameBase64(tmpAiVideoPath, 0.8);
+          if (frame) {
+            const stockCheck = await verifyImageMatchesSceneContent({
+              imageBase64: frame.base64,
+              mimeType: frame.mimeType,
+              projectTitle,
+              subjectKeywords,
+              sceneTitle: scene?.title,
+              focalSubject: asset.focalSubject || asset.realisticScene?.focalSubject,
+              narration: scene?.narration,
+            });
+            asset.contentVerified = stockCheck.passed;
+            asset.verificationNote = stockCheck.reason;
+            if (!stockCheck.passed) {
+              if (stockCheck.refinedQuery) refinedVerifyQuery = stockCheck.refinedQuery;
+              downloadedAiVideo = false;
+              await fs.unlink(tmpAiVideoPath).catch(() => {});
+            }
+          }
+        }
       }
     }
 
@@ -371,7 +439,7 @@ export async function generateSceneVideoClip(
       let downloadedAiImg = false;
       if (Date.now() - lastPollinationsAttemptMs >= 46_000) {
         lastPollinationsAttemptMs = Date.now();
-        const seedPrompt = [projectTitle, asset.focalSubject, scene?.title, asset.masterPrompt]
+        const seedPrompt = [refinedVerifyQuery, projectTitle, asset.focalSubject, scene?.title, asset.masterPrompt]
           .filter(Boolean)
           .join('. ');
         const pollinationsUrl = buildPollinationsAiBackdropUrl({
@@ -380,12 +448,34 @@ export async function generateSceneVideoClip(
           seed: asset.sceneNumber * 137 + 19,
         });
         downloadedAiImg = await downloadAiMediaFile(pollinationsUrl, tmpAiBackdropImgPath);
+        if (downloadedAiImg) {
+          const imgBuf = await fs.readFile(tmpAiBackdropImgPath).catch(() => null);
+          if (imgBuf) {
+            const imgCheck = await verifyImageMatchesSceneContent({
+              imageBase64: imgBuf.toString('base64'),
+              mimeType: 'image/jpeg',
+              projectTitle,
+              subjectKeywords,
+              sceneTitle: scene?.title,
+              focalSubject: asset.focalSubject || asset.realisticScene?.focalSubject,
+              narration: scene?.narration,
+            });
+            asset.contentVerified = imgCheck.passed;
+            asset.verificationNote = imgCheck.reason;
+            if (!imgCheck.passed) {
+              if (imgCheck.refinedQuery) refinedVerifyQuery = imgCheck.refinedQuery;
+              downloadedAiImg = false;
+              await fs.unlink(tmpAiBackdropImgPath).catch(() => {});
+            }
+          }
+        }
       }
 
       if (!downloadedAiImg) {
         const anchors = subjectKeywords?.length ? subjectKeywords : projectTitle ? [projectTitle] : [];
         const stockImgs = await findSubjectStockImages({
           queries: [
+            refinedVerifyQuery || '',
             asset.focalSubject || scene?.title || '',
             scene?.title || '',
             ...anchors.slice(0, 2),
@@ -394,11 +484,29 @@ export async function generateSceneVideoClip(
           subjectAnchors: anchors,
           preferFineArt: false,
           usedUrls: usedPhotoUrls,
-          maxResults: 1,
+          maxResults: 3,
         }).catch(() => []);
-        const match = stockImgs[0];
-        if (match?.dataUrl) {
-          const b64 = match.dataUrl.split(',')[1];
+
+        let chosenMatch = stockImgs[0];
+        for (const candidate of stockImgs) {
+          if (!candidate?.dataUrl) continue;
+          const check = await verifyImageMatchesSceneContent({
+            imageBase64: candidate.dataUrl,
+            projectTitle,
+            subjectKeywords,
+            sceneTitle: scene?.title,
+            focalSubject: asset.focalSubject || asset.realisticScene?.focalSubject,
+            narration: scene?.narration,
+          });
+          if (check.passed) {
+            chosenMatch = candidate;
+            asset.contentVerified = true;
+            asset.verificationNote = check.reason;
+            break;
+          }
+        }
+        if (chosenMatch?.dataUrl) {
+          const b64 = chosenMatch.dataUrl.split(',')[1];
           if (b64) {
             await fs.writeFile(tmpAiBackdropImgPath, Buffer.from(b64, 'base64'));
             downloadedAiImg = true;

@@ -499,6 +499,8 @@ export interface ScenePromptAsset {
   stockVideoCredit?: string;
   aiGeneratedVideoUrl?: string;
   aiVideoModel?: string;
+  contentVerified?: boolean;
+  verificationNote?: string;
   animationPlan?: SceneAnimationPlan;
   aiArtworkUrl?: string;
   keyframeUrl: string;

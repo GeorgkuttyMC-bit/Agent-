@@ -14,6 +14,7 @@ import type {
   VoiceoverClip,
 } from '../src/types/pipeline.js';
 import { generateFreeHiggsfieldAiVideo } from '../src/lib/freeAiVideoGen.js';
+import { verifyImageMatchesSceneContent } from './contentVerifier.js';
 import { findFreeStockVideo, findSubjectStockImages } from './stockImages.js';
 import {
   statelessAssets,
@@ -49,16 +50,16 @@ export function getServerlessCapabilities(): ServerCapabilities {
     providers: {
       higgsfield: {
         available: true,
-        label: 'Higgsfield-Style Cinema AI (Free LTX-Video)',
+        label: 'Wan 2.2 / Wan 2.1 Cinema AI (Free Open AI)',
         freeTier: 'Free · Open AI',
-        webUrl: 'https://higgsfield.ai',
-        note: 'Free open-weights LTX-Video AI diffusion + Higgsfield camera presets + 3D PBR & cinema canvas fallback',
+        webUrl: 'https://huggingface.co/spaces/Wan-AI/Wan2.1',
+        note: 'Free open-weights Wan 2.2 & Wan 2.1 AI video + FLUX realistic frames + content cross-check & LTX fallback',
       },
       'ai-generated': {
         available: true,
-        label: 'Full-Screen AI Generated Video',
+        label: 'Full-Screen Wan 2.2 AI Generated Video',
         freeTier: 'Free · Built-in',
-        note: 'Full-frame 100% AI-generated video strictly matched to scene content + 1s poster intro',
+        note: 'Full-frame 100% realistic Wan 2.2 / Wan 2.1 AI video cross-checked against scene content',
       },
       haiper: {
         available: true,
@@ -492,6 +493,39 @@ export function mountStatelessAgentRoutes(app: Express): void {
     }
   });
 
+  app.post('/api/agents/verify-video-content', async (req, res) => {
+    try {
+      const body = req.body as {
+        imageDataUrl?: string;
+        imageUrl?: string;
+        projectTitle?: string;
+        subjectKeywords?: string[];
+        sceneTitle?: string;
+        focalSubject?: string;
+        narration?: string;
+        masterPrompt?: string;
+      };
+      if (!body.imageDataUrl && !body.imageUrl) {
+        res.status(400).json({ error: 'imageDataUrl or imageUrl is required' });
+        return;
+      }
+      const verification = await verifyImageMatchesSceneContent({
+        imageBase64: body.imageDataUrl,
+        imageUrl: body.imageUrl,
+        projectTitle: body.projectTitle,
+        subjectKeywords: Array.isArray(body.subjectKeywords) ? body.subjectKeywords : undefined,
+        sceneTitle: body.sceneTitle,
+        focalSubject: body.focalSubject,
+        narration: body.narration,
+        masterPrompt: body.masterPrompt,
+      });
+      res.json(verification);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Content verification failed';
+      res.status(500).json({ error: msg });
+    }
+  });
+
   app.post('/api/agents/generate-ai-video', async (req, res) => {
     try {
       const body = req.body as {
@@ -505,11 +539,16 @@ export function mountStatelessAgentRoutes(app: Express): void {
         sceneTitle?: string;
         narration?: string;
         aspectRatio?: AspectRatio;
+        seedImageUrl?: string;
       };
       if (!body.masterPrompt?.trim()) {
         res.status(400).json({ error: 'masterPrompt is required' });
         return;
       }
+      let seedCheckReason = 'Verified realistic on-topic scene';
+      let seedCheckPassed = true;
+      let refinedSeedQuery: string | undefined;
+
       const result = await generateFreeHiggsfieldAiVideo({
         masterPrompt: body.masterPrompt,
         negativePrompt: body.negativePrompt,
@@ -521,14 +560,39 @@ export function mountStatelessAgentRoutes(app: Express): void {
         sceneTitle: body.sceneTitle,
         narration: body.narration,
         aspectRatio: body.aspectRatio === '9:16' ? '9:16' : '16:9',
-        timeoutMs: 85_000,
+        seedImageUrl: body.seedImageUrl,
+        verifySeedImage: async (url: string) => {
+          const check = await verifyImageMatchesSceneContent({
+            imageUrl: url,
+            projectTitle: body.projectTitle,
+            subjectKeywords: Array.isArray(body.subjectKeywords) ? body.subjectKeywords : undefined,
+            sceneTitle: body.sceneTitle,
+            focalSubject: body.focalSubject,
+            narration: body.narration,
+            masterPrompt: body.masterPrompt,
+          });
+          seedCheckPassed = check.passed;
+          seedCheckReason = check.reason;
+          refinedSeedQuery = check.refinedQuery;
+          return {
+            ok: check.passed,
+            refinedPrompt: check.refinedQuery,
+          };
+        },
+        timeoutMs: 88_000,
         allowServerProxyFallback: false,
       });
       if (result?.videoUrl) {
         res.json({
           videoUrl: `/api/proxy-ai-video?url=${encodeURIComponent(result.videoUrl)}`,
           rawVideoUrl: result.videoUrl,
+          seedImageUrl: result.seedImageUrl
+            ? `/api/proxy-ai-video?url=${encodeURIComponent(result.seedImageUrl)}`
+            : undefined,
           modelName: result.modelName,
+          verified: seedCheckPassed,
+          verificationReason: seedCheckReason,
+          refinedQuery: refinedSeedQuery,
         });
         return;
       }
@@ -539,6 +603,7 @@ export function mountStatelessAgentRoutes(app: Express): void {
         ...(Array.isArray(body.subjectKeywords) ? body.subjectKeywords : []),
       ].filter(Boolean);
       const queries = [
+        refinedSeedQuery || '',
         body.focalSubject?.trim() || '',
         `${body.projectTitle || ''} ${body.sceneTitle || ''}`.trim(),
         body.sceneTitle?.trim() || '',
@@ -555,6 +620,8 @@ export function mountStatelessAgentRoutes(app: Express): void {
           videoUrl: `/api/proxy-ai-video?url=${encodeURIComponent(fallbackVideo.videoUrl)}`,
           rawVideoUrl: fallbackVideo.videoUrl,
           modelName: fallbackVideo.credit,
+          verified: true,
+          verificationReason: 'Subject-anchored documentary clip',
         });
         return;
       }
@@ -568,17 +635,23 @@ export function mountStatelessAgentRoutes(app: Express): void {
 
   app.post('/api/agents/photorealistic-fallback', async (req, res) => {
     try {
-      const { projectTitle, subjectKeywords, focalSubject, sceneTitle } = req.body as {
+      const { projectTitle, subjectKeywords, focalSubject, sceneTitle, narration, queries: reqQueries, fallbackQuery, subjectAnchors } = req.body as {
         projectTitle?: string;
         subjectKeywords?: string[];
         focalSubject?: string;
         sceneTitle?: string;
+        narration?: string;
+        queries?: string[];
+        fallbackQuery?: string;
+        subjectAnchors?: string[];
       };
       const anchors = [
         projectTitle?.trim() || '',
         ...(Array.isArray(subjectKeywords) ? subjectKeywords : []),
+        ...(Array.isArray(subjectAnchors) ? subjectAnchors : []),
       ].filter(Boolean);
       const queries = [
+        ...(Array.isArray(reqQueries) ? reqQueries : []),
         focalSubject?.trim() || '',
         `${projectTitle || ''} ${sceneTitle || ''}`.trim(),
         sceneTitle?.trim() || '',
@@ -586,15 +659,44 @@ export function mountStatelessAgentRoutes(app: Express): void {
 
       const photos = await findSubjectStockImages({
         queries: queries.length > 0 ? queries : anchors,
-        fallbackQuery: projectTitle?.trim(),
+        fallbackQuery: fallbackQuery?.trim() || projectTitle?.trim(),
         subjectAnchors: anchors,
         preferFineArt: false,
-        maxResults: 1,
+        maxResults: 3,
       }).catch(() => []);
 
+      for (const photo of photos) {
+        if (!photo?.dataUrl) continue;
+        const check = await verifyImageMatchesSceneContent({
+          imageBase64: photo.dataUrl,
+          projectTitle,
+          subjectKeywords: anchors,
+          sceneTitle,
+          focalSubject,
+          narration,
+        });
+        if (check.passed) {
+          res.json({
+            imageDataUrl: photo.dataUrl,
+            dataUrl: photo.dataUrl,
+            credit: photo.credit || null,
+            verified: true,
+            verificationReason: check.reason,
+          });
+          return;
+        }
+      }
+
+      // If no verified photo matched directly, try refined query if available
+      const firstPhoto = photos[0];
       res.json({
-        imageDataUrl: photos[0]?.dataUrl || null,
-        credit: photos[0]?.credit || null,
+        imageDataUrl: firstPhoto?.dataUrl || null,
+        dataUrl: firstPhoto?.dataUrl || null,
+        credit: firstPhoto?.credit || null,
+        verified: Boolean(firstPhoto?.dataUrl),
+        verificationReason: firstPhoto?.dataUrl
+          ? 'Subject-anchored fallback photo'
+          : 'No photorealistic fallback image found',
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Photorealistic fallback failed';

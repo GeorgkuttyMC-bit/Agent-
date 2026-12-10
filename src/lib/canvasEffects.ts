@@ -862,12 +862,13 @@ export function buildExactFacePortraitRig(
     const faceRigH = clamp((faceHpx / cropSize) * size, 90, size * 0.86);
     const chinY = clamp(faceCenter.y + faceRigH * 0.48, mouthPt.y + 18, size - 8);
 
-    // Sample authentic cheek + forehead skin tone directly from the photo
+    // Sample authentic cheek + chin + forehead skin tone directly from the photo
     const sampledSkinHex = sampleCanvasPatchHex(
       oCtx,
       [
         { x: lerp(leftEye.x, faceCenter.x, 0.35), y: lerp(leftEye.y, mouthPt.y, 0.42) },
         { x: lerp(rightEye.x, faceCenter.x, 0.35), y: lerp(rightEye.y, mouthPt.y, 0.42) },
+        { x: mouthPt.x, y: clamp((mouthPt.y + chinY) * 0.5, 16, size - 16) },
         { x: (leftEye.x + rightEye.x) * 0.5, y: Math.max(16, (leftEye.y + rightEye.y) * 0.5 - interEye * 0.42) },
       ],
       size,
@@ -924,9 +925,9 @@ export function buildExactFacePortraitRig(
       tRawCtx.globalCompositeOperation = 'destination-in';
       tRawCtx.translate(tw / 2, th * 0.48);
       tRawCtx.scale(1, (th * 0.54) / Math.max(1, tw * 0.5));
-      const torsoMask = tRawCtx.createRadialGradient(0, 0, tw * 0.28, 0, 0, tw * 0.5);
+      const torsoMask = tRawCtx.createRadialGradient(0, 0, tw * 0.24, 0, 0, tw * 0.5);
       torsoMask.addColorStop(0, 'rgba(255,255,255,1)');
-      torsoMask.addColorStop(0.76, 'rgba(255,255,255,0.95)');
+      torsoMask.addColorStop(0.72, 'rgba(255,255,255,0.92)');
       torsoMask.addColorStop(1, 'rgba(255,255,255,0)');
       tRawCtx.fillStyle = torsoMask;
       tRawCtx.beginPath();
@@ -937,7 +938,7 @@ export function buildExactFacePortraitRig(
       torsoCanvas = tRaw;
     }
 
-    // Feathered full-head cutout (retains hair, ears, cheekbones, and chin smoothly)
+    // Feathered full-head cutout (retains hair, ears, cheekbones, and chin smoothly without hard oval halo)
     const headCanvas = document.createElement('canvas');
     headCanvas.width = size;
     headCanvas.height = size;
@@ -947,13 +948,14 @@ export function buildExactFacePortraitRig(
     hCtx.globalCompositeOperation = 'destination-in';
     const maskCenterX = faceCenter.x;
     const maskCenterY = clamp(faceCenter.y - faceRigH * 0.05, size * 0.24, size * 0.64);
-    const rx = clamp(faceRigH * 0.56, size * 0.32, size * 0.48);
-    const ry = clamp(faceRigH * 0.67, size * 0.36, size * 0.49);
+    const rx = clamp(faceRigH * 0.57, size * 0.33, size * 0.48);
+    const ry = clamp(faceRigH * 0.68, size * 0.37, size * 0.49);
     hCtx.translate(maskCenterX, maskCenterY);
     hCtx.scale(1, ry / Math.max(1, rx));
-    const maskGrad = hCtx.createRadialGradient(0, 0, rx * 0.78, 0, 0, rx);
+    const maskGrad = hCtx.createRadialGradient(0, 0, rx * 0.68, 0, 0, rx);
     maskGrad.addColorStop(0, 'rgba(255, 255, 255, 1)');
-    maskGrad.addColorStop(0.88, 'rgba(255, 255, 255, 0.97)');
+    maskGrad.addColorStop(0.84, 'rgba(255, 255, 255, 0.94)');
+    maskGrad.addColorStop(0.95, 'rgba(255, 255, 255, 0.42)');
     maskGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
     hCtx.fillStyle = maskGrad;
     hCtx.beginPath();
@@ -1127,7 +1129,7 @@ export function drawAnimatedPresenter2dCharacter(params: {
   const sleeveDark = shadeHexColor(sleeveBase, 0.68);
   const sleeveLight = shadeHexColor(sleeveBase, 1.15);
   const accent = palette.accent;
-  const subtleEdge = 'rgba(15, 23, 42, 0.42)';
+  const subtleEdge = 'rgba(15, 23, 42, 0.22)';
 
   const stride = clamp(
     strideFactor !== undefined ? strideFactor : action === 'walking' ? 0.95 : 0.35,
@@ -1141,6 +1143,7 @@ export function drawAnimatedPresenter2dCharacter(params: {
   const gaitBob = Math.abs(walkCos) * 6.5 * stride;
   const celebrationBob = action === 'celebrating' ? Math.abs(Math.sin(theta * 3)) * 10 : 0;
   const bodyTurnSkew = Math.sin(theta * 1.4) * 0.04;
+  const breathScale = 1 + Math.sin(theta * 2.5) * 0.012;
   const leanRad =
     (facing === 'left' ? -1 : 1) *
     (action === 'walking'
@@ -1155,6 +1158,42 @@ export function drawAnimatedPresenter2dCharacter(params: {
   const blinkCycle = (p * 3.2 + 0.25) % 1;
   const isBlinking = blinkCycle > 0.93;
   const blinkAmount = isBlinking ? Math.sin(((blinkCycle - 0.93) / 0.07) * Math.PI) : 0;
+
+  const drawTaperedLimbPath = (topW: number, botW: number, len: number) => {
+    ctx.beginPath();
+    ctx.moveTo(-topW, 0);
+    ctx.quadraticCurveTo(0, -topW * 0.55, topW, 0);
+    ctx.bezierCurveTo(topW * 0.96, len * 0.42, botW * 1.05, len * 0.76, botW, len);
+    ctx.quadraticCurveTo(0, len + botW * 0.55, -botW, len);
+    ctx.bezierCurveTo(-botW * 1.05, len * 0.76, -topW * 0.96, len * 0.42, -topW, 0);
+    ctx.closePath();
+  };
+
+  const drawAnatomicalHand = (fillCol: string, isPointingPose: boolean, mirrorThumb = 1) => {
+    const handGrad = ctx.createRadialGradient(-2, 46, 2, 0, 50, 14);
+    handGrad.addColorStop(0, shadeHexColor(fillCol, 1.08));
+    handGrad.addColorStop(1, shadeHexColor(fillCol, 0.86));
+    ctx.fillStyle = handGrad;
+    ctx.strokeStyle = subtleEdge;
+    ctx.lineWidth = 1;
+    // Palm
+    ctx.beginPath();
+    ctx.ellipse(0, 48, 8.2, 10.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // Articulated thumb
+    ctx.beginPath();
+    ctx.ellipse(mirrorThumb * 8.2, 45.5, 3.1, 6.2, mirrorThumb * -0.45, 0, Math.PI * 2);
+    ctx.fill();
+    // Tapered natural fingers
+    for (let f = -1.5; f <= 1.5; f += 1) {
+      const fx = f * 3.5;
+      const fLen = isPointingPose && Math.abs(f + 0.5) < 0.2 ? 13 : 9.5 - Math.abs(f) * 1.2;
+      ctx.beginPath();
+      ctx.roundRect(fx - 1.6, 54, 3.2, fLen, 1.6);
+      ctx.fill();
+    }
+  };
 
   ctx.save();
   ctx.translate(x, baseY);
@@ -1178,8 +1217,8 @@ export function drawAnimatedPresenter2dCharacter(params: {
   if (faceRig) {
     // Soft studio rim glow behind presenter shoulders & hair
     const rimGrad = ctx.createRadialGradient(0, -190, 26, 0, -190, 155);
-    rimGrad.addColorStop(0, hexToRgba(accent, 0.24));
-    rimGrad.addColorStop(0.6, hexToRgba(outfitLight, 0.1));
+    rimGrad.addColorStop(0, hexToRgba(accent, 0.22));
+    rimGrad.addColorStop(0.6, hexToRgba(outfitLight, 0.08));
     rimGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
     ctx.fillStyle = rimGrad;
     ctx.beginPath();
@@ -1187,11 +1226,11 @@ export function drawAnimatedPresenter2dCharacter(params: {
     ctx.fill();
   }
 
-  // Articulated two-legged stride renderer (thigh -> knee -> shin -> realistic shoe)
+  // Articulated two-legged stride renderer (tapered thigh -> knee -> tapered calf -> realistic shoe)
   const drawArticulatedLeg = (side: 'left' | 'right', legAngle: number, kneeBend: number) => {
-    const hipX = side === 'left' ? -18 : 18;
+    const hipX = side === 'left' ? -17 : 17;
     const hipY = -98;
-    const isBack = side === 'left' ? legAngle < 0 : legAngle < 0;
+    const isBack = legAngle < 0;
     const pantCol = isBack ? shadeHexColor(palette.pants, 0.78) : palette.pants;
     const pantDark = shadeHexColor(pantCol, 0.68);
     const pantLight = shadeHexColor(pantCol, 1.15);
@@ -1200,52 +1239,50 @@ export function drawAnimatedPresenter2dCharacter(params: {
     ctx.translate(hipX, hipY);
     ctx.rotate(legAngle);
 
-    // Thigh
-    const thighGrad = ctx.createLinearGradient(-15, 0, 15, 0);
+    // Tapered thigh
+    const thighGrad = ctx.createLinearGradient(-14, 0, 14, 0);
     thighGrad.addColorStop(0, pantDark);
-    thighGrad.addColorStop(0.45, pantLight);
+    thighGrad.addColorStop(0.42, pantLight);
     thighGrad.addColorStop(1, pantCol);
     ctx.fillStyle = thighGrad;
     ctx.strokeStyle = subtleEdge;
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.roundRect(-14, -4, 28, 52, 13);
+    ctx.lineWidth = 1.0;
+    drawTaperedLimbPath(14.5, 11.2, 46);
     ctx.fill();
     ctx.stroke();
 
-    // Knee hinge -> Shin
+    // Knee hinge -> Tapered shin
     ctx.translate(0, 44);
     ctx.rotate(kneeBend);
     ctx.fillStyle = thighGrad;
-    ctx.beginPath();
-    ctx.roundRect(-12, -4, 24, 50, 11);
+    drawTaperedLimbPath(11.4, 8.6, 46);
     ctx.fill();
     ctx.stroke();
 
     // Ankle cuff / kasavu lower border detail
     if (activeCostume === 'traditional-kasavu') {
       ctx.fillStyle = '#D97706';
-      ctx.fillRect(-12, 34, 24, 5);
+      ctx.fillRect(-9.5, 36, 19, 4.5);
       ctx.fillStyle = '#FBBF24';
-      ctx.fillRect(-12, 39, 24, 2.5);
+      ctx.fillRect(-9.5, 40.5, 19, 2);
     }
 
-    // Realistic contoured shoe
+    // Realistic contoured leather/sneaker shoe
     ctx.translate(2, 46);
     ctx.rotate(-legAngle * 0.45 - kneeBend * 0.45);
-    const shoeGrad = ctx.createLinearGradient(-14, -4, 24, 10);
+    const shoeGrad = ctx.createLinearGradient(-13, -4, 24, 10);
     shoeGrad.addColorStop(0, shadeHexColor(palette.shoe, 1.35));
     shoeGrad.addColorStop(1, shadeHexColor(palette.shoe, 0.72));
     ctx.fillStyle = shoeGrad;
     ctx.beginPath();
-    ctx.moveTo(-13, -3);
-    ctx.lineTo(14, -3);
-    ctx.quadraticCurveTo(28, 0, 26, 9);
-    ctx.lineTo(-14, 9);
+    ctx.moveTo(-12, -3);
+    ctx.lineTo(13, -3);
+    ctx.quadraticCurveTo(27, 0, 25, 9);
+    ctx.lineTo(-13, 9);
     ctx.closePath();
     ctx.fill();
-    ctx.fillStyle = 'rgba(255,255,255,0.22)';
-    ctx.fillRect(-13, 6.5, 38, 2.5);
+    ctx.fillStyle = 'rgba(255,255,255,0.20)';
+    ctx.fillRect(-12, 6.5, 36, 2.2);
 
     ctx.restore();
   };
@@ -1300,21 +1337,20 @@ export function drawAnimatedPresenter2dCharacter(params: {
     ctx.fill();
   }
 
-  // Articulated Back (Left) Arm with natural walking counter-swing
+  // Articulated Back (Left) Arm with natural walking counter-swing & tapered silhouette
   const leftShoulderSwing =
     -walkSin * 0.42 * stride + Math.sin(theta * 2) * 0.08 + (action === 'celebrating' ? -1.8 : 0.16);
   const leftElbowBend = -0.35 - Math.max(0, walkSin) * 0.25 * stride;
   ctx.save();
-  ctx.translate(-52, -180);
+  ctx.translate(-50, -180);
   ctx.rotate(leftShoulderSwing);
-  const lUpperGrad = ctx.createLinearGradient(-11, 0, 11, 52);
+  const lUpperGrad = ctx.createLinearGradient(-11, 0, 11, 48);
   lUpperGrad.addColorStop(0, sleeveBase);
   lUpperGrad.addColorStop(1, sleeveDark);
   ctx.fillStyle = lUpperGrad;
   ctx.strokeStyle = subtleEdge;
-  ctx.lineWidth = 1.3;
-  ctx.beginPath();
-  ctx.roundRect(-11, -3, 22, 50, 11);
+  ctx.lineWidth = 1.0;
+  drawTaperedLimbPath(10.5, 8.6, 45);
   ctx.fill();
   ctx.stroke();
 
@@ -1323,31 +1359,29 @@ export function drawAnimatedPresenter2dCharacter(params: {
   const lForearmCol =
     activeCostume === 'casual-shirt' || activeCostume === 'traditional-kasavu' ? skin : sleeveDark;
   ctx.fillStyle = lForearmCol;
-  ctx.beginPath();
-  ctx.roundRect(-9.5, -2, 19, 44, 9.5);
+  drawTaperedLimbPath(8.6, 6.5, 42);
   ctx.fill();
   ctx.stroke();
-  ctx.fillStyle = skinShade;
-  ctx.beginPath();
-  ctx.ellipse(0, 46, 9.5, 12, 0, 0, Math.PI * 2);
-  ctx.fill();
+  drawAnatomicalHand(skinShade, false, -1);
   ctx.restore();
 
-  // Sculpted Torso Silhouette with Soft Lighting & Custom Tailoring
+  // Sculpted Anatomical Torso Silhouette with Soft Lighting & Custom Tailoring
   ctx.save();
-  ctx.transform(1, bodyTurnSkew * 0.35, 0, 1, 0, 0);
+  ctx.transform(1, bodyTurnSkew * 0.35, 0, breathScale, 0, 0);
   const torsoGrad = ctx.createLinearGradient(-56, -196, 56, -86);
   torsoGrad.addColorStop(0, outfitLight);
   torsoGrad.addColorStop(0.48, outfit);
   torsoGrad.addColorStop(1, outfitDark);
   ctx.fillStyle = torsoGrad;
   ctx.strokeStyle = subtleEdge;
-  ctx.lineWidth = 1.4;
+  ctx.lineWidth = 1.1;
   ctx.beginPath();
-  ctx.moveTo(-54, -184);
-  ctx.quadraticCurveTo(0, -200, 54, -184);
-  ctx.lineTo(44, -88);
-  ctx.quadraticCurveTo(0, -82, -44, -88);
+  ctx.moveTo(-53, -182);
+  ctx.bezierCurveTo(-36, -196, -18, -198, 0, -197);
+  ctx.bezierCurveTo(18, -198, 36, -196, 53, -182);
+  ctx.bezierCurveTo(50, -148, 45, -118, 43, -88);
+  ctx.quadraticCurveTo(0, -82, -43, -88);
+  ctx.bezierCurveTo(-45, -118, -50, -148, -53, -182);
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
@@ -1551,21 +1585,20 @@ export function drawAnimatedPresenter2dCharacter(params: {
             : -0.66 - Math.sin(theta * 3) * (0.14 + amp * 0.18);
 
   ctx.save();
-  ctx.translate(48, -178);
+  ctx.translate(46, -178);
   ctx.rotate(rightUpperAngle);
-  const rArmGrad = ctx.createLinearGradient(-11, 0, 11, 52);
+  const rArmGrad = ctx.createLinearGradient(-11, 0, 11, 48);
   rArmGrad.addColorStop(0, sleeveLight);
   rArmGrad.addColorStop(1, sleeveBase);
   ctx.fillStyle = rArmGrad;
   ctx.strokeStyle = subtleEdge;
-  ctx.lineWidth = 1.3;
-  ctx.beginPath();
-  ctx.roundRect(-11, -3, 22, 52, 11);
+  ctx.lineWidth = 1.0;
+  drawTaperedLimbPath(10.5, 8.6, 46);
   ctx.fill();
   ctx.stroke();
 
-  // Forearm pivot + sculpted hand
-  ctx.translate(0, 46);
+  // Forearm pivot + sculpted anatomical hand
+  ctx.translate(0, 44);
   const rightElbowAngle =
     action === 'pointing'
       ? -0.22
@@ -1578,40 +1611,34 @@ export function drawAnimatedPresenter2dCharacter(params: {
   const rForearmCol =
     activeCostume === 'casual-shirt' || activeCostume === 'traditional-kasavu' ? skin : sleeveLight;
   ctx.fillStyle = rForearmCol;
-  ctx.beginPath();
-  ctx.roundRect(-9.5, -2, 19, 46, 9.5);
+  drawTaperedLimbPath(8.6, 6.5, 44);
   ctx.fill();
   ctx.stroke();
 
-  // Palm & fingers
-  ctx.fillStyle = skin;
-  ctx.beginPath();
-  ctx.ellipse(0, 48, 9.5, 12.5, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-  if (action === 'pointing') {
-    ctx.beginPath();
-    ctx.roundRect(-3, 52, 6, 15, 3);
-    ctx.fill();
-    ctx.stroke();
-  }
+  drawAnatomicalHand(skin, action === 'pointing', 1);
   ctx.restore();
 
-  // Anatomical Neck & Head Group
+  // Anatomical Tapered Neck & Head Group
   ctx.save();
   ctx.translate(0, -196);
   ctx.rotate(headNod);
 
   const neckGrad = ctx.createLinearGradient(0, -28, 0, 16);
   neckGrad.addColorStop(0, shadeHexColor(skin, 0.72));
-  neckGrad.addColorStop(0.55, skin);
+  neckGrad.addColorStop(0.5, skin);
   neckGrad.addColorStop(1, skinShade);
   ctx.fillStyle = neckGrad;
-  ctx.strokeStyle = 'rgba(15, 23, 42, 0.3)';
-  ctx.lineWidth = 1.2;
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.18)';
+  ctx.lineWidth = 1.0;
   ctx.beginPath();
-  ctx.roundRect(-15, -26, 30, 36, 10);
+  ctx.moveTo(-13, -24);
+  ctx.lineTo(13, -24);
+  ctx.bezierCurveTo(14, -10, 18, 0, 21, 9);
+  ctx.quadraticCurveTo(0, 15, -21, 9);
+  ctx.bezierCurveTo(-18, 0, -14, -10, -13, -24);
+  ctx.closePath();
   ctx.fill();
+  ctx.stroke();
 
   if (faceRig) {
     // Exact photographic portrait head scaled cleanly so chin aligns seamlessly with neck/collar

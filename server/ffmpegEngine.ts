@@ -37,6 +37,48 @@ export async function probeMediaDuration(filePath: string): Promise<number> {
   }
 }
 
+export async function extractVideoFrameBase64(
+  videoPath: string,
+  seekSec = 0.8
+): Promise<{ base64: string; mimeType: 'image/jpeg' } | null> {
+  const trySeek = async (sec: number) => {
+    const { stdout } = await execFileAsync(
+      'ffmpeg',
+      [
+        '-y',
+        '-ss',
+        sec.toFixed(2),
+        '-i',
+        videoPath,
+        '-vframes',
+        '1',
+        '-vf',
+        'scale=640:-2',
+        '-f',
+        'image2',
+        '-vcodec',
+        'mjpeg',
+        'pipe:1',
+      ],
+      { encoding: 'buffer', maxBuffer: 10 * 1024 * 1024, timeout: 10000 }
+    );
+    const buf = Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout);
+    return buf.length > 512 ? { base64: buf.toString('base64'), mimeType: 'image/jpeg' as const } : null;
+  };
+
+  try {
+    const primary = await trySeek(seekSec);
+    if (primary) return primary;
+  } catch {
+    // Fallback to earlier frame if video is very short
+  }
+  try {
+    return await trySeek(0.1);
+  } catch {
+    return null;
+  }
+}
+
 export interface MotionClipParams {
   imagePath: string;
   outputPath: string;

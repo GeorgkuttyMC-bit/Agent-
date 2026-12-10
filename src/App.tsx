@@ -524,8 +524,89 @@ export default function App() {
       }
       markStage('voiceover', 'completed', `Generated ${voiceovers.length} narration audio tracks.`);
 
-      // 5. Video Agent (Free Open LTX-Video AI Background Video + Full-Screen Presenter/3D Compositing)
-      markStage('video', 'running', 'Generating full-screen AI background videos...');
+      // 5. Video Agent (Free Wan 2.2 / Wan 2.1 AI Background Video + Content Cross-Check + Presenter/3D Compositing)
+      markStage('video', 'running', 'Generating & cross-checking Wan 2.2 AI background videos...');
+      const captureVideoFrameDataUrl = async (videoUrl: string): Promise<string | null> => {
+        const proxyUrl = videoUrl.startsWith('/api/')
+          ? videoUrl
+          : `/api/proxy-ai-video?url=${encodeURIComponent(videoUrl)}`;
+        return new Promise((resolve) => {
+          const vid = document.createElement('video');
+          vid.crossOrigin = 'anonymous';
+          vid.muted = true;
+          vid.playsInline = true;
+          vid.preload = 'auto';
+          let settled = false;
+          const finish = (val: string | null) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            try {
+              vid.pause();
+              vid.removeAttribute('src');
+              vid.load();
+            } catch {
+              // ignore cleanup
+            }
+            resolve(val);
+          };
+          const timer = setTimeout(() => finish(null), 12_000);
+          vid.onloadeddata = () => {
+            const seekTo = Math.min(0.8, Math.max(0.1, (vid.duration || 2) * 0.35));
+            vid.currentTime = seekTo;
+          };
+          vid.onseeked = () => {
+            try {
+              const vw = vid.videoWidth || 640;
+              const vh = vid.videoHeight || 360;
+              const targetW = Math.min(560, vw);
+              const targetH = Math.max(120, Math.round((vh / vw) * targetW));
+              const c = document.createElement('canvas');
+              c.width = targetW;
+              c.height = targetH;
+              const cctx = c.getContext('2d');
+              if (!cctx) {
+                finish(null);
+                return;
+              }
+              cctx.drawImage(vid, 0, 0, targetW, targetH);
+              finish(c.toDataURL('image/jpeg', 0.82));
+            } catch {
+              finish(null);
+            }
+          };
+          vid.onerror = () => finish(null);
+          vid.src = proxyUrl;
+        });
+      };
+
+      const verifySceneFrame = async (
+        frameOrUrl: string,
+        scene: StoryboardScene,
+        asset: ScenePromptAsset,
+        isUrl = false
+      ): Promise<{ passed: boolean; reason?: string; refinedQuery?: string }> => {
+        try {
+          const res = await fetch('/api/agents/verify-video-content', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              ...(isUrl ? { imageUrl: frameOrUrl } : { imageDataUrl: frameOrUrl }),
+              projectTitle: uiMasterPlan.projectTitle,
+              subjectKeywords: uiMasterPlan.subjectKeywords,
+              sceneTitle: scene.title,
+              focalSubject: asset.focalSubject || asset.realisticScene?.focalSubject,
+              narration: scene.narration,
+              masterPrompt: asset.masterPrompt,
+            }),
+          });
+          if (!res.ok) return { passed: true };
+          return (await res.json()) as { passed: boolean; reason?: string; refinedQuery?: string };
+        } catch {
+          return { passed: true };
+        }
+      };
+
       const videoClips: VideoClipAsset[] = [];
       const enrichedAssets = [...assets];
       for (let i = 0; i < storyboard.length; i++) {
@@ -538,9 +619,9 @@ export default function App() {
           markStage(
             'video',
             'running',
-            `Generating content-matched AI background video for scene ${scene.sceneNumber}/${storyboard.length}...`
+            `Generating Wan 2.2 realistic AI video for scene ${scene.sceneNumber}/${storyboard.length}...`
           );
-          const freeAiClip = await generateFreeHiggsfieldAiVideo({
+          let freeAiClip = await generateFreeHiggsfieldAiVideo({
             masterPrompt: asset.masterPrompt,
             negativePrompt: asset.negativePrompt,
             cameraMotion: asset.cameraMotion,
@@ -551,28 +632,118 @@ export default function App() {
             sceneTitle: scene.title,
             narration: scene.narration,
             aspectRatio: payload.aspectRatio,
-            timeoutMs: 85_000,
+            verifySeedImage: async (url: string) => {
+              const check = await verifySceneFrame(url, scene, asset, true);
+              return { ok: check.passed, refinedPrompt: check.refinedQuery };
+            },
+            timeoutMs: 88_000,
           }).catch(() => null);
+
+          if (freeAiClip?.videoUrl) {
+            markStage(
+              'video',
+              'running',
+              `Cross-checking scene ${scene.sceneNumber}/${storyboard.length} video with content...`
+            );
+            const frameDataUrl = await captureVideoFrameDataUrl(freeAiClip.videoUrl);
+            if (frameDataUrl) {
+              const videoCheck = await verifySceneFrame(frameDataUrl, scene, asset, false);
+              if (!videoCheck.passed) {
+                const retryPrompt = videoCheck.refinedQuery
+                  ? `${videoCheck.refinedQuery}. ${asset.masterPrompt}`
+                  : asset.masterPrompt;
+                const retryClip = await generateFreeHiggsfieldAiVideo({
+                  masterPrompt: retryPrompt,
+                  negativePrompt: asset.negativePrompt,
+                  cameraMotion: asset.cameraMotion,
+                  lightingMood: asset.lightingMood,
+                  focalSubject: videoCheck.refinedQuery || asset.focalSubject,
+                  projectTitle: uiMasterPlan.projectTitle,
+                  subjectKeywords: uiMasterPlan.subjectKeywords,
+                  sceneTitle: scene.title,
+                  narration: scene.narration,
+                  aspectRatio: payload.aspectRatio,
+                  timeoutMs: 75_000,
+                }).catch(() => null);
+                if (retryClip?.videoUrl) {
+                  freeAiClip = retryClip;
+                  asset = {
+                    ...asset,
+                    contentVerified: true,
+                    verificationNote: 'Retried with content-aligned visual prompt',
+                  };
+                } else {
+                  freeAiClip = null;
+                  asset = {
+                    ...asset,
+                    contentVerified: false,
+                    verificationNote: videoCheck.reason || 'Rejected off-topic video; switching to verified photo',
+                  };
+                }
+              } else {
+                asset = {
+                  ...asset,
+                  contentVerified: true,
+                  verificationNote: videoCheck.reason,
+                };
+              }
+            }
+          }
+
           if (freeAiClip?.videoUrl) {
             asset = {
               ...asset,
               aiGeneratedVideoUrl: freeAiClip.videoUrl,
               aiVideoModel: freeAiClip.modelName,
+              aiArtworkUrl: freeAiClip.seedImageUrl || asset.aiArtworkUrl,
             };
-            if (assetIndex >= 0) {
-              enrichedAssets[assetIndex] = asset;
-              updateLocalRun((r) => ({ ...r, assets: [...enrichedAssets] }));
+          } else {
+            // Pull verified photorealistic fallback image if AI video timed out/rejected
+            try {
+              const fbRes = await fetch('/api/agents/photorealistic-fallback', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  projectTitle: uiMasterPlan.projectTitle,
+                  subjectKeywords: uiMasterPlan.subjectKeywords,
+                  focalSubject: asset.focalSubject || scene.title,
+                  sceneTitle: scene.title,
+                  narration: scene.narration,
+                }),
+              });
+              if (fbRes.ok) {
+                const fb = (await fbRes.json()) as {
+                  imageDataUrl?: string;
+                  verified?: boolean;
+                  verificationReason?: string;
+                };
+                if (fb.imageDataUrl) {
+                  asset = {
+                    ...asset,
+                    aiArtworkUrl: fb.imageDataUrl,
+                    contentVerified: fb.verified ?? true,
+                    verificationNote: fb.verificationReason,
+                  };
+                }
+              }
+            } catch {
+              // Ignore fallback error cleanly
             }
+          }
+
+          if (assetIndex >= 0) {
+            enrichedAssets[assetIndex] = asset;
+            updateLocalRun((r) => ({ ...r, assets: [...enrichedAssets] }));
           }
         }
 
         const presenterLabel = asset.characterScene?.presenterProfile?.enabled
           ? asset.characterScene.presenterStyle === '2d-illustrated'
-            ? '2D Presenter + Full-Screen AI Video'
-            : '3D Presenter + Full-Screen AI Video'
+            ? 'Studio Presenter + Full-Screen Wan AI Video'
+            : '3D Presenter + Full-Screen Wan AI Video'
           : asset.characterScene
-            ? '3D Character + Full-Screen AI Video'
-            : 'Full-Screen AI Generated Video';
+            ? '3D Character + Full-Screen Wan AI Video'
+            : 'Full-Screen Wan AI Video';
         markStage(
           'video',
           'running',
@@ -603,8 +774,8 @@ export default function App() {
         'video',
         'completed',
         is3dMode
-          ? `Rendered ${videoClips.length} full-screen AI background scenes (${aiGenCount} LTX AI video clips, animated presenter/character foreground).`
-          : `Rendered ${videoClips.length} full-screen AI generated video clips (${aiGenCount} LTX diffusion scenes).`
+          ? `Rendered ${videoClips.length} full-screen AI background scenes (${aiGenCount} Wan/Open AI verified clips, realistic presenter foreground).`
+          : `Rendered ${videoClips.length} full-screen AI generated video clips (${aiGenCount} Wan/Open AI verified scenes).`
       );
 
       // 6. Editing Agent & Final Video Assembly

@@ -65,8 +65,8 @@ const FREE_VIDEO_TOOLS: {
   tier: string;
   url: string;
 }[] = [
-  { id: 'higgsfield', name: 'Higgsfield AI Cinema Studio (Camera Presets)', tier: 'Free · Daily Credits', url: 'https://higgsfield.ai' },
-  { id: 'ltx', name: 'LTX-Video Open AI (Built-in Auto & Web)', tier: '100% Free · Zero Key', url: 'https://huggingface.co/spaces/Lightricks/ltx-video-distilled' },
+  { id: 'higgsfield', name: 'Wan 2.2 / Wan 2.1 Open AI (Realistic Video + Cinema Presets)', tier: '100% Free · Zero Key', url: 'https://huggingface.co/spaces/Wan-AI/Wan2.1' },
+  { id: 'ltx', name: 'LTX-Video Open AI (Secondary Video Fallback)', tier: '100% Free · Zero Key', url: 'https://huggingface.co/spaces/Lightricks/ltx-video-distilled' },
   { id: 'haiper', name: 'Haiper AI (AI Video Studio)', tier: 'Free · Browser', url: 'https://haiper.ai' },
   { id: 'pixverse', name: 'PixVerse (AI Video Generator)', tier: 'Free · Browser', url: 'https://app.pixverse.ai' },
   { id: 'pika', name: 'Pika (AI Cinema Effects)', tier: 'Free · Limited', url: 'https://pika.art' },
@@ -652,12 +652,12 @@ export function TopicInputScreen({
               className="w-full rounded-lg border border-[#232836] bg-[#0D1016] px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-blue-500"
             >
               <option value="higgsfield">
-                Higgsfield-Style Cinema AI (Full-Screen LTX-Video + Camera Presets · Auto)
+                Wan 2.2 / Wan 2.1 Realistic AI Video (Free Open AI + Cross-Checked · Auto)
               </option>
               <option value="ai-generated">
-                Full-Screen AI Generated Video + 1s Poster (Auto · Free)
+                Full-Screen Wan AI Generated Video + 1s Poster (Auto · Free)
               </option>
-              <option value="ltx">LTX-Video / Studio (Full-Screen Open AI Video + Auto Cinema)</option>
+              <option value="ltx">LTX-Video / Wan Open AI Studio (Full-Screen Realistic AI)</option>
               <option value="haiper">Haiper AI (Free AI Video + Auto Cinema)</option>
               <option value="pixverse">PixVerse (Free AI Video + Auto Cinema)</option>
               <option value="pika">Pika (Free · Limited + Auto Cinema)</option>

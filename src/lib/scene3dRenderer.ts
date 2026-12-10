@@ -498,41 +498,53 @@ function build3dCharacterRig(
     }
   }
 
-  // Torso group
+  // Sculpted anatomical torso (clavicle taper + chest + natural waist)
   const torso = new THREE.Group();
   torso.position.y = 0.11;
   pelvis.add(torso);
 
-  const chestMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.285, 0.225, 0.62, 22), clothMat);
+  const chestMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.282, 0.222, 0.62, 24), clothMat);
   chestMesh.position.y = 0.31;
+  chestMesh.scale.set(1.06, 1, 0.76);
   chestMesh.castShadow = true;
   chestMesh.receiveShadow = true;
   torso.add(chestMesh);
+
+  const clavicleCollar = new THREE.Mesh(
+    new THREE.TorusGeometry(0.115, 0.028, 10, 20),
+    makeMaterial(style, { color: activeCostume === 'exact-photo' ? outfitHex : theme.accent, roughness: 0.65 })
+  );
+  clavicleCollar.rotation.x = Math.PI / 2;
+  clavicleCollar.position.y = 0.62;
+  torso.add(clavicleCollar);
 
   // Exact-costume curved chest photography shell when user selects "Exact Costume from Photo (Auto)"
   if (activeCostume === 'exact-photo' && faceRig?.torsoCanvas) {
     const torsoTex = new THREE.CanvasTexture(faceRig.torsoCanvas);
     torsoTex.colorSpace = THREE.SRGBColorSpace;
+    torsoTex.anisotropy = 8;
     const shellGeo = new THREE.CylinderGeometry(
       0.292,
       0.232,
       0.60,
-      24,
+      26,
       1,
       true,
-      -Math.PI * 0.42,
-      Math.PI * 0.84
+      -Math.PI * 0.44,
+      Math.PI * 0.88
     );
     const shellMat = new THREE.MeshStandardMaterial({
       map: torsoTex,
       transparent: true,
-      alphaTest: 0.05,
-      roughness: 0.62,
-      metalness: 0.04,
+      alphaTest: 0.015,
+      depthWrite: false,
+      roughness: 0.58,
+      metalness: 0.03,
       side: THREE.FrontSide,
     });
     const chestPhotoShell = new THREE.Mesh(shellGeo, shellMat);
     chestPhotoShell.position.y = 0.31;
+    chestPhotoShell.scale.set(1.06, 1, 0.78);
     torso.add(chestPhotoShell);
   } else if (activeCostume === 'executive-suit') {
     const shirtV = new THREE.Mesh(
@@ -648,19 +660,30 @@ function build3dCharacterRig(
     const elbow = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 10), foreMat);
     forearm.add(elbow);
 
-    const lower = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.048, 0.31, 14), foreMat);
+    const lower = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.044, 0.31, 16), foreMat);
     lower.position.y = -0.16;
     lower.castShadow = true;
     forearm.add(lower);
 
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.064, 12, 12), skinMat);
-    hand.scale.set(0.85, 1.15, 0.9);
-    hand.position.y = -0.33;
-    hand.castShadow = true;
-    forearm.add(hand);
+    // Wrist cuff + anatomical palm, thumb & articulated fingers
+    const handGroup = new THREE.Group();
+    handGroup.position.set(0, -0.325, 0.008);
+    const palm = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.072, 0.036), skinMat);
+    palm.castShadow = true;
+    const thumb = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.009, 0.046, 8), skinMat);
+    thumb.position.set(-side * 0.04, -0.01, 0.014);
+    thumb.rotation.z = side * 0.48;
+    handGroup.add(palm, thumb);
+    for (let fi = -1.5; fi <= 1.5; fi += 1) {
+      const fLen = 0.048 - Math.abs(fi) * 0.006;
+      const finger = new THREE.Mesh(new THREE.CylinderGeometry(0.0085, 0.007, fLen, 8), skinMat);
+      finger.position.set(fi * 0.016, -0.045 - fLen * 0.4, 0.004);
+      handGroup.add(finger);
+    }
+    forearm.add(handGroup);
 
     const handSocket = new THREE.Group();
-    handSocket.position.set(0, -0.34, 0.04);
+    handSocket.position.set(0, -0.35, 0.04);
     forearm.add(handSocket);
 
     torso.add(shoulder);
@@ -762,8 +785,10 @@ function build3dCharacterRig(
   head.position.y = 0.68;
   torso.add(head);
 
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.095, 0.16, 10), skinMat);
-  neck.position.y = 0.02;
+  // Tapered anatomical neck matched to chin skin tone
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.098, 0.17, 16), skinMat);
+  neck.position.y = 0.025;
+  neck.castShadow = true;
   head.add(neck);
 
   const eyelids: THREE.Mesh[] = [];
@@ -774,20 +799,21 @@ function build3dCharacterRig(
 
   if (faceRig) {
     // Natural back cranium volume behind the high-resolution contoured portrait shield (no flesh distortion)
-    const backHead = new THREE.Mesh(new THREE.SphereGeometry(0.21, 18, 16), hairMat);
-    backHead.position.set(0, 0.255, -0.05);
+    const backHead = new THREE.Mesh(new THREE.SphereGeometry(0.206, 20, 18), hairMat);
+    backHead.position.set(0, 0.255, -0.052);
+    backHead.scale.set(0.95, 1.06, 0.96);
     backHead.castShadow = true;
     head.add(backHead);
 
-    // Gently contoured 1:1 UV portrait shield preserving exact photo likeness, proportions, and colors
+    // Gently contoured 1:1 UV portrait shield preserving exact photo likeness, proportions, and realistic scene lighting
     const planeSize = 0.56;
-    const faceGeo = new THREE.PlaneGeometry(planeSize, planeSize, 16, 16);
+    const faceGeo = new THREE.PlaneGeometry(planeSize, planeSize, 18, 18);
     const posAttr = faceGeo.getAttribute('position') as THREE.BufferAttribute;
     const shieldZ = (vx: number, vyRel: number) => {
       const nx = vx / (planeSize * 0.5);
       const ny = vyRel / (planeSize * 0.5);
       const r2 = Math.min(1, nx * nx + ny * ny);
-      return 0.205 + (1 - r2) * 0.046;
+      return 0.205 + (1 - r2) * 0.052;
     };
     for (let vi = 0; vi < posAttr.count; vi++) {
       const vx = posAttr.getX(vi);
@@ -804,11 +830,12 @@ function build3dCharacterRig(
       map: headPhotoTex,
       emissiveMap: headPhotoTex,
       emissive: new THREE.Color('#ffffff'),
-      emissiveIntensity: 0.48,
+      emissiveIntensity: 0.34,
       transparent: true,
-      roughness: 0.78,
+      depthWrite: false,
+      roughness: 0.62,
       metalness: 0.0,
-      alphaTest: 0.03,
+      alphaTest: 0.015,
     });
     const faceCapMesh = new THREE.Mesh(faceGeo, faceCapMat);
     faceCapMesh.position.y = 0.25;
@@ -1803,6 +1830,7 @@ function pose3dCharacterRig(
   rig.pelvis.position.set(0, 0.96 + breath, 0);
   rig.pelvis.rotation.set(0, 0, 0);
   rig.torso.rotation.set(0, 0, 0);
+  rig.torso.scale.set(1 + breath * 0.45, 1 + breath * 0.45, 1 + breath * 0.45);
   rig.head.rotation.set(0, 0, 0);
   rig.leftArm.rotation.set(0, 0, 0.14);
   rig.leftForearm.rotation.set(-0.25, 0, 0);
@@ -1877,10 +1905,12 @@ function pose3dCharacterRig(
       : clamp(Math.atan2(vx, vz + 0.03) * 0.32, -0.55, 0.65);
     rig.root.rotation.y = lerp(rig.baseRotY, moveYaw, rig.spec.isPresenter ? 0.35 : 0.45);
 
+    rig.pelvis.position.x = Math.sin(walkPhase) * 0.028 * strideIntensity;
     rig.pelvis.position.y = 0.96 + Math.abs(Math.cos(walkPhase)) * 0.055 * strideIntensity + breath;
-    rig.pelvis.rotation.z = Math.sin(walkPhase) * 0.032 * strideIntensity;
-    rig.torso.rotation.x = 0.05 * strideIntensity;
-    rig.torso.rotation.y = Math.cos(walkPhase) * 0.045 * strideIntensity;
+    rig.pelvis.rotation.z = Math.sin(walkPhase) * 0.036 * strideIntensity;
+    rig.torso.rotation.x = 0.045 * strideIntensity;
+    rig.torso.rotation.y = Math.cos(walkPhase) * 0.055 * strideIntensity;
+    rig.torso.rotation.z = -Math.sin(walkPhase) * 0.022 * strideIntensity;
 
     rig.leftLeg.rotation.x = stride * 0.52;
     rig.rightLeg.rotation.x = -stride * 0.52;

@@ -645,12 +645,16 @@ export async function synthesizeSceneClipInBrowser(params: {
           queries: [asset.focalSubject || scene.title, scene.title],
           fallbackQuery: scene.title,
           subjectAnchors: [asset.focalSubject || scene.title],
+          sceneTitle: scene.title,
+          focalSubject: asset.focalSubject,
+          narration: scene.narration,
         }),
       });
       if (fbRes.ok) {
-        const fbJson = (await fbRes.json()) as { dataUrl?: string };
-        if (fbJson.dataUrl) {
-          pollinationsImg = await loadImageSafe(fbJson.dataUrl);
+        const fbJson = (await fbRes.json()) as { dataUrl?: string; imageDataUrl?: string };
+        const imgUrl = fbJson.dataUrl || fbJson.imageDataUrl;
+        if (imgUrl) {
+          pollinationsImg = await loadImageSafe(imgUrl);
         }
       }
     } catch {
@@ -961,12 +965,18 @@ export async function assembleFinalVideoInBrowser(params: {
             subjectAnchors: masterPlan?.subjectKeywords?.length
               ? masterPlan.subjectKeywords
               : [masterPlan?.projectTitle || item.scene.title],
+            projectTitle: masterPlan?.projectTitle,
+            subjectKeywords: masterPlan?.subjectKeywords,
+            sceneTitle: item.scene.title,
+            focalSubject: item.asset.focalSubject,
+            narration: item.scene.narration,
           }),
         });
         if (fbRes.ok) {
-          const fbJson = (await fbRes.json()) as { dataUrl?: string };
-          if (fbJson.dataUrl) {
-            pollinationsFallbackImg = await loadImageSafe(fbJson.dataUrl);
+          const fbJson = (await fbRes.json()) as { dataUrl?: string; imageDataUrl?: string };
+          const imgUrl = fbJson.dataUrl || fbJson.imageDataUrl;
+          if (imgUrl) {
+            pollinationsFallbackImg = await loadImageSafe(imgUrl);
           }
         }
       } catch {

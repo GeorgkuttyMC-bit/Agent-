@@ -1001,6 +1001,14 @@ function renderCharacterSvgActor(
   );
   const isRobeOrDrape = outfitStyle === 'robe' || outfitStyle === 'drape';
 
+  const useExactPhotoFace = Boolean(
+    actorIndex === 0 && presenterPhoto?.dataUrl && presenterPhoto.dataUrl.startsWith('data:image/')
+  );
+  const softStrokeWidth = useExactPhotoFace ? '1.3' : '2.6';
+  const softStrokeOpacity = useExactPhotoFace ? '0.24' : '1';
+  const legOuterWidth = useExactPhotoFace ? '11.2' : '15';
+  const legInnerWidth = useExactPhotoFace ? '9.6' : '9.5';
+
   const hipY = -74;
   const buildArticulatedLegSvg = (hipX: number, strideX: number, liftY: number, isBackLeg: boolean): string => {
     const footX = hipX + strideX * 22;
@@ -1011,10 +1019,10 @@ function renderCharacterSvgActor(
     const shoeTilt = isWalking ? strideX * -10 : 0;
 
     return `
-      <polyline points="${hipX},${hipY} ${kneeX.toFixed(1)},${kneeY.toFixed(1)} ${footX.toFixed(1)},${footY.toFixed(1)}" fill="none" stroke="${inkColor}" stroke-width="15" stroke-linecap="round" stroke-linejoin="round" />
-      <polyline points="${hipX},${hipY} ${kneeX.toFixed(1)},${kneeY.toFixed(1)} ${footX.toFixed(1)},${footY.toFixed(1)}" fill="none" stroke="${trouserColor}" stroke-width="9.5" stroke-linecap="round" stroke-linejoin="round" />
+      <polyline points="${hipX},${hipY} ${kneeX.toFixed(1)},${kneeY.toFixed(1)} ${footX.toFixed(1)},${footY.toFixed(1)}" fill="none" stroke="${inkColor}" stroke-opacity="${softStrokeOpacity}" stroke-width="${legOuterWidth}" stroke-linecap="round" stroke-linejoin="round" />
+      <polyline points="${hipX},${hipY} ${kneeX.toFixed(1)},${kneeY.toFixed(1)} ${footX.toFixed(1)},${footY.toFixed(1)}" fill="none" stroke="${trouserColor}" stroke-width="${legInnerWidth}" stroke-linecap="round" stroke-linejoin="round" />
       <g transform="translate(${(footX + 5).toFixed(1)}, ${footY.toFixed(1)}) rotate(${shoeTilt.toFixed(1)})">
-        <path d="M -10 -4 Q 6 -7 16 0 L 16 4 L -10 4 Z" fill="#1E1B18" stroke="${inkColor}" stroke-width="2.4" stroke-linejoin="round" />
+        <path d="M -10 -4 Q 6 -7 16 0 L 16 4 L -10 4 Z" fill="#1E1B18" stroke="${inkColor}" stroke-opacity="${softStrokeOpacity}" stroke-width="1.6" stroke-linejoin="round" />
       </g>
     `;
   };
@@ -1104,16 +1112,18 @@ function renderCharacterSvgActor(
         ? `<circle cx="4" cy="${foreLen + 5}" r="${(18 + Math.sin(theta * 4) * 4).toFixed(1)}" fill="${isBlessing ? '#FDE047' : accent}" fill-opacity="0.35" />`
         : '';
 
+    const upperOutlineW = useExactPhotoFace ? '9.8' : '13.5';
+    const foreOutlineW = useExactPhotoFace ? '8.4' : '11.5';
     return `
       <g transform="translate(${sx}, ${sy}) rotate(${upperDeg.toFixed(1)})">
-        <line x1="0" y1="0" x2="0" y2="${upperLen}" stroke="${inkColor}" stroke-width="13.5" stroke-linecap="round" />
-        <line x1="0" y1="0" x2="0" y2="${upperLen}" stroke="${upperFill}" stroke-width="8" stroke-linecap="round" />
+        <line x1="0" y1="0" x2="0" y2="${upperLen}" stroke="${inkColor}" stroke-opacity="${softStrokeOpacity}" stroke-width="${upperOutlineW}" stroke-linecap="round" />
+        <line x1="0" y1="0" x2="0" y2="${upperLen}" stroke="${upperFill}" stroke-width="8.2" stroke-linecap="round" />
         <g transform="translate(0, ${upperLen}) rotate(${elbowDeg.toFixed(1)})">
-          <line x1="0" y1="0" x2="0" y2="${foreLen}" stroke="${inkColor}" stroke-width="11.5" stroke-linecap="round" />
-          <line x1="0" y1="0" x2="0" y2="${foreLen}" stroke="${foreFill}" stroke-width="6.5" stroke-linecap="round" />
-          <rect x="-4.5" y="${foreLen - 5}" width="9" height="4" fill="#F8FAFC" stroke="${inkColor}" stroke-width="1.8" />
-          <ellipse cx="0" cy="${foreLen + 5}" rx="6.2" ry="7.5" fill="${handFill}" stroke="${inkColor}" stroke-width="2.2" />
-          <ellipse cx="5" cy="${foreLen + 3}" rx="2.8" ry="4.2" transform="rotate(28 5 ${foreLen + 3})" fill="${handFill}" stroke="${inkColor}" stroke-width="2" />
+          <line x1="0" y1="0" x2="0" y2="${foreLen}" stroke="${inkColor}" stroke-opacity="${softStrokeOpacity}" stroke-width="${foreOutlineW}" stroke-linecap="round" />
+          <line x1="0" y1="0" x2="0" y2="${foreLen}" stroke="${foreFill}" stroke-width="6.8" stroke-linecap="round" />
+          <rect x="-4.5" y="${foreLen - 5}" width="9" height="4" fill="#F8FAFC" stroke="${inkColor}" stroke-opacity="${softStrokeOpacity}" stroke-width="1.2" />
+          <ellipse cx="0" cy="${foreLen + 5}" rx="5.6" ry="7" fill="${handFill}" stroke="${inkColor}" stroke-opacity="${softStrokeOpacity}" stroke-width="1.3" />
+          <ellipse cx="4.8" cy="${foreLen + 3}" rx="2.4" ry="4" transform="rotate(28 4.8 ${foreLen + 3})" fill="${handFill}" stroke="${inkColor}" stroke-opacity="${softStrokeOpacity}" stroke-width="1.2" />
           ${magicFx}
           ${withProp ? propSvg : ''}
         </g>
@@ -1203,10 +1213,6 @@ function renderCharacterSvgActor(
     }
   }
 
-  const useExactPhotoFace = Boolean(
-    actorIndex === 0 && presenterPhoto?.dataUrl && presenterPhoto.dataUrl.startsWith('data:image/')
-  );
-
   let photoHeadMarkup = '';
   let photoTorsoOverlay = '';
   if (useExactPhotoFace && presenterPhoto) {
@@ -1229,7 +1235,7 @@ function renderCharacterSvgActor(
     const faceHpx = Math.max(0.22, Math.min(0.9, lm.faceHeight)) * srcH;
     const headRx = 33;
     const headRy = 41;
-    // Size image so full face + hair crown + chin fills the oval naturally without distortion
+    // Size image so full face + hair crown + chin fills the feathered portrait smoothly without distortion
     const faceFitScale = Math.max((headRx * 2 * 0.64) / Math.max(16, faceWpx), (headRy * 2 * 0.62) / Math.max(16, faceHpx));
     const coverScale = Math.max(faceFitScale, (headRx * 2.08) / srcW, (headRy * 2.08) / srcH);
     const imgW = srcW * coverScale;
@@ -1239,6 +1245,8 @@ function renderCharacterSvgActor(
     const mouthRelX = Math.max(0.15, Math.min(0.85, lm.mouthCenterX)) * imgW + imgX;
     const mouthRelY = Math.max(0.2, Math.min(0.88, lm.mouthCenterY)) * imgH + imgY;
     const clipId = `presenterHeadClip_${actorIndex}`;
+    const featherGradId = `presenterHeadFeatherGrad_${actorIndex}`;
+    const featherMaskId = `presenterHeadFeatherMask_${actorIndex}`;
     const photoHeadWear =
       actor.headwear === 'crown' ||
       actor.headwear === 'hat' ||
@@ -1251,20 +1259,27 @@ function renderCharacterSvgActor(
     photoHeadMarkup = `
       <g transform="scale(${dir}, 1)">
         <defs>
+          <radialGradient id="${featherGradId}" cx="50%" cy="50%" r="50%">
+            <stop offset="68%" stop-color="#FFFFFF" stop-opacity="1" />
+            <stop offset="88%" stop-color="#FFFFFF" stop-opacity="0.92" />
+            <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+          </radialGradient>
+          <mask id="${featherMaskId}">
+            <ellipse cx="0" cy="${headCenterY}" rx="${headRx}" ry="${headRy}" fill="url(#${featherGradId})" />
+          </mask>
           <clipPath id="${clipId}">
             <ellipse cx="0" cy="${headCenterY}" rx="${headRx}" ry="${headRy}" />
           </clipPath>
         </defs>
-        <ellipse cx="0" cy="${headCenterY + 2}" rx="${headRx + 2}" ry="${headRy + 2}" fill="#000000" fill-opacity="0.34" />
-        <g clip-path="url(#${clipId})">
+        <ellipse cx="0" cy="${headCenterY + 3}" rx="${headRx - 1}" ry="${headRy - 1}" fill="#000000" fill-opacity="0.22" />
+        <g clip-path="url(#${clipId})" mask="url(#${featherMaskId})">
           <image href="${presenterPhoto.dataUrl}" x="${imgX.toFixed(1)}" y="${imgY.toFixed(1)}" width="${imgW.toFixed(1)}" height="${imgH.toFixed(1)}" preserveAspectRatio="none" />
           ${
             mouthOpenVal > 0.45
-              ? `<ellipse cx="${mouthRelX.toFixed(1)}" cy="${mouthRelY.toFixed(1)}" rx="5.2" ry="${(1.5 + (mouthOpenVal - 0.35) * 3.8).toFixed(1)}" fill="#4A0E14" fill-opacity="0.72" />`
+              ? `<ellipse cx="${mouthRelX.toFixed(1)}" cy="${mouthRelY.toFixed(1)}" rx="5.0" ry="${(1.4 + (mouthOpenVal - 0.35) * 3.4).toFixed(1)}" fill="#4A0E14" fill-opacity="0.72" />`
               : ''
           }
         </g>
-        <ellipse cx="0" cy="${headCenterY}" rx="${headRx}" ry="${headRy}" fill="none" stroke="${skinShadow}" stroke-opacity="0.65" stroke-width="2" />
         ${photoHeadWear}
       </g>
     `;
@@ -1296,37 +1311,56 @@ function renderCharacterSvgActor(
     }
   }
 
+  const torsoGradId = `torsoGrad_${actorIndex}`;
+  const skinGradId = `skinGrad_${actorIndex}`;
+  const torsoGradDefs = `
+    <defs>
+      <linearGradient id="${torsoGradId}" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="${outfitHighlight}" />
+        <stop offset="50%" stop-color="${outfit}" />
+        <stop offset="100%" stop-color="${outfitShadow}" />
+      </linearGradient>
+      <linearGradient id="${skinGradId}" x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stop-color="${skinShadow}" />
+        <stop offset="55%" stop-color="${skin}" />
+        <stop offset="100%" stop-color="${skinShadow}" />
+      </linearGradient>
+    </defs>
+  `;
+
   const torsoGarmentSvg = isRobeOrDrape
     ? `
-      <path d="M -22 ${shoulderLocalY + 2} Q 0 ${shoulderLocalY - 5} 22 ${shoulderLocalY + 2} L ${(32 + clothFlutter * 0.35).toFixed(1)} 64 Q 0 72 ${(-32 - clothFlutter * 0.35).toFixed(1)} 64 Z" fill="${outfit}" stroke="${inkColor}" stroke-width="3" stroke-linejoin="round" />
-      <polygon points="-22,${shoulderLocalY + 2} -6,${shoulderLocalY} -14,66 -31,64" fill="${outfitShadow}" />
+      ${torsoGradDefs}
+      <path d="M -22 ${shoulderLocalY + 2} Q 0 ${shoulderLocalY - 5} 22 ${shoulderLocalY + 2} L ${(32 + clothFlutter * 0.35).toFixed(1)} 64 Q 0 72 ${(-32 - clothFlutter * 0.35).toFixed(1)} 64 Z" fill="url(#${torsoGradId})" stroke="${inkColor}" stroke-opacity="${softStrokeOpacity}" stroke-width="${softStrokeWidth}" stroke-linejoin="round" />
+      <polygon points="-22,${shoulderLocalY + 2} -6,${shoulderLocalY} -14,66 -31,64" fill="${outfitShadow}" fill-opacity="0.45" />
       ${actor.archetype === 'priest'
-        ? `<rect x="-6" y="${shoulderLocalY + 4}" width="12" height="58" fill="#FBBF24" stroke="${inkColor}" stroke-width="1.8" />
+        ? `<rect x="-6" y="${shoulderLocalY + 4}" width="12" height="58" fill="#FBBF24" stroke="${inkColor}" stroke-opacity="${softStrokeOpacity}" stroke-width="1.4" />
            <line x1="0" y1="${shoulderLocalY + 14}" x2="0" y2="${shoulderLocalY + 26}" stroke="#78350F" stroke-width="2.4" />
            <line x1="-4" y1="${shoulderLocalY + 18}" x2="4" y2="${shoulderLocalY + 18}" stroke="#78350F" stroke-width="2.4" />`
         : `<path d="M -18 ${shoulderLocalY + 4} L 20 56" stroke="${accent}" stroke-width="6" stroke-linecap="round" opacity="0.88" />`
       }
-      <rect x="-25" y="-10" width="50" height="8" fill="${outfitStyle === 'drape' ? accent : '#78350F'}" stroke="${inkColor}" stroke-width="2.2" />
+      <rect x="-25" y="-10" width="50" height="8" fill="${outfitStyle === 'drape' ? accent : '#78350F'}" stroke="${inkColor}" stroke-opacity="${softStrokeOpacity}" stroke-width="1.5" />
     `
     : `
-      <path d="M -22 ${shoulderLocalY + 2} Q 0 ${shoulderLocalY - 5} 22 ${shoulderLocalY + 2} L 25 4 Q 0 10 -25 4 Z" fill="${outfit}" stroke="${inkColor}" stroke-width="3" stroke-linejoin="round" />
-      <polygon points="-22,${shoulderLocalY + 2} -6,${shoulderLocalY} -9,6 -24,4" fill="${outfitShadow}" />
+      ${torsoGradDefs}
+      <path d="M -22 ${shoulderLocalY + 2} Q 0 ${shoulderLocalY - 5} 22 ${shoulderLocalY + 2} L 24 4 Q 0 10 -24 4 Z" fill="url(#${torsoGradId})" stroke="${inkColor}" stroke-opacity="${softStrokeOpacity}" stroke-width="${softStrokeWidth}" stroke-linejoin="round" />
+      <polygon points="-22,${shoulderLocalY + 2} -6,${shoulderLocalY} -9,6 -23,4" fill="${outfitShadow}" fill-opacity="0.38" />
       ${photoTorsoOverlay || (
         outfitStyle === 'suit'
-          ? `<polygon points="-11,${shoulderLocalY} 0,${shoulderLocalY + 22} 11,${shoulderLocalY}" fill="#F8FAFC" stroke="${inkColor}" stroke-width="1.8" />
+          ? `<polygon points="-11,${shoulderLocalY} 0,${shoulderLocalY + 22} 11,${shoulderLocalY}" fill="#F8FAFC" stroke="${inkColor}" stroke-opacity="${softStrokeOpacity}" stroke-width="1.3" />
              <polygon points="0,${shoulderLocalY + 8} -3,${shoulderLocalY + 34} 0,${shoulderLocalY + 40} 3,${shoulderLocalY + 34}" fill="${accent}" />`
           : outfitStyle === 'armor'
-            ? `<rect x="-26" y="${shoulderLocalY - 2}" width="14" height="12" rx="4" fill="#94A3B8" stroke="${inkColor}" stroke-width="2" />
-               <rect x="12" y="${shoulderLocalY - 2}" width="14" height="12" rx="4" fill="#94A3B8" stroke="${inkColor}" stroke-width="2" />`
-            : `<path d="M -12 ${shoulderLocalY - 1} Q 0 ${shoulderLocalY + 12} 12 ${shoulderLocalY - 1} L 8 ${shoulderLocalY + 8} L -8 ${shoulderLocalY + 8} Z" fill="${accent}" stroke="${inkColor}" stroke-width="2" stroke-linejoin="round" />`
+            ? `<rect x="-26" y="${shoulderLocalY - 2}" width="14" height="12" rx="4" fill="#94A3B8" stroke="${inkColor}" stroke-opacity="${softStrokeOpacity}" stroke-width="1.6" />
+               <rect x="12" y="${shoulderLocalY - 2}" width="14" height="12" rx="4" fill="#94A3B8" stroke="${inkColor}" stroke-opacity="${softStrokeOpacity}" stroke-width="1.6" />`
+            : `<path d="M -12 ${shoulderLocalY - 1} Q 0 ${shoulderLocalY + 12} 12 ${shoulderLocalY - 1} L 8 ${shoulderLocalY + 8} L -8 ${shoulderLocalY + 8} Z" fill="${accent}" stroke="${inkColor}" stroke-opacity="${softStrokeOpacity}" stroke-width="1.4" stroke-linejoin="round" />`
       )}
-      <rect x="-24" y="-10" width="48" height="8" fill="#78350F" stroke="${inkColor}" stroke-width="2.2" />
-      <rect x="0" y="-11" width="9" height="10" fill="#FBBF24" stroke="${inkColor}" stroke-width="2" />
+      <rect x="-24" y="-10" width="48" height="7.5" fill="#1F2937" stroke="${inkColor}" stroke-opacity="${softStrokeOpacity}" stroke-width="1.4" />
+      <rect x="0" y="-10.5" width="8" height="8.5" fill="#D97706" stroke="${inkColor}" stroke-opacity="${softStrokeOpacity}" stroke-width="1.2" />
     `;
 
   const bubbleSvg = actor.speechCue
     ? `<g transform="translate(${(x + walkDx).toFixed(1)}, ${(groundY - 246 * scale + bobY).toFixed(1)})">
-        <rect x="-80" y="-16" width="160" height="31" rx="14" fill="#FFFDF7" stroke="${inkColor}" stroke-width="2.2" />
+        <rect x="-80" y="-16" width="160" height="31" rx="14" fill="#FFFDF7" stroke="${inkColor}" stroke-opacity="0.65" stroke-width="1.8" />
         <text x="0" y="4" text-anchor="middle" fill="#1E1A17" font-family="Noto Sans Malayalam, Liberation Sans, sans-serif" font-size="13" font-weight="700">${escapeXml(actor.speechCue.slice(0, 26))}</text>
       </g>`
     : '';
@@ -1344,8 +1378,7 @@ function renderCharacterSvgActor(
           ${torsoGarmentSvg}
 
           <g transform="translate(0, ${shoulderLocalY - 2}) rotate(${headTiltDeg.toFixed(2)})">
-            <rect x="-7.5" y="-16" width="15" height="18" fill="${skin}" stroke="${inkColor}" stroke-width="2.4" />
-            <rect x="-7.5" y="-16" width="15" height="6" fill="${skinShadow}" />
+            <path d="M -7.5 -16 L 7.5 -16 C 8.5 -8 10 0 11 4 Q 0 8 -11 4 C -10 0 -8.5 -8 -7.5 -16 Z" fill="url(#${skinGradId})" stroke="${inkColor}" stroke-opacity="${softStrokeOpacity}" stroke-width="1.2" />
             ${
               useExactPhotoFace
                 ? photoHeadMarkup
