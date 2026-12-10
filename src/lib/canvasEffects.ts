@@ -1904,17 +1904,16 @@ export function drawAnimatedPresenterExplainerStage(params: {
   ctx.fillStyle = bgDeep;
   ctx.fillRect(0, 0, width, height);
 
+  const isLiveVideo = visualSource instanceof HTMLVideoElement;
   if (visualSource) {
-    const srcW =
-      visualSource instanceof HTMLVideoElement ? visualSource.videoWidth : visualSource.naturalWidth;
-    const srcH =
-      visualSource instanceof HTMLVideoElement ? visualSource.videoHeight : visualSource.naturalHeight;
+    const srcW = isLiveVideo ? visualSource.videoWidth : visualSource.naturalWidth;
+    const srcH = isLiveVideo ? visualSource.videoHeight : visualSource.naturalHeight;
     if (srcW > 0 && srcH > 0) {
-      const zoom = 1.02 + 0.05 * easeInOutSine(p);
+      const zoom = isLiveVideo ? 1.0 : 1.02 + 0.05 * easeInOutSine(p);
       const scale = Math.max(width / srcW, height / srcH) * zoom;
       const dw = srcW * scale;
       const dh = srcH * scale;
-      const driftX = Math.sin(p * Math.PI * 2) * width * 0.01;
+      const driftX = isLiveVideo ? 0 : Math.sin(p * Math.PI * 2) * width * 0.01;
       ctx.drawImage(visualSource, (width - dw) / 2 + driftX, (height - dh) / 2, dw, dh);
     }
   } else {
@@ -1926,8 +1925,10 @@ export function drawAnimatedPresenterExplainerStage(params: {
     ctx.fillRect(0, 0, width, height);
   }
 
-  // Subtle atmospheric grade & bottom ground scrim for presenter legibility (zero boxed frames or 2D vector drawings)
-  drawEnvironmentEffect(ctx, width, height, p, animPlan.environmentEffect, accent, scene.sceneNumber, 0.36);
+  // Only render atmospheric particles when no live Wan video is playing so authentic AI video stays untouched
+  if (!isLiveVideo) {
+    drawEnvironmentEffect(ctx, width, height, p, animPlan.environmentEffect, accent, scene.sceneNumber, 0.36);
+  }
 
   const floorScrim = ctx.createLinearGradient(0, height * 0.65, 0, height);
   floorScrim.addColorStop(0, 'rgba(5, 7, 12, 0)');

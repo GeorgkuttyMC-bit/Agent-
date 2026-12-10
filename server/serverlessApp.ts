@@ -540,6 +540,7 @@ export function mountStatelessAgentRoutes(app: Express): void {
         narration?: string;
         aspectRatio?: AspectRatio;
         seedImageUrl?: string;
+        seed?: number;
       };
       if (!body.masterPrompt?.trim()) {
         res.status(400).json({ error: 'masterPrompt is required' });
@@ -561,6 +562,7 @@ export function mountStatelessAgentRoutes(app: Express): void {
         narration: body.narration,
         aspectRatio: body.aspectRatio === '9:16' ? '9:16' : '16:9',
         seedImageUrl: body.seedImageUrl,
+        seed: typeof body.seed === 'number' ? body.seed : undefined,
         verifySeedImage: async (url: string) => {
           const check = await verifyImageMatchesSceneContent({
             imageUrl: url,
@@ -579,7 +581,7 @@ export function mountStatelessAgentRoutes(app: Express): void {
             refinedPrompt: check.refinedQuery,
           };
         },
-        timeoutMs: 88_000,
+        timeoutMs: 92_000,
         allowServerProxyFallback: false,
       });
       if (result?.videoUrl) {

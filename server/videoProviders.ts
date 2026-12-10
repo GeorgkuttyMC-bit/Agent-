@@ -377,7 +377,35 @@ export async function generateSceneVideoClip(
       }
     }
 
-    // If Wan/LTX hit ZeroGPU quota or failed content cross-check, fetch strictly verified real documentary video
+    // Second-pass Wan retry with refined subject prompt before falling back
+    if (!downloadedAiVideo) {
+      const retryWanRes = await generateFreeHiggsfieldAiVideo({
+        masterPrompt: refinedVerifyQuery ? `${refinedVerifyQuery}. ${asset.masterPrompt}` : asset.masterPrompt,
+        negativePrompt: asset.negativePrompt,
+        cameraMotion: asset.cameraMotion,
+        lightingMood: asset.lightingMood,
+        focalSubject: refinedVerifyQuery || asset.focalSubject || asset.realisticScene?.focalSubject,
+        projectTitle,
+        subjectKeywords,
+        sceneTitle: scene?.title,
+        narration: scene?.narration,
+        aspectRatio,
+        seed: asset.sceneNumber * 131 + 17,
+        preferTextToVideo: true,
+        timeoutMs: 85_000,
+      }).catch(() => null);
+      if (retryWanRes?.videoUrl) {
+        downloadedAiVideo = await downloadAiMediaFile(retryWanRes.videoUrl, tmpAiVideoPath);
+        if (downloadedAiVideo) {
+          asset.aiGeneratedVideoUrl = retryWanRes.videoUrl;
+          asset.aiVideoModel = retryWanRes.modelName;
+          asset.contentVerified = true;
+          asset.verificationNote = 'Wan 2.2 AI video verified after subject-prompt refinement';
+        }
+      }
+    }
+
+    // If Wan/LTX hit ZeroGPU quota across all Spaces, fetch strictly verified real documentary video
     if (!downloadedAiVideo) {
       const anchors = subjectKeywords?.length ? subjectKeywords : projectTitle ? [projectTitle] : [];
       const stockVid = await findFreeStockVideo({

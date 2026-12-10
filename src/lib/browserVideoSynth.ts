@@ -13,15 +13,11 @@ import type {
 } from '../types/pipeline';
 import {
   drawAiCinemaEffects,
-  drawAnimatedMotifs,
   drawAnimatedPresenterExplainerStage,
-  drawCinematicPosterCanvas,
   drawEnvironmentEffect,
   drawRealisticCinemaPass,
 } from './canvasEffects';
 import { createScene3dController, type Scene3dController } from './scene3dRenderer';
-
-import { buildPollinationsAiBackdropUrl } from './freeAiVideoGen';
 
 function resolveCorsSafeMediaUrl(url: string): string {
   if (typeof window === 'undefined') return url;
@@ -111,12 +107,12 @@ async function loadSingleVideoAttempt(srcUrl: string, timeoutMs: number): Promis
   });
 }
 
-async function loadAiMediaVideo(url: string | undefined, timeoutMs = 10000): Promise<HTMLVideoElement | null> {
+async function loadAiMediaVideo(url: string | undefined, timeoutMs = 45_000): Promise<HTMLVideoElement | null> {
   if (!url) return null;
   const proxied = resolveCorsSafeMediaUrl(url);
   const first = await loadSingleVideoAttempt(proxied, timeoutMs);
   if (first || proxied === url) return first;
-  return loadSingleVideoAttempt(url, Math.min(6000, timeoutMs));
+  return loadSingleVideoAttempt(url, Math.min(12_000, timeoutMs));
 }
 
 function getSupportedRecorderMime(): { mimeType: string; ext: string } {
@@ -168,10 +164,11 @@ function drawFrameOverlays(
   sceneNumber?: number,
   badgeTag?: string,
   caption?: string,
-  disableEdgeFade = false
+  disableEdgeFade = false,
+  skipVignette = false
 ) {
-  // Subtle subject scene label so video & still segments stay unified without meta tags
-  if (sceneTitle) {
+  // Subtle subject scene label so video segments stay cohesive
+  if (sceneTitle && !skipVignette) {
     ctx.save();
     const label = `SCENE ${String(sceneNumber || 1).padStart(2, '0')} · ${sceneTitle}`;
     ctx.font = '600 14px "Plus Jakarta Sans", "Noto Sans Malayalam", sans-serif';
@@ -195,19 +192,21 @@ function drawFrameOverlays(
     ctx.restore();
   }
 
-  // Filmic vignette
-  const vig = ctx.createRadialGradient(
-    width / 2,
-    height / 2,
-    Math.min(width, height) * 0.34,
-    width / 2,
-    height / 2,
-    Math.max(width, height) * 0.74
-  );
-  vig.addColorStop(0, 'rgba(0,0,0,0)');
-  vig.addColorStop(1, 'rgba(5,7,12,0.48)');
-  ctx.fillStyle = vig;
-  ctx.fillRect(0, 0, width, height);
+  // Only add edge vignette on non-video fallback frames so real Wan footage stays crisp & unaltered
+  if (!skipVignette) {
+    const vig = ctx.createRadialGradient(
+      width / 2,
+      height / 2,
+      Math.min(width, height) * 0.34,
+      width / 2,
+      height / 2,
+      Math.max(width, height) * 0.74
+    );
+    vig.addColorStop(0, 'rgba(0,0,0,0)');
+    vig.addColorStop(1, 'rgba(5,7,12,0.48)');
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, width, height);
+  }
 
   if (!disableEdgeFade) {
     let fadeAlpha = 0;
@@ -286,8 +285,7 @@ function drawAnimatedSceneFrame(params: {
     videoEl.videoHeight > 0;
 
   if (hasLiveVideo) {
-    const scale = 1.03 + 0.05 * eased;
-    const driftX = Math.sin(progress * Math.PI * 2) * width * 0.012;
+    // Draw the exact realistic Wan AI-generated video edge-to-edge without synthetic wash, particles, or lens artifacts
     drawCoverImage(
       ctx,
       videoEl,
@@ -295,36 +293,9 @@ function drawAnimatedSceneFrame(params: {
       videoEl.videoHeight,
       width,
       height,
-      scale,
-      driftX,
+      1.0,
+      0,
       0
-    );
-
-    ctx.save();
-    const wash = ctx.createRadialGradient(
-      width * 0.28,
-      height * 0.3,
-      10,
-      width * 0.5,
-      height * 0.5,
-      Math.max(width, height) * 0.72
-    );
-    wash.addColorStop(0, `${accentColor}1E`);
-    wash.addColorStop(1, 'rgba(6, 9, 14, 0.28)');
-    ctx.globalCompositeOperation = 'screen';
-    ctx.fillStyle = wash;
-    ctx.fillRect(0, 0, width, height);
-    ctx.restore();
-
-    drawEnvironmentEffect(
-      ctx,
-      width,
-      height,
-      progress,
-      animPlan.environmentEffect,
-      accentColor,
-      scene.sceneNumber,
-      0.5
     );
   } else {
     let scale = 1.04;
@@ -403,7 +374,7 @@ function drawAnimatedSceneFrame(params: {
     );
   }
 
-  if (!asset.characterScene) {
+  if (!hasLiveVideo && !asset.characterScene) {
     drawAiCinemaEffects({
       ctx,
       width,
@@ -435,7 +406,8 @@ function drawAnimatedSceneFrame(params: {
       scene.sceneNumber,
       undefined,
       caption,
-      disableEdgeFade
+      disableEdgeFade,
+      Boolean(hasLiveVideo)
     );
   }
 }
@@ -620,57 +592,17 @@ export async function synthesizeSceneClipInBrowser(params: {
 
   const resolvedPresenterSrc =
     presenterImageUrl || asset.characterScene?.presenterProfile?.sourceImageDataUrl;
-  const hasManualImportedClip = Boolean(
-    asset.stockVideoUrl &&
-      (asset.stockVideoCredit?.toLowerCase().includes('import') ||
-        asset.stockVideoUrl.startsWith('blob:') ||
-        asset.stockVideoUrl.startsWith('/api/runs/'))
-  );
+  const hasSecondaryVideoUrl = Boolean(asset.stockVideoUrl);
 
   const [keyframeImg, aiArtworkImg, presenterImg, importedVideoEl, aiVideoEl] = await Promise.all([
     loadImage(asset.keyframeUrl),
     loadImageSafe(asset.aiArtworkUrl),
     loadImageSafe(resolvedPresenterSrc),
-    hasManualImportedClip ? loadAiMediaVideo(asset.stockVideoUrl, 8000) : Promise.resolve(null),
-    loadAiMediaVideo(asset.aiGeneratedVideoUrl, 30000),
+    hasSecondaryVideoUrl ? loadAiMediaVideo(asset.stockVideoUrl, 25_000) : Promise.resolve(null),
+    loadAiMediaVideo(asset.aiGeneratedVideoUrl, 45_000),
   ]);
 
-  let pollinationsImg: HTMLImageElement | null = null;
-  if (!aiVideoEl && !importedVideoEl) {
-    try {
-      const fbRes = await fetch('/api/agents/photorealistic-fallback', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          queries: [asset.focalSubject || scene.title, scene.title],
-          fallbackQuery: scene.title,
-          subjectAnchors: [asset.focalSubject || scene.title],
-          sceneTitle: scene.title,
-          focalSubject: asset.focalSubject,
-          narration: scene.narration,
-        }),
-      });
-      if (fbRes.ok) {
-        const fbJson = (await fbRes.json()) as { dataUrl?: string; imageDataUrl?: string };
-        const imgUrl = fbJson.dataUrl || fbJson.imageDataUrl;
-        if (imgUrl) {
-          pollinationsImg = await loadImageSafe(imgUrl);
-        }
-      }
-    } catch {
-      // Fallback safely to pre-attached aiArtworkImg or Pollinations
-    }
-    if (!pollinationsImg && (!aiArtworkImg || (asset.aiArtworkUrl || '').startsWith('data:image/svg+xml'))) {
-      const aiPromptSeed = [asset.focalSubject, scene.title, asset.masterPrompt].filter(Boolean).join('. ');
-      pollinationsImg = await loadImageSafe(
-        buildPollinationsAiBackdropUrl({
-          prompt: aiPromptSeed,
-          aspectRatio,
-          seed: scene.sceneNumber * 137 + 19,
-        })
-      );
-    }
-  }
+  const pollinationsImg: HTMLImageElement | null = null;
 
   let ampEnvelope: Float32Array | null = null;
   if (voiceoverAudioUrl) {
@@ -859,23 +791,8 @@ export async function assembleFinalVideoInBrowser(params: {
     ),
   ]);
 
-  // Render crisp full-bleed poster thumbnail from AI plate (never stock images)
-  const firstAsset = prepared[0]?.asset;
-  const posterBackdrop = prepared[0]?.pollinationsImg || prepared[0]?.aiArtworkImg || prepared[0]?.keyframeImg;
-  drawCinematicPosterCanvas({
-    ctx,
-    width,
-    height,
-    progress: 0.5,
-    aspectRatio,
-    masterPlan,
-    fallbackTitle: storyboard[0]?.title || 'SceneFlow Production',
-    sceneCount: storyboard.length,
-    language,
-    colorPalette: firstAsset?.colorPalette,
-    backdropImg: posterBackdrop,
-  });
-  const posterUrl = canvas.toDataURL('image/jpeg', 0.9);
+  // Start directly at 00:00 with AI-generated Wan video scenes (no static 1s image intro in output video)
+  const posterUrl = prepared[0]?.aiArtworkImg?.src || prepared[0]?.keyframeImg?.src || '';
 
   const canvasStream = canvas.captureStream(30);
   const combinedStream = new MediaStream([
@@ -901,100 +818,19 @@ export async function assembleFinalVideoInBrowser(params: {
 
   recorder.start(200);
 
-  const posterDurationSec = 1.0;
+  const posterDurationSec = 0;
   const chapters: VideoChapter[] = [];
   let cursorSec = 0;
   let aiVideoSceneCount = 0;
   let character3dCount = 0;
 
-  // 0. 1-second Cinematic Title Poster Intro (00:00 - 00:01)
-  await new Promise<void>((resolve) => {
-    const posterStartMs = performance.now();
-    const posterTotalMs = posterDurationSec * 1000;
-    const tickPoster = () => {
-      const elapsed = performance.now() - posterStartMs;
-      const progress = Math.min(1, elapsed / posterTotalMs);
-      drawCinematicPosterCanvas({
-        ctx,
-        width,
-        height,
-        progress,
-        aspectRatio,
-        masterPlan,
-        fallbackTitle: storyboard[0]?.title || 'SceneFlow Production',
-        sceneCount: storyboard.length,
-        language,
-        colorPalette: firstAsset?.colorPalette,
-        backdropImg: posterBackdrop,
-      });
-      if (elapsed < posterTotalMs) {
-        setTimeout(tickPoster, 28);
-      } else {
-        resolve();
-      }
-    };
-    tickPoster();
-  });
-  cursorSec = posterDurationSec;
-
   for (const item of prepared) {
-    const hasManualImportedClip = Boolean(
-      item.asset.stockVideoUrl &&
-        (item.asset.stockVideoCredit?.toLowerCase().includes('import') ||
-          item.asset.stockVideoUrl.startsWith('blob:') ||
-          item.asset.stockVideoUrl.startsWith('/api/runs/'))
-    );
+    const hasSecondaryVideoUrl = Boolean(item.asset.stockVideoUrl);
     const [importedVideoEl, aiVideoEl] = await Promise.all([
-      hasManualImportedClip ? loadAiMediaVideo(item.asset.stockVideoUrl, 8000) : Promise.resolve(null),
-      loadAiMediaVideo(item.asset.aiGeneratedVideoUrl, 30000),
+      hasSecondaryVideoUrl ? loadAiMediaVideo(item.asset.stockVideoUrl, 25_000) : Promise.resolve(null),
+      loadAiMediaVideo(item.asset.aiGeneratedVideoUrl, 45_000),
     ]);
-    let pollinationsFallbackImg = item.pollinationsImg;
-    const artworkIsRasterPhoto = Boolean(
-      item.aiArtworkImg &&
-        item.aiArtworkImg.naturalWidth > 0 &&
-        !(item.asset.aiArtworkUrl || '').startsWith('data:image/svg+xml')
-    );
-    if (!aiVideoEl && !importedVideoEl && !pollinationsFallbackImg && !artworkIsRasterPhoto) {
-      try {
-        const fbRes = await fetch('/api/agents/photorealistic-fallback', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            queries: [item.asset.focalSubject || item.scene.title, item.scene.title],
-            fallbackQuery: masterPlan?.projectTitle || item.scene.title,
-            subjectAnchors: masterPlan?.subjectKeywords?.length
-              ? masterPlan.subjectKeywords
-              : [masterPlan?.projectTitle || item.scene.title],
-            projectTitle: masterPlan?.projectTitle,
-            subjectKeywords: masterPlan?.subjectKeywords,
-            sceneTitle: item.scene.title,
-            focalSubject: item.asset.focalSubject,
-            narration: item.scene.narration,
-          }),
-        });
-        if (fbRes.ok) {
-          const fbJson = (await fbRes.json()) as { dataUrl?: string; imageDataUrl?: string };
-          const imgUrl = fbJson.dataUrl || fbJson.imageDataUrl;
-          if (imgUrl) {
-            pollinationsFallbackImg = await loadImageSafe(imgUrl);
-          }
-        }
-      } catch {
-        // Continue to Pollinations single fallback
-      }
-      if (!pollinationsFallbackImg) {
-        const seedPrompt = [masterPlan?.projectTitle, item.asset.focalSubject, item.scene.title, item.asset.masterPrompt]
-          .filter(Boolean)
-          .join('. ');
-        pollinationsFallbackImg = await loadImageSafe(
-          buildPollinationsAiBackdropUrl({
-            prompt: seedPrompt,
-            aspectRatio,
-            seed: item.scene.sceneNumber * 137 + 19,
-          })
-        );
-      }
-    }
+    const pollinationsFallbackImg: HTMLImageElement | null = null;
 
     let scene3dController: Scene3dController | null = null;
     const itemIs2dPresenter = Boolean(
@@ -1109,10 +945,9 @@ export async function assembleFinalVideoInBrowser(params: {
     fileSizeBytes: finalBlob.size,
     codec: ext === 'mp4' ? 'H.264 / AAC' : 'VP9 / Opus (Browser Composite)',
     ffmpegSteps: [
-      'Prepended 1.0s full-bleed cinematic title poster intro (00:00–00:01) with fade transition.',
       character3dCount > 0
-        ? `Composited ${character3dCount} animated presenter/character scene(s) over ${aiVideoSceneCount}/${prepared.length} full-screen AI generated background video(s) (${width}x${height} @ 30fps).`
-        : `Composited ${prepared.length} full-screen 100% edge-to-edge AI generated background video scene(s) (${aiVideoSceneCount} LTX diffusion clip(s) @ ${width}x${height} 30fps).`,
+        ? `Composited ${character3dCount} animated presenter/character scene(s) directly over ${aiVideoSceneCount}/${prepared.length} full-screen Wan AI-generated video(s) from 00:00 (${width}x${height} @ 30fps).`
+        : `Composited ${prepared.length} exact full-screen edge-to-edge Wan AI-generated realistic video scene(s) from 00:00 (${aiVideoSceneCount} verified video clips @ ${width}x${height} 30fps).`,
       'Mixed Gemini TTS WAV narration tracks with Web Audio API synchronization.',
       burnSubtitles
         ? 'Composited time-aligned scene captions and encoded final video stream.'

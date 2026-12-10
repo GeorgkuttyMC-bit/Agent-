@@ -655,7 +655,7 @@ export function TopicInputScreen({
                 Wan 2.2 / Wan 2.1 Realistic AI Video (Free Open AI + Cross-Checked · Auto)
               </option>
               <option value="ai-generated">
-                Full-Screen Wan AI Generated Video + 1s Poster (Auto · Free)
+                Full-Screen Wan AI Generated Video (Realistic Motion · Free)
               </option>
               <option value="ltx">LTX-Video / Wan Open AI Studio (Full-Screen Realistic AI)</option>
               <option value="haiper">Haiper AI (Free AI Video + Auto Cinema)</option>

@@ -346,7 +346,7 @@ export async function renderStockVideoClip(params: {
   const clampedDur = Math.max(1.2, Math.min(20.0, durationSec));
   const fadeOutStart = Math.max(0.25, clampedDur - 0.30).toFixed(2);
   const fadeFilter = skipFade ? '' : `,fade=t=in:st=0:d=0.30,fade=t=out:st=${fadeOutStart}:d=0.30`;
-  const vf = `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,fps=30,eq=contrast=1.04:saturation=1.10,vignette=PI/6${fadeFilter},format=yuv420p`;
+  const vf = `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,fps=30${fadeFilter},format=yuv420p`;
 
   await fs.mkdir(path.dirname(outputPath), { recursive: true });
   await execFileAsync(

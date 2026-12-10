@@ -38,7 +38,7 @@ import {
   sanitizePresenterProfile,
   sanitizeRealisticScene,
 } from './svgBuilder.js';
-import { renderCinematicPosterPng, renderSceneKeyframePng } from './svgRenderer.ts';
+import { renderSceneKeyframePng } from './svgRenderer.ts';
 import { findSubjectStockImages } from './stockImages.ts';
 import { sanitizeExternalUrls } from './urlUtils.ts';
 import { generateSceneVideoClip } from './videoProviders.ts';
@@ -1476,30 +1476,17 @@ export async function runDownstreamProductionStages(run: PipelineRun): Promise<v
     );
 
     // ------------------------------------------------------------------
-    // EDITING AGENT (FFMPEG ASSEMBLY + 1s CINEMATIC POSTER INTRO)
+    // EDITING AGENT (FFMPEG ASSEMBLY — PURE AI VIDEO FROM 00:00)
     // ------------------------------------------------------------------
     await setStageStatus(
       run,
       'editing',
       'running',
-      'Rendering 1s cinematic poster intro & running FFmpeg audio-video sync...'
+      'Assembling pure AI-generated scene videos & running FFmpeg audio-video sync...'
     );
 
     const width = input.aspectRatio === '16:9' ? 1280 : 720;
     const height = input.aspectRatio === '16:9' ? 720 : 1280;
-
-    const posterFile = 'poster.png';
-    const posterImagePath = path.join(runDir, posterFile);
-    await renderCinematicPosterPng({
-      projectTitle: run.masterPlan?.projectTitle || input.topic || 'SceneFlow Production',
-      thesis: run.masterPlan?.thesis || '',
-      visualTone: run.masterPlan?.visualTone || (uses3dCharacter ? 'Stylized 3D Animation' : 'AI Generated Video'),
-      sceneCount: storyboard.length,
-      languageLabel: langInfo.label,
-      aspectRatio: input.aspectRatio,
-      colorPalette: assets[0]?.colorPalette || ['#090C14', '#161D2E', '#F59E0B'],
-      outputPath: posterImagePath,
-    });
 
     const finalOutput = await assembleFinalVideo({
       runDir,
@@ -1508,8 +1495,6 @@ export async function runDownstreamProductionStages(run: PipelineRun): Promise<v
       height,
       burnSubtitles: input.burnSubtitles,
       language: input.language || 'en',
-      posterImagePath,
-      posterFile,
       scenes: storyboard.map((scene) => {
         const clip = videoClips.find((c) => c.sceneNumber === scene.sceneNumber);
         const vo = voiceovers.find((v) => v.sceneNumber === scene.sceneNumber);
@@ -1682,24 +1667,7 @@ export async function replaceSceneClipAndReassemble(params: {
       `Imported ${sourceTool} clip for scene ${sceneNumber} (${clipDuration.toFixed(1)}s).`
     );
 
-    await setStageStatus(run, 'editing', 'running', 'Re-assembling final MP4 with 1s poster intro & imported clip...');
-    const posterFile = 'poster.png';
-    const posterImagePath = path.join(runDir, posterFile);
-    const langInfo = VIDEO_LANGUAGES[run.input.language || 'en'];
-    await renderCinematicPosterPng({
-      projectTitle: run.masterPlan?.projectTitle || run.input.topic || 'SceneFlow Production',
-      thesis: run.masterPlan?.thesis || '',
-      visualTone:
-        run.masterPlan?.visualTone ||
-        (['character-3d', 'blender', 'blockbench', 'spline', 'mixamo', 'threejs'].includes(run.input.videoProvider)
-          ? 'Stylized 3D Animation'
-          : 'AI Generated Video'),
-      sceneCount: run.storyboard.length,
-      languageLabel: langInfo.label,
-      aspectRatio: run.input.aspectRatio,
-      colorPalette: run.assets[0]?.colorPalette || ['#090C14', '#161D2E', '#F59E0B'],
-      outputPath: posterImagePath,
-    });
+    await setStageStatus(run, 'editing', 'running', 'Re-assembling final MP4 with imported video clip...');
 
     const finalOutput = await assembleFinalVideo({
       runDir,
@@ -1708,8 +1676,6 @@ export async function replaceSceneClipAndReassemble(params: {
       height,
       burnSubtitles: run.input.burnSubtitles,
       language: run.input.language || 'en',
-      posterImagePath,
-      posterFile,
       scenes: run.storyboard.map((sc) => {
         const clip = run.videoClips.find((c) => c.sceneNumber === sc.sceneNumber);
         const vo = run.voiceovers.find((v) => v.sceneNumber === sc.sceneNumber);

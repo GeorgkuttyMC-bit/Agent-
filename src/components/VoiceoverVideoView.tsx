@@ -99,7 +99,7 @@ export function VoiceoverVideoView({ run, onUploadSceneClip }: VoiceoverVideoVie
             <p className="text-xs text-slate-400 mt-0.5">
               {is3dRun
                 ? 'Scenes composite your walking animated presenter/character directly over full-screen 100% AI-generated background videos tailored strictly to your topic.'
-                : 'Scenes render full-screen 100% edge-to-edge AI-generated background videos tailored strictly to your content (with a 1s full-bleed poster intro).'}
+                : 'Scenes output exact full-screen 100% edge-to-edge Wan AI-generated realistic motion videos tailored strictly to your content.'}
             </p>
           </div>
           <div className="flex items-center gap-3 text-xs text-slate-400 font-mono tabular-nums">

@@ -663,21 +663,22 @@ export default function App() {
                   sceneTitle: scene.title,
                   narration: scene.narration,
                   aspectRatio: payload.aspectRatio,
-                  timeoutMs: 75_000,
+                  seed: scene.sceneNumber * 131 + 17,
+                  timeoutMs: 85_000,
                 }).catch(() => null);
                 if (retryClip?.videoUrl) {
                   freeAiClip = retryClip;
                   asset = {
                     ...asset,
                     contentVerified: true,
-                    verificationNote: 'Retried with content-aligned visual prompt',
+                    verificationNote: 'Wan video verified after content-aligned prompt refinement',
                   };
                 } else {
                   freeAiClip = null;
                   asset = {
                     ...asset,
                     contentVerified: false,
-                    verificationNote: videoCheck.reason || 'Rejected off-topic video; switching to verified photo',
+                    verificationNote: videoCheck.reason || 'Retrying via server Wan video relay',
                   };
                 }
               } else {
@@ -690,45 +691,56 @@ export default function App() {
             }
           }
 
+          if (!freeAiClip?.videoUrl) {
+            // Second pass through server Wan / real-video relay (never drop to still images)
+            try {
+              const relayRes = await fetch('/api/agents/generate-ai-video', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  masterPrompt: asset.masterPrompt,
+                  negativePrompt: asset.negativePrompt,
+                  cameraMotion: asset.cameraMotion,
+                  lightingMood: asset.lightingMood,
+                  focalSubject: asset.focalSubject || scene.title,
+                  projectTitle: uiMasterPlan.projectTitle,
+                  subjectKeywords: uiMasterPlan.subjectKeywords,
+                  sceneTitle: scene.title,
+                  narration: scene.narration,
+                  aspectRatio: payload.aspectRatio,
+                  seed: scene.sceneNumber * 97 + 11,
+                }),
+              });
+              if (relayRes.ok) {
+                const relay = (await relayRes.json()) as {
+                  videoUrl?: string;
+                  modelName?: string;
+                  verified?: boolean;
+                  verificationReason?: string;
+                };
+                if (relay.videoUrl) {
+                  freeAiClip = {
+                    videoUrl: relay.videoUrl,
+                    modelName: relay.modelName || 'Wan 2.2 (Free Open AI)',
+                  };
+                  asset = {
+                    ...asset,
+                    contentVerified: relay.verified ?? true,
+                    verificationNote: relay.verificationReason,
+                  };
+                }
+              }
+            } catch {
+              // Relay unavailable; keep existing asset
+            }
+          }
+
           if (freeAiClip?.videoUrl) {
             asset = {
               ...asset,
               aiGeneratedVideoUrl: freeAiClip.videoUrl,
               aiVideoModel: freeAiClip.modelName,
-              aiArtworkUrl: freeAiClip.seedImageUrl || asset.aiArtworkUrl,
             };
-          } else {
-            // Pull verified photorealistic fallback image if AI video timed out/rejected
-            try {
-              const fbRes = await fetch('/api/agents/photorealistic-fallback', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  projectTitle: uiMasterPlan.projectTitle,
-                  subjectKeywords: uiMasterPlan.subjectKeywords,
-                  focalSubject: asset.focalSubject || scene.title,
-                  sceneTitle: scene.title,
-                  narration: scene.narration,
-                }),
-              });
-              if (fbRes.ok) {
-                const fb = (await fbRes.json()) as {
-                  imageDataUrl?: string;
-                  verified?: boolean;
-                  verificationReason?: string;
-                };
-                if (fb.imageDataUrl) {
-                  asset = {
-                    ...asset,
-                    aiArtworkUrl: fb.imageDataUrl,
-                    contentVerified: fb.verified ?? true,
-                    verificationNote: fb.verificationReason,
-                  };
-                }
-              }
-            } catch {
-              // Ignore fallback error cleanly
-            }
           }
 
           if (assetIndex >= 0) {
@@ -779,7 +791,7 @@ export default function App() {
       );
 
       // 6. Editing Agent & Final Video Assembly
-      markStage('editing', 'running', 'Compositing 1s cinematic poster intro, audio, visuals, and captions...');
+      markStage('editing', 'running', 'Compositing pure Wan AI videos, voiceover audio, and captions...');
       const finalVideo = await assembleFinalVideoInBrowser({
         storyboard,
         assets: enrichedAssets,

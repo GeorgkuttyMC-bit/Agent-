@@ -165,7 +165,7 @@ function parseGradioCompletedEvent(
     }
     if (line === 'event: error') {
       const dataLine = lines[i + 1]?.trim() || '';
-      if (/zerogpu|quota|exceeded|limit|queue|gpu/i.test(dataLine)) {
+      if (/exceeded your.*gpu quota|zerogpu quota|too many requests|429/i.test(dataLine)) {
         quotaExceeded = true;
       }
       return { mediaUrl: null, quotaExceeded };
@@ -201,7 +201,7 @@ async function callGradioEndpoint(params: {
       headers: authHeader ? { Authorization: authHeader } : undefined,
       signal: ac.signal,
     });
-    if (!sseRes.ok) return { mediaUrl: null, quotaExceeded: false };
+    if (!sseRes.ok) return { mediaUrl: null, quotaExceeded: sseRes.status === 429 };
     const sseText = await sseRes.text();
     return parseGradioCompletedEvent(sseText, params.spaceUrl);
   } catch {
@@ -267,7 +267,39 @@ export interface FreeAiVideoResult {
 }
 
 /**
- * Animates a photorealistic seed frame using free Hugging Face ZeroGPU Wan 2.2 / Wan 2.1 models.
+ * Generates native continuous live-action video purely from text using Wan 2.2 14B T2V (no seed image needed).
+ */
+export async function generateFreeWanT2vVideo(params: {
+  prompt: string;
+  negativePrompt?: string;
+  aspectRatio: AspectRatio;
+  durationSec?: number;
+  seed?: number;
+  timeoutMs?: number;
+}): Promise<{ videoUrl: string; modelName: string; quotaExceeded: boolean }> {
+  const neg = [params.negativePrompt?.trim(), WAN_NEGATIVE_TERMS]
+    .filter(Boolean)
+    .join(', ')
+    .slice(0, 340);
+  const seed = Math.abs(params.seed ?? 42) || 42;
+  const dur = Math.max(2.0, Math.min(4.5, params.durationSec ?? 4.0));
+  const aspectLabel =
+    params.aspectRatio === '9:16' ? '9:16 (480x832)' : '16:9 (832x480)';
+  const res = await callGradioEndpoint({
+    spaceUrl: 'https://upsampler-wan-2-2-14b-text-to-video.hf.space',
+    endpoint: 'generate_video',
+    data: [params.prompt, aspectLabel, 4, neg, dur, 1, 1, seed, true],
+    timeoutMs: params.timeoutMs ?? 72_000,
+  });
+  return {
+    videoUrl: res.mediaUrl || '',
+    modelName: 'Wan 2.2 14B T2V (Free Open AI)',
+    quotaExceeded: res.quotaExceeded,
+  };
+}
+
+/**
+ * Animates a photorealistic scene frame across free Hugging Face ZeroGPU Wan 2.2 / Wan 2.1 Spaces.
  */
 export async function generateFreeWanVideoFromImage(params: {
   imageUrl: string;
@@ -283,7 +315,7 @@ export async function generateFreeWanVideoFromImage(params: {
     .join(', ')
     .slice(0, 340);
   const seed = Math.abs(params.seed ?? 42) || 42;
-  const dur = Math.max(2, Math.min(4, params.durationSec ?? 3.0));
+  const dur = Math.max(2.5, Math.min(4.5, params.durationSec ?? 4.0));
   const width = params.aspectRatio === '16:9' ? 896 : 512;
   const height = params.aspectRatio === '16:9' ? 512 : 896;
   const timeoutMs = params.timeoutMs ?? 65_000;
@@ -302,6 +334,24 @@ export async function generateFreeWanVideoFromImage(params: {
       buildData: async () => [fileData, params.prompt, 4, neg, dur, 1, 1, seed, true],
     },
     {
+      spaceUrl: 'https://upsampler-wan-2-2-14b-image-to-video.hf.space',
+      endpoint: 'generate_video',
+      modelLabel: 'Wan 2.2 14B I2V (Free Open AI)',
+      buildData: async () => [fileData, params.prompt, 6, neg, dur, 1, 1, seed, true, null],
+    },
+    {
+      spaceUrl: 'https://linoyts-wan2-2-i2v-rcm.hf.space',
+      endpoint: 'generate_video',
+      modelLabel: 'Wan 2.2 rCM (Free Open AI)',
+      buildData: async () => [fileData, params.prompt, 6, neg, dur, 1, 1, seed, true],
+    },
+    {
+      spaceUrl: 'https://kingnish-wan2-2-fast.hf.space',
+      endpoint: 'generate_video',
+      modelLabel: 'Wan 2.2 Lightning Fast (Free Open AI)',
+      buildData: async () => [fileData, params.prompt, height, width, neg, Math.min(4, dur), 0, 4, seed, true],
+    },
+    {
       spaceUrl: 'https://saravutw-wan2-2-i2v-lightning-4-8step-custom.hf.space',
       endpoint: 'generate_video',
       modelLabel: 'Wan 2.2 Lightning (Free Open AI)',
@@ -311,12 +361,12 @@ export async function generateFreeWanVideoFromImage(params: {
         params.prompt,
         4,
         neg,
-        3.5,
+        dur,
         1,
         1,
         seed,
         true,
-        5,
+        6,
         'UniPCMultistep',
         3,
         16,
@@ -334,7 +384,7 @@ export async function generateFreeWanVideoFromImage(params: {
         params.prompt,
         6,
         neg,
-        3.5,
+        dur,
         1,
         1,
         seed,
@@ -352,7 +402,7 @@ export async function generateFreeWanVideoFromImage(params: {
       spaceUrl: 'https://multimodalart-wan2-1-fast.hf.space',
       endpoint: 'generate_video',
       modelLabel: 'Wan 2.1 Fast (Free Open AI)',
-      buildData: async () => [fileData, params.prompt, height, width, neg, 2, 1, 4, seed, true],
+      buildData: async () => [fileData, params.prompt, height, width, neg, Math.min(4, dur), 1, 4, seed, true],
     },
     {
       spaceUrl: 'https://prithivmlmods-wan2-2-fast.hf.space',
@@ -463,10 +513,10 @@ export function buildPollinationsAiBackdropUrl(params: {
 }
 
 /**
- * Generates an actual photorealistic AI video clip anchored strictly to scene content.
- * Primary path: FLUX.1-schnell photorealistic seed frame (+ optional vision cross-check) ->
- * free Hugging Face ZeroGPU Wan 2.2 / Wan 2.1 Image-to-Video models, with Wan 2.1 T2V and
- * LTX-Video Distilled / LTX-2.5 fallback.
+ * Generates an actual photorealistic AI motion video clip anchored strictly to scene content.
+ * Primary path: Pure Wan 2.2 14B Text-to-Video (native realistic video straight from text, no still image input).
+ * Secondary path: FLUX.1-schnell photorealistic frame (+ optional vision cross-check) -> Wan 2.2 / Wan 2.1 I2V pool.
+ * Tertiary fallback: LTX-2.5 / LTX-Video Distilled T2V -> Server relay.
  */
 export async function generateFreeHiggsfieldAiVideo(params: {
   masterPrompt: string;
@@ -480,6 +530,8 @@ export async function generateFreeHiggsfieldAiVideo(params: {
   narration?: string;
   aspectRatio: AspectRatio;
   seedImageUrl?: string;
+  seed?: number;
+  preferTextToVideo?: boolean;
   verifySeedImage?: (url: string) => Promise<{ ok: boolean; refinedPrompt?: string }>;
   timeoutMs?: number;
   allowServerProxyFallback?: boolean;
@@ -497,75 +549,82 @@ export async function generateFreeHiggsfieldAiVideo(params: {
     narration: params.narration,
   });
 
-  const timeoutMs = params.timeoutMs ?? 85_000;
+  const timeoutMs = params.timeoutMs ?? 92_000;
+  const seed = Math.abs(params.seed ?? 42) || 42;
+  let wanQuotaHit = false;
 
-  // Step A: Generate & cross-check photorealistic FLUX seed image for Wan 2.2 / Wan 2.1 I2V
-  let seedImageUrl = params.seedImageUrl || null;
-  if (!seedImageUrl) {
-    seedImageUrl = await generateFreeFluxSeedImage({
-      prompt,
+  // Step A: Primary — Pure Wan 2.2 14B Text-to-Video (generates genuine continuous video motion with zero still image needed)
+  if (params.preferTextToVideo !== false && !params.seedImageUrl) {
+    const t2vPrompt = `${prompt} Continuous real-world live motion, natural physical movement of subjects, wind, water, light, and smooth ${formatHiggsfieldCameraCue(params.cameraMotion)}.`;
+    const wanT2v = await generateFreeWanT2vVideo({
+      prompt: t2vPrompt.slice(0, 520),
+      negativePrompt: params.negativePrompt,
       aspectRatio: params.aspectRatio,
-      seed: 101,
-      timeoutMs: Math.min(28_000, timeoutMs),
+      durationSec: 4.0,
+      seed,
+      timeoutMs: Math.min(72_000, timeoutMs),
     });
+    if (wanT2v.videoUrl) {
+      return {
+        videoUrl: wanT2v.videoUrl,
+        modelName: wanT2v.modelName,
+      };
+    }
+    wanQuotaHit = wanT2v.quotaExceeded;
+  }
 
-    if (seedImageUrl && params.verifySeedImage) {
-      const check: { ok: boolean; refinedPrompt?: string } = await params
-        .verifySeedImage(seedImageUrl)
-        .catch(() => ({ ok: true }));
-      if (!check.ok) {
-        const retryPrompt = check.refinedPrompt
-          ? `${check.refinedPrompt}. ${prompt}`.slice(0, 520)
-          : `Authentic real-world 35mm documentary photograph strictly depicting ${params.focalSubject || params.sceneTitle || params.projectTitle || 'the topic'}, no illustration, no cartoon. ${prompt}`.slice(0, 520);
-        const retriedUrl = await generateFreeFluxSeedImage({
-          prompt: retryPrompt,
-          aspectRatio: params.aspectRatio,
-          seed: 733,
-          timeoutMs: Math.min(28_000, timeoutMs),
-        });
-        if (retriedUrl) {
-          seedImageUrl = retriedUrl;
+  // Step B: Secondary — Photorealistic seed + Wan 2.2 / Wan 2.1 I2V multi-space rotation
+  let seedImageUrl = params.seedImageUrl || null;
+  if (!wanQuotaHit) {
+    if (!seedImageUrl) {
+      seedImageUrl = await generateFreeFluxSeedImage({
+        prompt,
+        aspectRatio: params.aspectRatio,
+        seed: seed + 59,
+        timeoutMs: Math.min(28_000, timeoutMs),
+      });
+
+      if (seedImageUrl && params.verifySeedImage) {
+        const check: { ok: boolean; refinedPrompt?: string } = await params
+          .verifySeedImage(seedImageUrl)
+          .catch(() => ({ ok: true }));
+        if (!check.ok) {
+          const retryPrompt = check.refinedPrompt
+            ? `${check.refinedPrompt}. ${prompt}`.slice(0, 520)
+            : `Authentic real-world 35mm documentary photograph strictly depicting ${params.focalSubject || params.sceneTitle || params.projectTitle || 'the topic'}, no illustration, no cartoon. ${prompt}`.slice(0, 520);
+          const retriedUrl = await generateFreeFluxSeedImage({
+            prompt: retryPrompt,
+            aspectRatio: params.aspectRatio,
+            seed: seed + 733,
+            timeoutMs: Math.min(28_000, timeoutMs),
+          });
+          if (retriedUrl) {
+            seedImageUrl = retriedUrl;
+          }
         }
       }
     }
-  }
 
-  // Step B: Animate the verified photorealistic seed with Wan 2.2 / Wan 2.1
-  if (seedImageUrl) {
-    const wanI2vPrompt = `Smooth natural live-action motion: ${formatHiggsfieldCameraCue(params.cameraMotion)}. ${params.focalSubject || params.sceneTitle || ''}. Subtle realistic atmospheric movement, authentic real-world physics and lighting.`;
-    const wanResult = await generateFreeWanVideoFromImage({
-      imageUrl: seedImageUrl,
-      prompt: wanI2vPrompt.slice(0, 420),
-      negativePrompt: params.negativePrompt,
-      aspectRatio: params.aspectRatio,
-      durationSec: 3.0,
-      timeoutMs: Math.min(68_000, timeoutMs),
-    });
-    if (wanResult?.videoUrl) {
-      return {
-        videoUrl: wanResult.videoUrl,
-        modelName: wanResult.modelName,
-        seedImageUrl,
-      };
+    if (seedImageUrl) {
+      const wanI2vPrompt = `Dynamic live-action continuous motion: ${formatHiggsfieldCameraCue(params.cameraMotion)}. ${params.focalSubject || params.sceneTitle || ''}. Real-world physical motion, natural wind, moving figures or environment, lifelike 35mm film realism.`;
+      const wanResult = await generateFreeWanVideoFromImage({
+        imageUrl: seedImageUrl,
+        prompt: wanI2vPrompt.slice(0, 440),
+        negativePrompt: params.negativePrompt,
+        aspectRatio: params.aspectRatio,
+        durationSec: 4.0,
+        seed,
+        timeoutMs: Math.min(68_000, timeoutMs),
+      });
+      if (wanResult?.videoUrl) {
+        return {
+          videoUrl: wanResult.videoUrl,
+          modelName: wanResult.modelName,
+        };
+      }
     }
-  }
 
-  // Step C: Fallback to free text-to-video Wan 2.1 & LTX-Video Spaces if I2V hit quota
-  const wanT2vRes = await callGradioEndpoint({
-    spaceUrl: 'https://fffiloni-wan2-1.hf.space',
-    endpoint: 'infer',
-    data: [prompt],
-    timeoutMs: Math.min(55_000, timeoutMs),
-  });
-  if (wanT2vRes.mediaUrl) {
-    return {
-      videoUrl: wanT2vRes.mediaUrl,
-      modelName: 'Wan 2.1 T2V (Free Open AI)',
-      seedImageUrl: seedImageUrl || undefined,
-    };
-  }
-
-  if (!wanT2vRes.quotaExceeded) {
+    // Step C: Fallback to open LTX-2.5 / LTX-Video T2V Spaces if Wan Spaces failed
     for (const space of HF_LTX_SPACES) {
       const res = await callGradioEndpoint({
         spaceUrl: space.url,
@@ -576,7 +635,7 @@ export async function generateFreeHiggsfieldAiVideo(params: {
           negativePrompt: params.negativePrompt || '',
           width,
           height,
-          durationSec: 2,
+          durationSec: 3,
         }),
         timeoutMs: Math.min(55_000, timeoutMs),
       });
@@ -584,7 +643,6 @@ export async function generateFreeHiggsfieldAiVideo(params: {
         return {
           videoUrl: res.mediaUrl,
           modelName: space.modelLabel,
-          seedImageUrl: seedImageUrl || undefined,
         };
       }
       if (res.quotaExceeded) {
@@ -597,7 +655,7 @@ export async function generateFreeHiggsfieldAiVideo(params: {
   if (typeof window !== 'undefined' && params.allowServerProxyFallback !== false) {
     try {
       const ac = new AbortController();
-      const t = setTimeout(() => ac.abort(), timeoutMs + 12_000);
+      const t = setTimeout(() => ac.abort(), timeoutMs + 15_000);
       try {
         const res = await fetch('/api/agents/generate-ai-video', {
           method: 'POST',
@@ -614,20 +672,18 @@ export async function generateFreeHiggsfieldAiVideo(params: {
             sceneTitle: params.sceneTitle,
             narration: params.narration,
             aspectRatio: params.aspectRatio,
-            seedImageUrl,
+            seed,
           }),
         });
         if (res.ok) {
           const data = (await res.json()) as {
             videoUrl?: string;
             modelName?: string;
-            seedImageUrl?: string;
           };
           if (data.videoUrl) {
             return {
               videoUrl: data.videoUrl,
               modelName: data.modelName || 'Wan 2.2 (Free Open AI)',
-              seedImageUrl: data.seedImageUrl || seedImageUrl || undefined,
             };
           }
         }
